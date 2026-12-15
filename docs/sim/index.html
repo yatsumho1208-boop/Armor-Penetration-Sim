@@ -1,0 +1,443 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>APS 2D Web Terminal Ballistics Simulator — V9.0 Web Edition</title>
+  <style>
+    :root {
+      --bg: #070c17;
+      --panel: #0f172a;
+      --panel-2: #162033;
+      --border: #1e293b;
+      --text: #e2e8f0;
+      --muted: #94a3b8;
+      --cyan: #38bdf8;
+      --emerald: #10b981;
+      --amber: #f59e0b;
+      --red: #ef4444;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background: var(--bg); color: var(--text);
+      font-family: "Segoe UI", system-ui, sans-serif;
+      height: 100vh; display: flex; flex-direction: column; overflow: hidden;
+    }
+
+    /* Top Toolbar */
+    .topbar {
+      background: var(--panel); border-bottom: 1px solid var(--border);
+      padding: 8px 14px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+    }
+    .brand { font-weight: 800; color: var(--cyan); font-size: 0.98rem; margin-right: 6px; }
+    .pill {
+      font-size: 0.75rem; font-weight: 700; padding: 3px 9px; border-radius: 999px;
+      background: rgba(16, 185, 129, 0.14); color: #34d399; border: 1px solid #10b981;
+    }
+    .spacer { flex: 1; }
+    button, select {
+      background: var(--panel-2); color: #f8fafc; border: 1px solid #334155;
+      border-radius: 6px; padding: 6px 11px; font-size: 0.84rem; font-weight: 600; cursor: pointer;
+    }
+    button:hover { border-color: var(--cyan); }
+    .btn-fire { background: #059669; border-color: #10b981; color: #fff; }
+    .btn-fire:hover { background: #10b981; }
+    .btn-follow { background: #b45309; border-color: #f59e0b; color: #fff; }
+    .btn-follow:hover { background: #d97706; }
+    .btn-link { text-decoration: none; display: inline-flex; align-items: center; }
+
+    /* Main Workspace */
+    .workspace { flex: 1; display: flex; min-height: 0; }
+    .sidebar {
+      width: 315px; background: var(--panel); border-right: 1px solid var(--border);
+      padding: 12px; overflow-y: auto; display: flex; flex-direction: column; gap: 12px;
+    }
+    @media (max-width: 820px) {
+      body { height: auto; overflow: auto; }
+      .workspace { flex-direction: column-reverse; }
+      .sidebar { width: 100%; border-right: none; border-top: 1px solid var(--border); }
+      .viewport-wrap { height: 55vh; }
+    }
+    .box {
+      background: #0b1120; border: 1px solid var(--border); border-radius: 8px; padding: 10px;
+    }
+    .box-title {
+      font-size: 0.78rem; font-weight: 800; color: var(--cyan);
+      text-transform: uppercase; letter-spacing: 0.5px; margin-bottom: 8px;
+    }
+    .row { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-bottom: 6px; font-size: 0.82rem; color: var(--muted); }
+    .row strong { color: #f8fafc; font-family: Consolas, monospace; }
+    input[type="range"] { width: 100%; accent-color: var(--cyan); margin-bottom: 8px; }
+    select { width: 100%; padding: 5px 8px; margin-bottom: 6px; }
+    .layer-row {
+      display: grid; grid-template-columns: 1.5fr 58px 54px 24px; gap: 4px;
+      align-items: center; margin-bottom: 6px;
+    }
+    .layer-row select, .layer-row input {
+      margin: 0; padding: 4px; font-size: 0.76rem;
+      background: var(--panel-2); color: #fff; border: 1px solid #334155; border-radius: 4px;
+    }
+    .chk-row { display: flex; align-items: center; gap: 6px; font-size: 0.82rem; color: var(--text); margin-bottom: 4px; cursor: pointer; }
+
+    /* Viewport */
+    .viewport-wrap { flex: 1; position: relative; background: #050912; display: flex; align-items: center; justify-content: center; overflow: hidden; }
+    canvas { width: 100%; height: 100%; display: block; }
+    .hud {
+      position: absolute; top: 12px; left: 12px; pointer-events: none;
+      background: rgba(9, 14, 26, 0.84); border: 1px solid rgba(56, 189, 248, 0.35);
+      border-radius: 8px; padding: 9px 12px; font-family: Consolas, monospace; font-size: 0.8rem;
+      line-height: 1.5; color: #e2e8f0;
+    }
+    .hud b { color: var(--cyan); }
+    .verdict-hud {
+      position: absolute; top: 12px; right: 12px; pointer-events: none;
+      padding: 6px 12px; border-radius: 8px; font-weight: 800; font-size: 0.82rem;
+      background: rgba(15, 23, 42, 0.85); border: 1px solid #334155; color: #94a3b8;
+    }
+    .v-pen { border-color: #10b981; color: #34d399; background: rgba(6, 78, 59, 0.78); }
+    .v-hit { border-color: #f59e0b; color: #fbbf24; background: rgba(120, 53, 15, 0.78); }
+    .footer-note {
+      position: absolute; bottom: 10px; right: 12px; font-size: 0.75rem; color: var(--muted);
+      background: rgba(9, 14, 26, 0.78); padding: 4px 10px; border-radius: 6px; border: 1px solid var(--border);
+    }
+    .footer-note a { color: var(--cyan); text-decoration: none; font-weight: 700; }
+  </style>
+</head>
+<body>
+
+<div class="topbar">
+  <span class="brand">⚡ APS 2D WEB SIMULATOR</span>
+  <span class="pill">2D MLS-MPM • Runs Locally in Browser</span>
+  <button class="btn-fire" id="btn-play" onclick="toggleRun()">▶ FIRE</button>
+  <button class="btn-follow" onclick="fireFollowUp()" title="Keep damaged armor &amp; flying spall, fire a 2nd shell!">🔫 FOLLOW-UP</button>
+  <button onclick="resetSim()">↻ Reset</button>
+  <button id="btn-slow" onclick="toggleSlowMo()">⏱ Speed: 1×</button>
+  <div class="spacer"></div>
+  <a class="btn-link" href="../index.html"><button>← Main Site</button></a>
+  <a class="btn-link" href="https://github.com/yatsumho1208-boop/Armor-Penetration-Sim/releases" target="_blank"><button style="border-color:#10b981;color:#34d399;">⬇ Download Full 3D V9.0</button></a>
+</div>
+
+<div class="workspace">
+  <div class="sidebar">
+    <div class="box">
+      <div class="box-title">⚡ 1-Click Quick Matchups</div>
+      <select id="sel-matchup" onchange="loadMatchup(this.value)">
+        <option value="super_pershing">Super Pershing vs 88mm PzGr 39/43</option>
+        <option value="dm53_ceramic">120mm DM53 vs SiC Ceramic + RHA</option>
+        <option value="era_vs_heat">PG-7VL RPG-7 HEAT vs Kontakt-5 ERA</option>
+        <option value="hesh_183">183mm FV4005 HESH vs 120mm RHA</option>
+        <option value="m829_du_kevlar">120mm M829A3 DU vs RHA + Kevlar</option>
+      </select>
+    </div>
+
+    <div class="box">
+      <div class="box-title">🚀 Projectile</div>
+      <select id="sel-shell" onchange="onShellChanged()">
+        <option value="dm53">120mm DM53 APFSDS (WHA)</option>
+        <option value="m829a3">120mm M829A3 APFSDS (DU)</option>
+        <option value="pzgr39">88mm PzGr 39/43 APHECBC</option>
+        <option value="hesh105">105mm L35 HESH</option>
+        <option value="hesh183">183mm FV4005 HESH</option>
+        <option value="pg7vl">PG-7VL RPG-7 HEAT</option>
+      </select>
+      <div class="row"><span>Muzzle Velocity</span><strong><span id="lbl-vel">1000</span> m/s</strong></div>
+      <input type="range" id="sld-vel" min="250" max="2000" step="10" value="1000" oninput="document.getElementById('lbl-vel').textContent=this.value" onchange="resetSim()" />
+      <div class="row"><span>Engagement Range</span><strong><span id="lbl-rng">300</span> m</strong></div>
+      <input type="range" id="sld-rng" min="0" max="3000" step="50" value="300" oninput="document.getElementById('lbl-rng').textContent=this.value" onchange="resetSim()" />
+    </div>
+
+    <div class="box">
+      <div class="box-title">🛡️ Armor Stack (Front → Rear)</div>
+      <div class="row"><span>Armor Slope</span><strong><span id="lbl-slope">46</span>°</strong></div>
+      <input type="range" id="sld-slope" min="0" max="70" value="46" oninput="document.getElementById('lbl-slope').textContent=this.value" onchange="resetSim()" />
+      <div style="display:grid;grid-template-columns:1.5fr 58px 54px 24px;gap:4px;font-size:0.7rem;color:var(--muted);margin-bottom:4px;">
+        <span>Material</span><span>Thick(mm)</span><span>Gap(mm)</span><span></span>
+      </div>
+      <div id="layers-container"></div>
+      <button style="width:100%;margin-top:4px;font-size:0.78rem;" onclick="addLayer()">+ Add Armor Layer</button>
+    </div>
+
+    <div class="box">
+      <div class="box-title">🎨 Display &amp; Colormap</div>
+      <select id="sel-cmap">
+        <option value="mat">Material Types (+ Thermal Glow)</option>
+        <option value="vel">Velocity Field (m/s)</option>
+        <option value="dmg">Damage &amp; Fracture</option>
+        <option value="pres">Shock Pressure (GPa)</option>
+        <option value="temp">Temperature (K)</option>
+      </select>
+      <label class="chk-row"><input type="checkbox" id="chk-hide-spall" /> Hide Detached Spall (2D Spatial Filter)</label>
+      <label class="chk-row"><input type="checkbox" id="chk-hide-he" /> Hide Explosive (HE)</label>
+      <label class="chk-row"><input type="checkbox" id="chk-grid" checked /> Show Metric Grid</label>
+    </div>
+  </div>
+
+  <div class="viewport-wrap">
+    <canvas id="sim-canvas"></canvas>
+    <div class="hud" id="hud">
+      <b>APS 2D MLS-MPM WEB LAB</b><br/>
+      Sim T: 0.0 µs | V_pen: 0 m/s<br/>
+      P_max: 0.0 GPa | T_max: 298 K<br/>
+      Particles: 0 | 60 FPS
+    </div>
+    <div class="verdict-hud" id="verdict-hud">READY — CLICK ▶ FIRE</div>
+    <div class="footer-note">2D Web Preview • Want 3D CUDA HD + STL Turrets? <a href="https://github.com/yatsumho1208-boop/Armor-Penetration-Sim/releases" target="_blank">Get V9.0 Desktop ↗</a></div>
+  </div>
+</div>
+
+<script src="mpm2d_engine.js"></script>
+<script>
+  const solver = new MPM2DSolver(1.60, 0.90, 0.009);
+  let layersState = [];
+  let running = false;
+  let slowMo = false;
+  let fps = 60, frameCnt = 0, fpsT0 = performance.now();
+
+  const canvas = document.getElementById("sim-canvas");
+  const ctx = canvas.getContext("2d");
+
+  const ARMOR_MAT_OPTIONS = [
+    [MAT.RHA, "RHA Steel"],
+    [MAT.SOFT_STEEL, "Structural Steel (A36)"],
+    [MAT.HHS, "HHS (500 HB)"],
+    [MAT.CERAMIC, "SiC Ceramic"],
+    [MAT.HE, "ERA Explosive"],
+    [MAT.KEVLAR, "Kevlar Spall Liner"],
+    [MAT.RUBBER, "NERA Rubber"],
+    [MAT.AL, "Aluminum 7075"],
+  ];
+
+  function renderLayersUI() {
+    const cont = document.getElementById("layers-container");
+    cont.innerHTML = "";
+    layersState.forEach((l, idx) => {
+      const row = document.createElement("div");
+      row.className = "layer-row";
+
+      const sel = document.createElement("select");
+      ARMOR_MAT_OPTIONS.forEach(([id, label]) => {
+        const opt = document.createElement("option");
+        opt.value = id; opt.textContent = label;
+        if (id === l.mat) opt.selected = true;
+        sel.appendChild(opt);
+      });
+      sel.onchange = () => { l.mat = parseInt(sel.value, 10); l.isEra = (l.mat === MAT.HE); resetSim(); };
+
+      const inpT = document.createElement("input");
+      inpT.type = "number"; inpT.min = 10; inpT.max = 260; inpT.value = l.thickMm;
+      inpT.onchange = () => { l.thickMm = Math.max(10, Math.min(260, parseFloat(inpT.value) || 40)); resetSim(); };
+
+      const inpG = document.createElement("input");
+      inpG.type = "number"; inpG.min = 0; inpG.max = 150; inpG.value = l.gapMm || 0;
+      inpG.onchange = () => { l.gapMm = Math.max(0, Math.min(150, parseFloat(inpG.value) || 0)); resetSim(); };
+
+      const btnX = document.createElement("button");
+      btnX.textContent = "×"; btnX.style.padding = "2px";
+      btnX.onclick = () => { if (layersState.length > 1) { layersState.splice(idx, 1); renderLayersUI(); resetSim(); } };
+
+      row.append(sel, inpT, inpG, btnX);
+      cont.appendChild(row);
+    });
+  }
+
+  function addLayer() {
+    if (layersState.length >= 4) return;
+    layersState.push({ mat: MAT.RHA, thickMm: 50, gapMm: 0 });
+    renderLayersUI();
+    resetSim();
+  }
+
+  function loadMatchup(key) {
+    const m = QUICK_MATCHUPS[key] || QUICK_MATCHUPS.super_pershing;
+    document.getElementById("sel-shell").value = m.shell;
+    const sp = SHELL_PRESETS[m.shell];
+    document.getElementById("sld-vel").value = sp.vel;
+    document.getElementById("lbl-vel").textContent = sp.vel;
+    document.getElementById("sld-rng").value = m.rangeM;
+    document.getElementById("lbl-rng").textContent = m.rangeM;
+    document.getElementById("sld-slope").value = m.slope;
+    document.getElementById("lbl-slope").textContent = m.slope;
+    layersState = m.layers.map(l => ({ ...l }));
+    renderLayersUI();
+    resetSim();
+  }
+
+  function onShellChanged() {
+    const sp = SHELL_PRESETS[document.getElementById("sel-shell").value];
+    if (sp) {
+      document.getElementById("sld-vel").value = sp.vel;
+      document.getElementById("lbl-vel").textContent = sp.vel;
+    }
+    resetSim();
+  }
+
+  function resetSim() {
+    running = false;
+    document.getElementById("btn-play").textContent = "▶ FIRE";
+    solver.clear();
+    const slope = parseFloat(document.getElementById("sld-slope").value);
+    const shell = document.getElementById("sel-shell").value;
+    const vel = parseFloat(document.getElementById("sld-vel").value);
+    const rng = parseFloat(document.getElementById("sld-rng").value);
+    solver.spawnArmorStack(layersState, slope, 0.0064);
+    solver.spawnProjectile(shell, vel, rng, 0.0064);
+    updateVerdict(true);
+    drawFrame();
+  }
+
+  function fireFollowUp() {
+    const shell = document.getElementById("sel-shell").value;
+    const vel = parseFloat(document.getElementById("sld-vel").value);
+    const rng = parseFloat(document.getElementById("sld-rng").value);
+    solver.prepareFollowUp(shell, vel, rng, 0.0064);
+    running = true;
+    document.getElementById("btn-play").textContent = "⏸ PAUSE";
+  }
+
+  function toggleRun() {
+    running = !running;
+    document.getElementById("btn-play").textContent = running ? "⏸ PAUSE" : "▶ FIRE";
+  }
+
+  function toggleSlowMo() {
+    slowMo = !slowMo;
+    document.getElementById("btn-slow").textContent = slowMo ? "⏱ Speed: 0.25×" : "⏱ Speed: 1×";
+  }
+
+  function updateVerdict(isReset = false) {
+    const el = document.getElementById("verdict-hud");
+    if (isReset) {
+      el.className = "verdict-hud";
+      el.textContent = "READY — CLICK ▶ FIRE";
+      return;
+    }
+    const pct = solver.stats.projPastRearPct;
+    if (pct >= 8.0) {
+      el.className = "verdict-hud v-pen";
+      el.textContent = `PENETRATION (${pct.toFixed(0)}% past rear)`;
+    } else if (solver.stats.pMaxGPa > 1.5) {
+      el.className = "verdict-hud v-hit";
+      el.textContent = solver.stats.vPen < 120 ? "ARMOR HOLDING / STOPPED" : "IMPACT IN PROGRESS";
+    }
+  }
+
+  function particleColor(p, mode) {
+    if (mode === "vel") {
+      const spd = Math.hypot(solver.vx[p], solver.vy[p]);
+      const t = Math.min(1, spd / 1300.0);
+      const r = Math.round(28 + 227 * Math.max(0, Math.min(1, (t - 0.32) / 0.45)));
+      const g = Math.round(46 + 209 * Math.sin(Math.min(1, t * 1.12) * Math.PI));
+      const b = Math.round(88 + 167 * Math.sin(Math.min(1, t * 2.0) * Math.PI) - 65 * Math.max(0, (t - 0.45) / 0.55));
+      return `rgb(${r},${g},${b})`;
+    }
+    if (mode === "dmg") {
+      const t = Math.min(1, solver.dmg[p]);
+      return `rgb(${Math.round(85 + 170 * t)},${Math.round(145 * (1 - 0.7 * t))},${Math.round(170 * (1 - t))})`;
+    }
+    if (mode === "pres") {
+      const t = Math.min(1, (Math.abs(solver.pres[p]) * 1e-9) / 14.0);
+      return `rgb(${Math.round(40 + 215 * Math.pow(t, 0.6))},${Math.round(65 + 185 * Math.sin(t * Math.PI * 0.85))},${Math.round(150 * (1 - 0.78 * t))})`;
+    }
+    if (mode === "temp") {
+      const t = Math.max(0, Math.min(1, (solver.temp[p] - 300) / 2600));
+      return `rgb(${Math.round(45 + 210 * Math.pow(t, 0.55))},${Math.round(50 + 205 * Math.max(0, (t - 0.22) / 0.78))},${Math.round(80 * (1 - t) + 240 * Math.max(0, (t - 0.65) / 0.35))})`;
+    }
+    // Material + Thermal Incandescence Glow
+    const mp = MAT_LIB[solver.mat[p]] || MAT_LIB[MAT.RHA];
+    let r = mp.rgb[0], g = mp.rgb[1], b = mp.rgb[2];
+    const tmp = solver.temp[p];
+    if (tmp > 900) {
+      const glow = Math.min(1, (tmp - 900) / 2200);
+      r = Math.round(r * (1 - glow) + 255 * glow);
+      g = Math.round(g * (1 - glow) + (120 + 135 * glow) * glow);
+      b = Math.round(b * (1 - glow) + (30 + 180 * glow * glow) * glow);
+    }
+    return `rgb(${r},${g},${b})`;
+  }
+
+  function resizeCanvas() {
+    const rect = canvas.parentElement.getBoundingClientRect();
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    canvas.width = Math.max(320, Math.floor(rect.width * dpr));
+    canvas.height = Math.max(240, Math.floor(rect.height * dpr));
+  }
+
+  function drawFrame() {
+    const w = canvas.width, h = canvas.height;
+    ctx.fillStyle = "#060a14";
+    ctx.fillRect(0, 0, w, h);
+
+    const scale = Math.min((w - 28) / solver.lx, (h - 28) / solver.ly);
+    const ox = (w - solver.lx * scale) * 0.5;
+    const oy = (h - solver.ly * scale) * 0.5;
+
+    // Metric background grid (100 mm squares)
+    if (document.getElementById("chk-grid").checked) {
+      ctx.strokeStyle = "rgba(30, 48, 74, 0.55)";
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      for (let x = 0; x <= solver.lx + 1e-4; x += 0.1) {
+        const sx = ox + x * scale;
+        ctx.moveTo(sx, oy); ctx.lineTo(sx, oy + solver.ly * scale);
+      }
+      for (let y = 0; y <= solver.ly + 1e-4; y += 0.1) {
+        const sy = oy + y * scale;
+        ctx.moveTo(ox, sy); ctx.lineTo(ox + solver.lx * scale, sy);
+      }
+      ctx.stroke();
+      ctx.strokeStyle = "rgba(56, 189, 248, 0.35)";
+      ctx.strokeRect(ox, oy, solver.lx * scale, solver.ly * scale);
+    }
+
+    const mode = document.getElementById("sel-cmap").value;
+    const hideSpall = document.getElementById("chk-hide-spall").checked;
+    const hideHe = document.getElementById("chk-hide-he").checked;
+    if (hideSpall) solver.updateDetachedSpallMask();
+
+    const rBase = Math.max(1.8, 0.0044 * scale);
+    let activePts = 0;
+    for (let p = 0; p < solver.n; p++) {
+      if (solver.mass[p] <= 0) continue;
+      if (hideHe && solver.mat[p] === MAT.HE) continue;
+      if (hideSpall && solver.detached[p]) continue;
+      activePts++;
+      const sx = ox + solver.px[p] * scale;
+      const sy = oy + (solver.ly - solver.py[p]) * scale;
+      const rad = solver.dmg[p] > 0.85 && solver.detached[p] ? rBase * 0.65 : rBase;
+      ctx.fillStyle = particleColor(p, mode);
+      ctx.fillRect(sx - rad, sy - rad, rad * 2.05, rad * 2.05);
+    }
+
+    document.getElementById("hud").innerHTML =
+      `<b>APS 2D MLS-MPM WEB LAB</b><br/>` +
+      `Sim T: ${(solver.time * 1e6).toFixed(1)} µs | V_pen: ${solver.stats.vPen.toFixed(0)} m/s<br/>` +
+      `P_max: ${solver.stats.pMaxGPa.toFixed(1)} GPa | T_max: ${solver.stats.tMaxK.toFixed(0)} K<br/>` +
+      `Particles: ${activePts.toLocaleString()} | ${fps.toFixed(0)} FPS`;
+  }
+
+  function loop() {
+    if (running) {
+      const substeps = slowMo ? 2 : 7;
+      const dt = 0.42e-6;
+      for (let s = 0; s < substeps; s++) solver.substep(dt);
+      updateVerdict(false);
+    }
+    drawFrame();
+
+    frameCnt++;
+    const now = performance.now();
+    if (now - fpsT0 >= 500) {
+      fps = (frameCnt * 1000) / (now - fpsT0);
+      frameCnt = 0;
+      fpsT0 = now;
+    }
+    requestAnimationFrame(loop);
+  }
+
+  window.addEventListener("resize", resizeCanvas);
+  resizeCanvas();
+  loadMatchup("super_pershing");
+  requestAnimationFrame(loop);
+</script>
+</body>
+</html>
