@@ -1,0 +1,12 @@
+{
+    "preset_type": "ammunition",
+    "version": "8.7.0",
+    "id": "30mm_apfsds_dart",
+    "name": "30mm APFSDS Autocannon Dart",
+    "type": "APFSDS",
+    "speed": 1430.0,
+    "calibre": 30.0,
+    "length_mm": 180.0,
+    "fuze_delay": 0.0,
+    "description": "High-cadence autocannon subcaliber fin-stabilized penetrator"
+}

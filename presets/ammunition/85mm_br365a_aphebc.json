@@ -1,0 +1,13 @@
+{
+    "preset_type": "ammunition",
+    "version": "8.18.0",
+    "id": "85mm_br365a_aphebc",
+    "name": "85mm BR-365A APHEBC (T-34-85)",
+    "type": "APHE",
+    "speed": 792.0,
+    "calibre": 85.0,
+    "fuze_delay": 0.00022,
+    "he_filler_g": 164.0,
+    "he_type": "TNT",
+    "description": "Soviet T-34-85 blunt-nosed APHEBC shell with massive authentic 164g TNT filler (high post-pen fragmentation)"
+}

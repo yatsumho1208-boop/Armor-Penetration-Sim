@@ -1,0 +1,15 @@
+# APS Terminal Ballistics Lab V8.0 - Python Dependencies
+# Install with: pip install -r requirements.txt
+
+numpy>=1.22.0
+numba>=0.56.0
+matplotlib>=3.5.0
+pillow>=9.0.0
+cuda-python
+torch --index-url https://download.pytorch.org/whl/cu121
+
+# Optional GPU Acceleration Frameworks:
+# PyTorch with CUDA (recommended for universal GPU acceleration):
+#   pip install torch --index-url https://download.pytorch.org/whl/cu121
+# NVIDIA CUDA Python / Numba CUDA:
+#   pip install cuda-python

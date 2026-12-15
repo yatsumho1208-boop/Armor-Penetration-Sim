@@ -1,0 +1,47 @@
+{
+  "name": "T-80U Kontakt-5 ERA + Composite Glacis",
+  "description": "Heavy Kontakt-5 ERA brick mounted in front of a sloped 60-degree SiC ceramic composite glacis.",
+  "plates": [
+    {
+      "name": "Kontakt-5 Heavy ERA",
+      "type": "box",
+      "shape": "box",
+      "x": -35.0,
+      "y": 0.0,
+      "z": 0.0,
+      "pitch": -60.0,
+      "yaw": 0.0,
+      "roll": 0.0,
+      "height": 420.0,
+      "width": 440.0,
+      "layers": [
+        { "material": "MAT_RHA", "thickness": 15.0 },
+        { "material": "MAT_EXPLOSIVE", "thickness": 22.0 },
+        { "material": "MAT_RHA", "thickness": 10.0 }
+      ],
+      "is_fixed": true,
+      "anchor_mode": "both_edges"
+    },
+    {
+      "name": "Composite Main Glacis",
+      "type": "box",
+      "shape": "box",
+      "x": 95.0,
+      "y": 0.0,
+      "z": 0.0,
+      "pitch": -60.0,
+      "yaw": 0.0,
+      "roll": 0.0,
+      "height": 540.0,
+      "width": 480.0,
+      "layers": [
+        { "material": "MAT_RHA", "thickness": 40.0 },
+        { "material": "MAT_CERAMIC", "thickness": 45.0 },
+        { "material": "MAT_RHA", "thickness": 50.0 }
+      ],
+      "is_fixed": true,
+      "anchor_mode": "both_edges"
+    }
+  ],
+  "recommended_aim_y_mm": 0.0
+}

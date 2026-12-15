@@ -1,0 +1,12 @@
+{
+    "preset_type": "ammunition",
+    "version": "8.9.0",
+    "id": "76mm_m79_ap",
+    "name": "76mm M79 AP-T Solid Shot",
+    "type": "AP",
+    "speed": 792.0,
+    "calibre": 76.2,
+    "fuze_delay": 0.0,
+    "description": "US WWII 76mm M1 gun monobloc uncapped armor-piercing solid shot (M4 Sherman 76W / M18 Hellcat)"
+}
+

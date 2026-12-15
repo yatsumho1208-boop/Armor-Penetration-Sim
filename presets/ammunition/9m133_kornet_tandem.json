@@ -1,0 +1,14 @@
+{
+  "name": "9M133 Kornet 152mm Tandem HEAT",
+  "type": "HEAT",
+  "tandem": true,
+  "tandem_delay_us": 200.0,
+  "speed": 320.0,
+  "calibre": 152.0,
+  "length_mm": 720.0,
+  "fuze_delay": 0.0,
+  "he_filler_g": 3200.0,
+  "he_type": "COMP_B",
+  "spin_rpm": 0.0,
+  "description": "Heavy 152mm 9M133 Kornet Tandem-Charge ATGM warhead: forward precursor clears ERA, followed by massive 152mm main copper jet (~1,000-1,200mm RHA behind ERA)."
+}

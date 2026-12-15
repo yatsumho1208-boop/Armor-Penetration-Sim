@@ -1,0 +1,11 @@
+{
+    "preset_type": "ammunition",
+    "version": "8.7.0",
+    "id": "76mm_17pdr_ap",
+    "name": "76mm Shot Mk.VIII T AP",
+    "type": "AP",
+    "speed": 884.0,
+    "calibre": 76.2,
+    "fuze_delay": 0.0,
+    "description": "British 17-pounder armour-piercing solid shot round"
+}

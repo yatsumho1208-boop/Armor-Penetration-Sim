@@ -1,0 +1,13 @@
+{
+    "preset_type": "ammunition",
+    "version": "8.18.0",
+    "id": "76mm_m62a1_aphecbc",
+    "name": "76mm M62A1 APCBC-HE-T",
+    "type": "APHECBC",
+    "speed": 792.0,
+    "calibre": 76.2,
+    "fuze_delay": 0.00028,
+    "he_filler_g": 65.0,
+    "he_type": "EXPLOSIVE_D",
+    "description": "US WWII 76mm M1 gun APCBC-HE shell with authentic 65g Explosive D filler (61.8g TNT eq.) and M66A1 base delay fuze"
+}

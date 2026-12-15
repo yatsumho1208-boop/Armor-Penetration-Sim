@@ -1,0 +1,13 @@
+{
+    "preset_type": "ammunition",
+    "version": "8.17.0",
+    "id": "125mm_3bm60_svinets2_wha",
+    "name": "125mm 3BM60 Svinets-2 (WHA)",
+    "type": "APFSDS",
+    "core_material": "MAT_TUNGSTEN",
+    "speed": 1660.0,
+    "calibre": 125.0,
+    "length_mm": 740.0,
+    "fuze_delay": 0.0,
+    "description": "Russian 125mm 2A46M-5 long-rod Tungsten Heavy Alloy (WHA) APFSDS penetrator"
+}

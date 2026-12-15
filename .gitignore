@@ -1,0 +1,14 @@
+﻿logs_3d/
+runs/
+scratch/
+__pycache__/
+*.pyc
+*.nbc
+*.nbi
+*.npz
+*.v8z
+*.vtk
+*.vtk.gz
+*.mp4
+*.gif
+.venv/

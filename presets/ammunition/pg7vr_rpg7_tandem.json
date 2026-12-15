@@ -1,0 +1,14 @@
+{
+  "name": "PG-7VR RPG-7 105mm Tandem HEAT",
+  "type": "HEAT",
+  "tandem": true,
+  "tandem_delay_us": 180.0,
+  "speed": 300.0,
+  "calibre": 105.0,
+  "length_mm": 640.0,
+  "fuze_delay": 0.0,
+  "he_filler_g": 1200.0,
+  "he_type": "COMP_B",
+  "spin_rpm": 0.0,
+  "description": "Soviet PG-7VR Tandem-Charge RPG-7 warhead: 64mm forward precursor defeats ERA, followed 180 µs later by the 105mm main shaped charge (~600-750mm RHA behind ERA)."
+}

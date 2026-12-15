@@ -1,0 +1,13 @@
+{
+    "preset_type": "ammunition",
+    "version": "8.18.0",
+    "id": "88mm_pzgr39_aphecbc",
+    "name": "88mm PzGr 39/43 APHECBC",
+    "type": "APHECBC",
+    "speed": 1000.0,
+    "calibre": 88.0,
+    "fuze_delay": 0.00028,
+    "he_filler_g": 59.0,
+    "he_type": "RDX_WAX",
+    "description": "Tiger II KwK 43 high-velocity APCBC-HE shell with authentic 59g Fp.02/RDX-Wax filler (76.7g TNT eq.)"
+}

@@ -1,0 +1,13 @@
+{
+    "preset_type": "ammunition",
+    "version": "8.18.0",
+    "id": "183mm_fv4005_hesh",
+    "name": "183mm FV4005 L4A1 Heavy HESH",
+    "type": "HESH",
+    "speed": 720.0,
+    "calibre": 183.0,
+    "fuze_delay": 0.00022,
+    "he_filler_g": 16200.0,
+    "he_type": "COMP_B",
+    "description": "Massive demolition HESH round with authentic 16.2 kg Composition B/C4 plastic explosive filler"
+}

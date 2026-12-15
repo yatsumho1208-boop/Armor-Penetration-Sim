@@ -1,0 +1,130 @@
+{
+  "name": "T-34-85M Modernized (Al-Foam + Damped ERA + Kevlar)",
+  "description": "Modernized 45mm @ 60-deg T-34 glacis with internal 15mm Kevlar spall liner, 20mm Textolite composite backing, and dual independently-detonating Al-Foam Damped ERA tiles (prevents thin-hull ERA back-blast collapse).",
+  "arena": {
+    "width_m": 1.8,
+    "height_m": 1.0,
+    "depth_m": 0.8,
+    "target_x_m": 0.9,
+    "target_y_m": 0.5,
+    "target_z_m": 0.4
+  },
+  "plates": [
+    {
+      "name": "T-34 Glacis (45mm RHA + 15mm Kevlar)",
+      "shape": "box",
+      "height": 680.0,
+      "width": 520.0,
+      "pitch": -60.0,
+      "yaw": 0.0,
+      "roll": 0.0,
+      "x": 120.0,
+      "y": 0.0,
+      "z": 0.0,
+      "layers": [
+        {
+          "material": "MAT_RHA",
+          "thickness": 45.0,
+          "face_hardened": false
+        },
+        {
+          "material": "MAT_KEVLAR",
+          "thickness": 15.0,
+          "face_hardened": false
+        }
+      ]
+    },
+    {
+      "name": "Textolite + Al-Foam Blast Damper",
+      "shape": "box",
+      "height": 660.0,
+      "width": 500.0,
+      "pitch": -60.0,
+      "yaw": 0.0,
+      "roll": 0.0,
+      "x": 85.0,
+      "y": 60.6,
+      "z": 0.0,
+      "layers": [
+        {
+          "material": "MAT_AL_FOAM",
+          "thickness": 25.0,
+          "face_hardened": false
+        },
+        {
+          "material": "MAT_TEXTOLITE",
+          "thickness": 20.0,
+          "face_hardened": false
+        }
+      ]
+    },
+    {
+      "name": "Damped ERA Tile #1 (Lower)",
+      "shape": "box",
+      "height": 300.0,
+      "width": 320.0,
+      "pitch": -60.0,
+      "yaw": 0.0,
+      "roll": 0.0,
+      "x": -80.0,
+      "y": 28.0,
+      "z": 0.0,
+      "layers": [
+        {
+          "material": "MAT_RHA",
+          "thickness": 6.0,
+          "face_hardened": false
+        },
+        {
+          "material": "MAT_EXPLOSIVE",
+          "thickness": 12.0,
+          "face_hardened": false
+        },
+        {
+          "material": "MAT_AL",
+          "thickness": 6.0,
+          "face_hardened": false
+        },
+        {
+          "material": "MAT_AL_FOAM",
+          "thickness": 20.0,
+          "face_hardened": false
+        }
+      ]
+    },
+    {
+      "name": "Damped ERA Tile #2 (Upper)",
+      "shape": "box",
+      "height": 300.0,
+      "width": 320.0,
+      "pitch": -60.0,
+      "yaw": 0.0,
+      "roll": 0.0,
+      "x": 185.0,
+      "y": 181.0,
+      "z": 0.0,
+      "layers": [
+        {
+          "material": "MAT_RHA",
+          "thickness": 6.0,
+          "face_hardened": false
+        },
+        {
+          "material": "MAT_EXPLOSIVE",
+          "thickness": 12.0,
+          "face_hardened": false
+        },
+        {
+          "material": "MAT_AL",
+          "thickness": 6.0,
+          "face_hardened": false
+        },
+        {
+          "material": "MAT_AL_FOAM",
+          "thickness": 20.0,
+          "face_hardened": false
+        }
+      ]
+    }
+  ]
+}

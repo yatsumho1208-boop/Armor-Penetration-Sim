@@ -1,0 +1,13 @@
+{
+    "preset_type": "ammunition",
+    "version": "8.17.0",
+    "id": "120mm_dm53_apfsds",
+    "name": "120mm DM53 APFSDS (WHA)",
+    "type": "APFSDS",
+    "core_material": "MAT_TUNGSTEN",
+    "speed": 1750.0,
+    "calibre": 120.0,
+    "length_mm": 685.0,
+    "fuze_delay": 0.0,
+    "description": "German Rheinmetall 120mm L/55 Tungsten Heavy Alloy (WHA) long-rod APFSDS"
+}

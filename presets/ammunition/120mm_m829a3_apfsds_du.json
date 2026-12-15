@@ -1,0 +1,13 @@
+{
+    "preset_type": "ammunition",
+    "version": "8.17.0",
+    "id": "120mm_m829a3_apfsds_du",
+    "name": "120mm M829A3 APFSDS (DU)",
+    "type": "APFSDS",
+    "core_material": "MAT_DU",
+    "speed": 1555.0,
+    "calibre": 120.0,
+    "length_mm": 770.0,
+    "fuze_delay": 0.0,
+    "description": "US M1A2 Abrams heavy Depleted Uranium (DU) long-rod penetrator with self-sharpening ASB & pyrophoric behind-armor effect"
+}

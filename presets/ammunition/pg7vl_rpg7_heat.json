@@ -1,0 +1,12 @@
+{
+  "name": "PG-7VL RPG-7 93mm HEAT",
+  "type": "HEAT",
+  "speed": 300.0,
+  "calibre": 93.0,
+  "length_mm": 520.0,
+  "fuze_delay": 0.0,
+  "he_filler_g": 730.0,
+  "he_type": "COMP_B",
+  "spin_rpm": 0.0,
+  "description": "Iconic Soviet RPG-7 PG-7VL 93mm bulbous shaped-charge anti-tank rocket warhead with standoff piezo probe (~500mm RHA penetration)."
+}

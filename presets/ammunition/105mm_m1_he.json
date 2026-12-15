@@ -1,0 +1,13 @@
+{
+    "preset_type": "ammunition",
+    "version": "8.18.0",
+    "id": "105mm_m1_he",
+    "name": "105mm M1 High-Explosive Frag",
+    "type": "HE",
+    "speed": 760.0,
+    "calibre": 105.0,
+    "fuze_delay": 2e-05,
+    "he_filler_g": 2180.0,
+    "he_type": "TNT",
+    "description": "Thin-walled high-capacity artillery HE shell with authentic 2,180g TNT filler"
+}

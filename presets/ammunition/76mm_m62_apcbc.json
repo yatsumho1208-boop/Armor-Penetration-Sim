@@ -1,0 +1,11 @@
+{
+    "preset_type": "ammunition",
+    "version": "8.9.0",
+    "id": "76mm_m62_apcbc",
+    "name": "76mm M62 APCBC Solid Shot",
+    "type": "APCBC",
+    "speed": 792.0,
+    "calibre": 76.2,
+    "fuze_delay": 0.0,
+    "description": "US WWII 76mm M1 gun armor-piercing capped ballistic cap solid shot (inert)"
+}

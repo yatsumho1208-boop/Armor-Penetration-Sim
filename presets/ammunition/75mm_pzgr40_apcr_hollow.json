@@ -1,0 +1,11 @@
+{
+    "preset_type": "ammunition",
+    "version": "8.7.0",
+    "id": "75mm_pzgr40_apcr_hollow",
+    "name": "75mm PzGr 40 Hollow Windscreen",
+    "type": "APCR_HOLLOW",
+    "speed": 1020.0,
+    "calibre": 75.0,
+    "fuze_delay": 0.0,
+    "description": "Aerodynamic hollow ballistic cap over dense tungsten penetrator"
+}

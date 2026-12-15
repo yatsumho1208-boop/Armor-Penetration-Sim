@@ -1,0 +1,11 @@
+{
+    "preset_type": "ammunition",
+    "version": "8.7.0",
+    "id": "120mm_dm12_heat",
+    "name": "120mm DM12 HEAT-MP",
+    "type": "HEAT",
+    "speed": 1140.0,
+    "calibre": 120.0,
+    "fuze_delay": 0.0,
+    "description": "Multi-purpose shaped charge jet round with copper liner"
+}

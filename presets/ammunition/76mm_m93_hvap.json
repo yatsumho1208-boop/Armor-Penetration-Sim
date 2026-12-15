@@ -1,0 +1,12 @@
+{
+    "preset_type": "ammunition",
+    "version": "8.9.0",
+    "id": "76mm_m93_hvap",
+    "name": "76mm M93 HVAP-T",
+    "type": "HVAP",
+    "speed": 1036.0,
+    "calibre": 76.2,
+    "fuze_delay": 0.0,
+    "description": "US WWII 76mm High-Velocity Armor-Piercing round with sintered tungsten carbide core in streamlined aluminum carrier"
+}
+

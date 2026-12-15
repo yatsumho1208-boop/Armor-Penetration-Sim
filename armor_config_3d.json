@@ -1,0 +1,74 @@
+{
+    "arena": {
+        "depth_m": 0.8,
+        "height_m": 1.0,
+        "target_x_m": 0.9,
+        "target_y_m": 0.5,
+        "target_z_m": 0.4,
+        "width_m": 1.8
+    },
+    "plates": [
+        {
+            "anchor_mode": "both_edges",
+            "height": 400.0,
+            "is_fixed": true,
+            "layers": [
+                {
+                    "case_depth": 0.25,
+                    "face_hardened": false,
+                    "material": "MAT_RHA",
+                    "thickness": 60.0
+                }
+            ],
+            "name": "Plate 1",
+            "pitch": -80.0,
+            "roll": 0.0,
+            "type": "box",
+            "width": 500.0,
+            "x": -45.4,
+            "y": -58.0,
+            "yaw": 0.0,
+            "z": 0.0
+        },
+        {
+            "anchor_mode": "both_edges",
+            "height": 400.0,
+            "is_fixed": true,
+            "layers": [
+                {
+                    "material": "MAT_RHA",
+                    "thickness": 102.0,
+                    "face_hardened": false,
+                    "case_depth": 0.25
+                }
+            ],
+            "name": "Plate 2",
+            "pitch": -10.0,
+            "roll": 0.0,
+            "type": "box",
+            "width": 500.0,
+            "x": 200.0,
+            "y": 40.0,
+            "yaw": 0.0,
+            "z": 0.0
+        }
+    ],
+    "projectiles": [
+        {
+            "calibre": 76.2,
+            "enabled": true,
+            "fuze_delay": 0.0,
+            "he_filler_g": 59.0,
+            "he_type": "RDX_WAX",
+            "name": "17pdr APCBC",
+            "pitch": 0.0,
+            "speed": 787.0,
+            "type": "APCBC",
+            "x": -50.0,
+            "y": 70.0,
+            "yaw": 0.0,
+            "z": 0.0
+        }
+    ],
+    "resolution_preset": "extreme"
+}

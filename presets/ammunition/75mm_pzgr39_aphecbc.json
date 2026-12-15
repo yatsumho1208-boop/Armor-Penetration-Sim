@@ -1,0 +1,13 @@
+{
+    "preset_type": "ammunition",
+    "version": "8.18.0",
+    "id": "75mm_pzgr39_aphecbc",
+    "name": "75mm PzGr 39/42 APHECBC (Panther)",
+    "type": "APHECBC",
+    "speed": 935.0,
+    "calibre": 75.0,
+    "fuze_delay": 0.00028,
+    "he_filler_g": 18.0,
+    "he_type": "RDX_WAX",
+    "description": "German Panther KwK 42 high-velocity APCBC-HE round with authentic 18g Fp.02/RDX-Wax filler (23.4g TNT eq.) and ultra-thick walls"
+}

@@ -1,0 +1,28 @@
+{
+    "preset_type": "armor",
+    "version": "8.7.0",
+    "name": "Sample Sloped RHA Target",
+    "description": "100mm RHA plate at 45 deg obliquity",
+    "plates": [
+        {
+            "name": "Glacis Plate",
+            "type": "rect",
+            "x": 80.0,
+            "y": 0.0,
+            "z": 0.0,
+            "pitch": 45.0,
+            "yaw": 0.0,
+            "roll": 0.0,
+            "height": 600.0,
+            "width": 500.0,
+            "layers": [
+                {
+                    "material": "MAT_RHA",
+                    "thickness": 100.0
+                }
+            ],
+            "is_fixed": true,
+            "anchor_mode": "both_edges"
+        }
+    ]
+}

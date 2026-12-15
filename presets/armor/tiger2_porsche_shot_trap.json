@@ -1,0 +1,109 @@
+{
+  "preset_type": "armor",
+  "version": "8.17.1",
+  "id": "tiger2_porsche_shot_trap",
+  "name": "Tiger II (P) Porsche Turret + Shot Trap",
+  "description": "Authentic Krupp initial ('Porsche') curved 100mm turret front with -62 deg lower shot-trap chin, 40mm turret roof, 40mm horizontal hull roof deck, 150mm @ 50 deg upper glacis, and 100mm lower glacis.",
+  "arena": {
+    "width_m": 3.0,
+    "height_m": 1.5,
+    "depth_m": 1.1,
+    "target_x_m": 1.45,
+    "target_y_m": 0.78,
+    "target_z_m": 0.55
+  },
+  "plates": [
+    {
+      "name": "Tiger II (P) Curved Turret Front (100mm)",
+      "type": "tiger2_p_turret",
+      "shape": "tiger2_p_turret",
+      "x": 120.0,
+      "y": 155.0,
+      "z": 0.0,
+      "pitch": 0.0,
+      "yaw": 0.0,
+      "roll": 0.0,
+      "height": 480.0,
+      "width": 600.0,
+      "layers": [
+        { "material": "MAT_RHA", "thickness": 100.0, "face_hardened": false, "case_depth": 0.25 }
+      ],
+      "is_fixed": true,
+      "anchor_mode": "both_edges"
+    },
+    {
+      "name": "Tiger II (P) Turret Roof (40mm)",
+      "type": "box",
+      "shape": "box",
+      "x": 330.0,
+      "y": 368.0,
+      "z": 0.0,
+      "pitch": 90.0,
+      "yaw": 0.0,
+      "roll": 0.0,
+      "height": 340.0,
+      "width": 600.0,
+      "layers": [
+        { "material": "MAT_RHA", "thickness": 40.0, "face_hardened": false, "case_depth": 0.25 }
+      ],
+      "is_fixed": true,
+      "anchor_mode": "both_edges"
+    },
+    {
+      "name": "Tiger II Hull Roof (40mm Shot Trap)",
+      "type": "box",
+      "shape": "box",
+      "x": 150.0,
+      "y": -115.0,
+      "z": 0.0,
+      "pitch": 90.0,
+      "yaw": 0.0,
+      "roll": 0.0,
+      "height": 520.0,
+      "width": 600.0,
+      "layers": [
+        { "material": "MAT_RHA", "thickness": 40.0, "face_hardened": false, "case_depth": 0.25 }
+      ],
+      "is_fixed": true,
+      "anchor_mode": "both_edges"
+    },
+    {
+      "name": "Tiger II Upper Glacis (150mm @ -50 deg)",
+      "type": "box",
+      "shape": "box",
+      "x": -260.0,
+      "y": -245.0,
+      "z": 0.0,
+      "pitch": -50.0,
+      "yaw": 0.0,
+      "roll": 0.0,
+      "height": 400.0,
+      "width": 600.0,
+      "layers": [
+        { "material": "MAT_RHA", "thickness": 150.0, "face_hardened": false, "case_depth": 0.25 }
+      ],
+      "is_fixed": true,
+      "anchor_mode": "both_edges"
+    },
+    {
+      "name": "Tiger II Lower Glacis (100mm @ +50 deg)",
+      "type": "box",
+      "shape": "box",
+      "x": -315.0,
+      "y": -455.0,
+      "z": 0.0,
+      "pitch": 50.0,
+      "yaw": 0.0,
+      "roll": 0.0,
+      "height": 260.0,
+      "width": 600.0,
+      "layers": [
+        { "material": "MAT_RHA", "thickness": 100.0, "face_hardened": false, "case_depth": 0.25 }
+      ],
+      "is_fixed": true,
+      "anchor_mode": "both_edges"
+    }
+  ],
+  "recommended_aim_x_mm": -220.0,
+  "recommended_aim_y_mm": -25.0
+}

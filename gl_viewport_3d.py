@@ -1,0 +1,657 @@
+"""
+APS Terminal Ballistics Lab V9.0 - Hardware-Accelerated GPU OpenGL 3D Viewport
+==============================================================================
+Renders 3D MPM simulation frames (50k to 3M+ particles) directly on the NVIDIA
+GPU via OpenGL 3.3 Core shaders & VBOs at 60-144 FPS with:
+  - Spherical point-sprite PBR metallic shading & depth testing
+  - Zero-copy GPU-side X/Y/Z cross-section slicing (instant slider dragging)
+  - Material, Velocity, Damage, Temperature & Pressure colormaps + thermal glow
+  - Interactive 3D Orbit / Pan / Zoom + Follow Shell & Follow Armor tracking
+  - Domain bounding wireframe box, floor grid, and RGB axis triad
+"""
+
+import ctypes
+import math
+import time
+import numpy as np
+
+from PySide6.QtCore import Qt, Signal
+from PySide6.QtGui import QSurfaceFormat
+from PySide6.QtOpenGLWidgets import QOpenGLWidget
+
+from OpenGL import GL
+
+
+# ---------------------------------------------------------------------------
+# Material RGB Palette (matches V8.24 material_models_3d IDs 0..24)
+# ---------------------------------------------------------------------------
+MAT_RGB_LUT = np.array([
+    [130, 148, 168],  # 0: RHA Steel
+    [72,  82,  96],   # 1: Tungsten (WHA)
+    [195, 206, 218],  # 2: Aluminum 6061
+    [235, 92,  48],   # 3: Explosive (HE/ERA)
+    [118, 126, 136],  # 4: Soft Steel
+    [224, 138, 62],   # 5: Copper Liner
+    [245, 208, 66],   # 6: Fuze Brass
+    [82,  106, 78],   # 7: Depleted Uranium (DU)
+    [226, 218, 194],  # 8: Ceramic (SiC / Al2O3)
+    [98,  112, 132],  # 9: Projectile Steel
+    [54,  58,  64],   # 10: NERA Rubber
+    [164, 174, 186],  # 11: Titanium Ti-6Al-4V
+    [154, 174, 198],  # 12: FHA Steel
+    [60,  66,  78],   # 13: Tungsten Carbide (WC)
+    [192, 176, 118],  # 14: Kevlar Aramid
+    [178, 188, 198],  # 15: Aluminum Foam
+    [186, 144, 82],   # 16: Soviet STEF Textolite
+    [116, 134, 152],  # 17: Cast Homogeneous Armor (CHA)
+    [168, 188, 212],  # 18: High-Hardness Steel (HHS)
+    [140, 150, 160],  # 19: Fallback
+    [140, 150, 160],  # 20: Fallback
+    [140, 150, 160],  # 21: Fallback
+    [140, 150, 160],  # 22: Fallback
+    [140, 150, 160],  # 23: Fallback
+], dtype=np.uint8)
+
+
+# ---------------------------------------------------------------------------
+# OpenGL 3.3 Core GLSL Shaders
+# ---------------------------------------------------------------------------
+PARTICLE_VERT_SRC = """
+#version 330 core
+layout(location = 0) in vec3 aPos;
+layout(location = 1) in vec3 aColor;
+layout(location = 2) in float aScale;
+
+uniform mat4 uMVP;
+uniform mat4 uMV;
+uniform float uPointScale;
+uniform vec3 uSliceMin;
+uniform vec3 uSliceMax;
+
+out vec3 vColor;
+out float vClipped;
+
+void main() {
+    if (aPos.x < uSliceMin.x || aPos.x > uSliceMax.x ||
+        aPos.y < uSliceMin.y || aPos.y > uSliceMax.y ||
+        aPos.z < uSliceMin.z || aPos.z > uSliceMax.z ||
+        aScale <= 0.01) {
+        vClipped = 1.0;
+        gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+        gl_PointSize = 0.0;
+        return;
+    }
+    vClipped = 0.0;
+    vColor = aColor;
+    vec4 eyePos = uMV * vec4(aPos, 1.0);
+    float dist = max(0.15, -eyePos.z);
+    gl_Position = uMVP * vec4(aPos, 1.0);
+    gl_PointSize = clamp((uPointScale * aScale) / dist, 1.5, 26.0);
+}
+"""
+
+PARTICLE_FRAG_SRC = """
+#version 330 core
+in vec3 vColor;
+in float vClipped;
+
+out vec4 FragColor;
+
+void main() {
+    if (vClipped > 0.5) discard;
+    vec2 uv = gl_PointCoord * 2.0 - 1.0;
+    float r2 = dot(uv, uv);
+    if (r2 > 1.0) discard;
+
+    float z = sqrt(max(0.0, 1.0 - r2));
+    vec3 N = normalize(vec3(uv.x, -uv.y, z));
+
+    // Studio 3-point metallic lighting in view space
+    vec3 L1 = normalize(vec3(0.45, 0.72, 0.53));
+    vec3 L2 = normalize(vec3(-0.65, -0.20, 0.73));
+    vec3 V  = vec3(0.0, 0.0, 1.0);
+    vec3 H  = normalize(L1 + V);
+
+    float diff1 = max(dot(N, L1), 0.0);
+    float diff2 = max(dot(N, L2), 0.0) * 0.28;
+    float spec  = pow(max(dot(N, H), 0.0), 28.0) * 0.34;
+    float rim   = pow(1.0 - max(dot(N, V), 0.0), 2.5) * 0.16;
+
+    // Subtle edge ambient occlusion for depth readability
+    float ao = mix(0.76, 1.0, z);
+    vec3 col = vColor * (0.28 + 0.72 * diff1 + diff2) * ao + vec3(spec) + vec3(0.18, 0.28, 0.38) * rim;
+    FragColor = vec4(clamp(col, 0.0, 1.0), 1.0);
+}
+"""
+
+LINE_VERT_SRC = """
+#version 330 core
+layout(location = 0) in vec3 aPos;
+layout(location = 1) in vec3 aColor;
+
+uniform mat4 uMVP;
+out vec3 vColor;
+
+void main() {
+    vColor = aColor;
+    gl_Position = uMVP * vec4(aPos, 1.0);
+}
+"""
+
+LINE_FRAG_SRC = """
+#version 330 core
+in vec3 vColor;
+out vec4 FragColor;
+
+void main() {
+    FragColor = vec4(vColor, 1.0);
+}
+"""
+
+
+def _compile_shader(src: str, shader_type: int) -> int:
+    sid = GL.glCreateShader(shader_type)
+    GL.glShaderSource(sid, src)
+    GL.glCompileShader(sid)
+    ok = GL.glGetShaderiv(sid, GL.GL_COMPILE_STATUS)
+    if not ok:
+        log = GL.glGetShaderInfoLog(sid).decode("utf-8", errors="ignore")
+        raise RuntimeError(f"GLSL compile error: {log}")
+    return sid
+
+
+def _link_program(vert_src: str, frag_src: str) -> int:
+    vs = _compile_shader(vert_src, GL.GL_VERTEX_SHADER)
+    fs = _compile_shader(frag_src, GL.GL_FRAGMENT_SHADER)
+    prog = GL.glCreateProgram()
+    GL.glAttachShader(prog, vs)
+    GL.glAttachShader(prog, fs)
+    GL.glLinkProgram(prog)
+    ok = GL.glGetProgramiv(prog, GL.GL_LINK_STATUS)
+    GL.glDeleteShader(vs)
+    GL.glDeleteShader(fs)
+    if not ok:
+        log = GL.glGetProgramInfoLog(prog).decode("utf-8", errors="ignore")
+        raise RuntimeError(f"GLSL link error: {log}")
+    return prog
+
+
+def _perspective(fov_deg: float, aspect: float, z_near: float, z_far: float) -> np.ndarray:
+    f = 1.0 / math.tan(math.radians(fov_deg) * 0.5)
+    m = np.zeros((4, 4), dtype=np.float32)
+    m[0, 0] = f / max(1e-4, aspect)
+    m[1, 1] = f
+    m[2, 2] = (z_far + z_near) / (z_near - z_far)
+    m[2, 3] = (2.0 * z_far * z_near) / (z_near - z_far)
+    m[3, 2] = -1.0
+    return m
+
+
+def _look_at(eye: np.ndarray, target: np.ndarray, up: np.ndarray) -> np.ndarray:
+    f = target - eye
+    fn = np.linalg.norm(f)
+    f = f / fn if fn > 1e-8 else np.array([0.0, 0.0, -1.0], dtype=np.float32)
+    s = np.cross(f, up)
+    sn = np.linalg.norm(s)
+    s = s / sn if sn > 1e-8 else np.array([1.0, 0.0, 0.0], dtype=np.float32)
+    u = np.cross(s, f)
+    m = np.eye(4, dtype=np.float32)
+    m[0, :3] = s
+    m[1, :3] = u
+    m[2, :3] = -f
+    m[0, 3] = -np.dot(s, eye)
+    m[1, 3] = -np.dot(u, eye)
+    m[2, 3] = np.dot(f, eye)
+    return m
+
+
+def compute_particle_colors(pos, data_dict, mode="mat_id"):
+    """Fast vectorized uint8 RGB computation for GPU upload."""
+    n = len(pos)
+    if n == 0:
+        return np.zeros((0, 3), dtype=np.uint8)
+
+    if mode == "velocity":
+        vel = data_dict.get("velocity")
+        if vel is None:
+            vel = data_dict.get("vel")
+        if vel is not None and len(vel) == n:
+            spd = np.linalg.norm(vel, axis=1) if vel.ndim == 2 else np.abs(vel)
+        else:
+            spd = np.zeros(n, dtype=np.float32)
+        # Dynamic upper range (400..1800 m/s) so both WWII (~750 m/s) and APFSDS (~1700 m/s) pop vividly
+        vmax = float(np.percentile(spd, 99.5)) if n > 100 else float(np.max(spd) if n > 0 else 1000.0)
+        vmax = max(350.0, min(1800.0, vmax * 1.15))
+        t = np.clip(spd / vmax, 0.0, 1.0)
+        # Crisp scientific Turbo-like ramp: deep slate-blue -> cyan -> emerald -> yellow -> crimson
+        r = np.clip(28.0 + 227.0 * np.clip((t - 0.35) / 0.45, 0.0, 1.0), 0, 255)
+        g = np.clip(46.0 + 209.0 * np.sin(np.clip(t * 1.12, 0.0, 1.0) * math.pi), 0, 255)
+        b = np.clip(88.0 + 167.0 * np.sin(np.clip(t * 2.0, 0.0, 1.0) * math.pi) - 65.0 * np.clip((t - 0.45) / 0.55, 0.0, 1.0), 0, 255)
+        return np.stack([r, g, b], axis=1).astype(np.uint8)
+
+    if mode == "damage":
+        dmg = data_dict.get("damage", np.zeros(n, dtype=np.float32))
+        t = np.clip(dmg, 0.0, 1.0)
+        r = np.clip(90.0 + 165.0 * t, 0, 255)
+        g = np.clip(150.0 * (1.0 - 0.72 * t) + 70.0 * np.sin(t * math.pi), 0, 255)
+        b = np.clip(175.0 * (1.0 - t), 0, 255)
+        return np.stack([r, g, b], axis=1).astype(np.uint8)
+
+    if mode == "temperature":
+        tmp = data_dict.get("temperature", np.full(n, 298.0, dtype=np.float32))
+        t = np.clip((tmp - 300.0) / 2600.0, 0.0, 1.0)
+        r = np.clip(45.0 + 210.0 * np.power(t, 0.55), 0, 255)
+        g = np.clip(55.0 + 200.0 * np.power(np.clip((t - 0.22) / 0.78, 0.0, 1.0), 0.9), 0, 255)
+        b = np.clip(85.0 * (1.0 - t) + 255.0 * np.power(np.clip((t - 0.65) / 0.35, 0.0, 1.0), 1.2), 0, 255)
+        return np.stack([r, g, b], axis=1).astype(np.uint8)
+
+    if mode == "pressure":
+        p = np.abs(data_dict.get("pressure", np.zeros(n, dtype=np.float32)))
+        if n > 0 and float(np.max(p)) > 1e5:
+            p = p * 1e-9  # Auto-convert Pa -> GPa
+        t = np.clip(p / 12.0, 0.0, 1.0)
+        r = np.clip(42.0 + 213.0 * np.power(t, 0.60), 0, 255)
+        g = np.clip(70.0 + 185.0 * np.sin(t * math.pi * 0.85), 0, 255)
+        b = np.clip(155.0 * (1.0 - 0.78 * t), 0, 255)
+        return np.stack([r, g, b], axis=1).astype(np.uint8)
+
+    # Default: Material Types + Thermal Incandescence Glow
+    mat_id = np.clip(data_dict.get("mat_id", np.zeros(n, dtype=np.int32)).astype(np.int32), 0, len(MAT_RGB_LUT) - 1)
+    rgb = MAT_RGB_LUT[mat_id].astype(np.float32)
+
+    # Slight tint differentiation for projectile core vs armor
+    is_proj = data_dict.get("is_proj")
+    if is_proj is not None:
+        pmask = is_proj > 0
+        if np.any(pmask):
+            rgb[pmask, 0] = np.clip(rgb[pmask, 0] * 0.95 + 18.0, 0, 255)
+            rgb[pmask, 1] = np.clip(rgb[pmask, 1] * 0.98 + 10.0, 0, 255)
+
+    # Thermal incandescence glow for white-hot / glowing ejecta (T > 950 K)
+    tmp = data_dict.get("temperature")
+    if tmp is not None:
+        hot = tmp > 950.0
+        if np.any(hot):
+            g = np.clip((tmp[hot] - 950.0) / 2200.0, 0.0, 1.0)
+            rgb[hot, 0] = rgb[hot, 0] * (1.0 - g) + 255.0 * g
+            rgb[hot, 1] = rgb[hot, 1] * (1.0 - g) + (120.0 + 135.0 * g) * g
+            rgb[hot, 2] = rgb[hot, 2] * (1.0 - g) + (30.0 + 190.0 * (g ** 2)) * g
+
+    return np.clip(rgb, 0, 255).astype(np.uint8)
+
+
+class GPUViewport3D(QOpenGLWidget):
+    """Hardware-accelerated OpenGL 3.3 Core 3D Particle Viewport."""
+
+    stats_updated = Signal(float, int)  # (fps, particle_count)
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        fmt = QSurfaceFormat()
+        fmt.setVersion(3, 3)
+        fmt.setProfile(QSurfaceFormat.CoreProfile)
+        fmt.setDepthBufferSize(24)
+        fmt.setSamples(4)
+        self.setFormat(fmt)
+
+        self.setMinimumSize(480, 320)
+        self.setFocusPolicy(Qt.StrongFocus)
+
+        # Camera state (spherical orbit around target)
+        self.domain = np.array([1.8, 1.0, 0.8], dtype=np.float32)
+        self.target = self.domain * 0.5
+        self.azimuth = math.radians(-35.0)
+        self.elevation = math.radians(18.0)
+        self.distance = 2.15
+        self.fov_deg = 42.0
+
+        # Rendering controls
+        self.color_mode = "mat_id"
+        self.point_size_mult = 1.0
+        self.spall_size_scale = 0.55
+        self.hide_he = False
+        self.follow_shell = False
+        self.follow_armor = False
+        self.show_box = True
+
+        # Normalized [0..1] slice bounds
+        self.slice_min_norm = np.array([0.0, 0.0, 0.0], dtype=np.float32)
+        self.slice_max_norm = np.array([1.0, 1.0, 1.0], dtype=np.float32)
+
+        # Cached frame data on CPU for instant colormap / spall-scale re-coloring
+        self._pos = None
+        self._data = None
+        self._num_particles = 0
+        self._dirty_gpu = False
+        self._dirty_lines = True
+
+        # GL object handles
+        self._p_prog = 0
+        self._l_prog = 0
+        self._p_vao = 0
+        self._p_vbo_pos = 0
+        self._p_vbo_col = 0
+        self._p_vbo_scl = 0
+        self._l_vao = 0
+        self._l_vbo = 0
+        self._l_count = 0
+        self._gl_ready = False
+
+        # Mouse interaction
+        self._last_mouse = None
+        self._drag_mode = None
+
+        # FPS tracking
+        self._fps_t0 = time.perf_counter()
+        self._fps_frames = 0
+        self._last_fps = 60.0
+
+    # --- OpenGL Lifecycle --------------------------------------------------
+    def initializeGL(self):
+        GL.glClearColor(0.055, 0.075, 0.115, 1.0)
+        GL.glEnable(GL.GL_DEPTH_TEST)
+        GL.glEnable(GL.GL_PROGRAM_POINT_SIZE)
+
+        self._p_prog = _link_program(PARTICLE_VERT_SRC, PARTICLE_FRAG_SRC)
+        self._l_prog = _link_program(LINE_VERT_SRC, LINE_FRAG_SRC)
+
+        self._p_vao = GL.glGenVertexArrays(1)
+        self._p_vbo_pos, self._p_vbo_col, self._p_vbo_scl = GL.glGenBuffers(3)
+
+        GL.glBindVertexArray(self._p_vao)
+        GL.glBindBuffer(GL.GL_ARRAY_BUFFER, self._p_vbo_pos)
+        GL.glEnableVertexAttribArray(0)
+        GL.glVertexAttribPointer(0, 3, GL.GL_FLOAT, GL.GL_FALSE, 0, ctypes.c_void_p(0))
+
+        GL.glBindBuffer(GL.GL_ARRAY_BUFFER, self._p_vbo_col)
+        GL.glEnableVertexAttribArray(1)
+        GL.glVertexAttribPointer(1, 3, GL.GL_UNSIGNED_BYTE, GL.GL_TRUE, 0, ctypes.c_void_p(0))
+
+        GL.glBindBuffer(GL.GL_ARRAY_BUFFER, self._p_vbo_scl)
+        GL.glEnableVertexAttribArray(2)
+        GL.glVertexAttribPointer(2, 1, GL.GL_FLOAT, GL.GL_FALSE, 0, ctypes.c_void_p(0))
+        GL.glBindVertexArray(0)
+
+        self._l_vao = GL.glGenVertexArrays(1)
+        self._l_vbo = GL.glGenBuffers(1)
+        GL.glBindVertexArray(self._l_vao)
+        GL.glBindBuffer(GL.GL_ARRAY_BUFFER, self._l_vbo)
+        GL.glEnableVertexAttribArray(0)
+        GL.glVertexAttribPointer(0, 3, GL.GL_FLOAT, GL.GL_FALSE, 24, ctypes.c_void_p(0))
+        GL.glEnableVertexAttribArray(1)
+        GL.glVertexAttribPointer(1, 3, GL.GL_FLOAT, GL.GL_FALSE, 24, ctypes.c_void_p(12))
+        GL.glBindVertexArray(0)
+
+        self._gl_ready = True
+        self._rebuild_domain_lines()
+        if self._dirty_gpu and self._pos is not None:
+            self._upload_particles_to_gpu()
+
+    def resizeGL(self, w: int, h: int):
+        GL.glViewport(0, 0, max(1, w), max(1, h))
+
+    def _rebuild_domain_lines(self):
+        if not self._gl_ready:
+            return
+        lx, ly, lz = float(self.domain[0]), float(self.domain[1]), float(self.domain[2])
+        verts = []
+
+        def add_line(p0, p1, c):
+            verts.extend([p0[0], p0[1], p0[2], c[0], c[1], c[2]])
+            verts.extend([p1[0], p1[1], p1[2], c[0], c[1], c[2]])
+
+        # Domain bounding box (subtle slate-cyan)
+        bc = (0.20, 0.34, 0.48)
+        corners = [
+            (0, 0, 0), (lx, 0, 0), (lx, ly, 0), (0, ly, 0),
+            (0, 0, lz), (lx, 0, lz), (lx, ly, lz), (0, ly, lz),
+        ]
+        edges = [
+            (0, 1), (1, 2), (2, 3), (3, 0),
+            (4, 5), (5, 6), (6, 7), (7, 4),
+            (0, 4), (1, 5), (2, 6), (3, 7),
+        ]
+        for a, b in edges:
+            add_line(corners[a], corners[b], bc)
+
+        # Floor grid on y = 0
+        gc = (0.12, 0.18, 0.26)
+        nx = max(2, int(round(lx / 0.2)))
+        nz = max(2, int(round(lz / 0.2)))
+        for i in range(1, nx):
+            x = i * lx / nx
+            add_line((x, 0.0, 0.0), (x, 0.0, lz), gc)
+        for k in range(1, nz):
+            z = k * lz / nz
+            add_line((0.0, 0.0, z), (lx, 0.0, z), gc)
+
+        # Origin RGB axis triad
+        ax = min(lx, ly, lz) * 0.22
+        add_line((0, 0, 0), (ax, 0, 0), (0.95, 0.28, 0.28))
+        add_line((0, 0, 0), (0, ax, 0), (0.25, 0.90, 0.42))
+        add_line((0, 0, 0), (0, 0, ax), (0.28, 0.65, 0.98))
+
+        arr = np.asarray(verts, dtype=np.float32)
+        self._l_count = len(arr) // 6
+        GL.glBindBuffer(GL.GL_ARRAY_BUFFER, self._l_vbo)
+        GL.glBufferData(GL.GL_ARRAY_BUFFER, arr.nbytes, arr, GL.GL_STATIC_DRAW)
+        self._dirty_lines = False
+
+    def _upload_particles_to_gpu(self):
+        if not self._gl_ready or self._pos is None:
+            return
+        pos = np.ascontiguousarray(self._pos, dtype=np.float32)
+        n = len(pos)
+        if n == 0:
+            self._num_particles = 0
+            self._dirty_gpu = False
+            return
+
+        cols = np.ascontiguousarray(compute_particle_colors(pos, self._data, self.color_mode), dtype=np.uint8)
+        scales = np.ones(n, dtype=np.float32)
+        dmg = self._data.get("damage")
+        if dmg is not None:
+            broken = dmg > 0.65
+            scales[broken] = float(self.spall_size_scale)
+        if self.hide_he:
+            mat_id = self._data.get("mat_id")
+            if mat_id is not None:
+                scales[mat_id == 3] = 0.0
+
+        GL.glBindBuffer(GL.GL_ARRAY_BUFFER, self._p_vbo_pos)
+        GL.glBufferData(GL.GL_ARRAY_BUFFER, pos.nbytes, pos, GL.GL_DYNAMIC_DRAW)
+
+        GL.glBindBuffer(GL.GL_ARRAY_BUFFER, self._p_vbo_col)
+        GL.glBufferData(GL.GL_ARRAY_BUFFER, cols.nbytes, cols, GL.GL_DYNAMIC_DRAW)
+
+        GL.glBindBuffer(GL.GL_ARRAY_BUFFER, self._p_vbo_scl)
+        GL.glBufferData(GL.GL_ARRAY_BUFFER, scales.nbytes, scales, GL.GL_DYNAMIC_DRAW)
+
+        self._num_particles = n
+        self._dirty_gpu = False
+
+    def paintGL(self):
+        GL.glClear(GL.GL_COLOR_BUFFER_BIT | GL.GL_DEPTH_BUFFER_BIT)
+        if not self._gl_ready:
+            return
+
+        if self._dirty_lines:
+            self._rebuild_domain_lines()
+        if self._dirty_gpu:
+            self._upload_particles_to_gpu()
+
+        w = max(1, self.width())
+        h = max(1, self.height())
+        aspect = float(w) / float(h)
+
+        ce = math.cos(self.elevation)
+        eye = self.target + np.array([
+            self.distance * ce * math.sin(self.azimuth),
+            self.distance * math.sin(self.elevation),
+            self.distance * ce * math.cos(self.azimuth),
+        ], dtype=np.float32)
+        up = np.array([0.0, 1.0, 0.0], dtype=np.float32)
+
+        mv = _look_at(eye, self.target, up)
+        proj = _perspective(self.fov_deg, aspect, 0.02, 40.0)
+        mvp = proj @ mv
+
+        # 1. Draw domain wireframe & floor grid
+        if self.show_box and self._l_count > 0:
+            GL.glUseProgram(self._l_prog)
+            loc_mvp = GL.glGetUniformLocation(self._l_prog, "uMVP")
+            GL.glUniformMatrix4fv(loc_mvp, 1, GL.GL_TRUE, mvp)
+            GL.glBindVertexArray(self._l_vao)
+            GL.glDrawArrays(GL.GL_LINES, 0, self._l_count)
+            GL.glBindVertexArray(0)
+
+        # 2. Draw particles via GPU VBO
+        if self._num_particles > 0:
+            GL.glUseProgram(self._p_prog)
+            GL.glUniformMatrix4fv(GL.glGetUniformLocation(self._p_prog, "uMVP"), 1, GL.GL_TRUE, mvp)
+            GL.glUniformMatrix4fv(GL.glGetUniformLocation(self._p_prog, "uMV"), 1, GL.GL_TRUE, mv)
+
+            # Adaptive point size scaled by viewport height & particle density
+            density_f = 1.0 if self._num_particles < 120000 else (0.78 if self._num_particles < 400000 else 0.58)
+            pt_scale = float(h) * 0.0115 * self.point_size_mult * density_f
+            GL.glUniform1f(GL.glGetUniformLocation(self._p_prog, "uPointScale"), pt_scale)
+
+            smin = self.slice_min_norm * self.domain
+            smax = self.slice_max_norm * self.domain
+            GL.glUniform3f(GL.glGetUniformLocation(self._p_prog, "uSliceMin"), float(smin[0]), float(smin[1]), float(smin[2]))
+            GL.glUniform3f(GL.glGetUniformLocation(self._p_prog, "uSliceMax"), float(smax[0]), float(smax[1]), float(smax[2]))
+
+            GL.glBindVertexArray(self._p_vao)
+            GL.glDrawArrays(GL.GL_POINTS, 0, self._num_particles)
+            GL.glBindVertexArray(0)
+
+        # Track live FPS
+        self._fps_frames += 1
+        now = time.perf_counter()
+        dt = now - self._fps_t0
+        if dt >= 0.4:
+            self._last_fps = self._fps_frames / dt
+            self._fps_frames = 0
+            self._fps_t0 = now
+            self.stats_updated.emit(self._last_fps, self._num_particles)
+
+    # --- Public Data & Camera API ------------------------------------------
+    def set_domain(self, lx: float, ly: float, lz: float, reset_camera: bool = False):
+        new_dom = np.array([float(lx), float(ly), float(lz)], dtype=np.float32)
+        if not np.allclose(new_dom, self.domain):
+            self.domain = new_dom
+            self._dirty_lines = True
+            if reset_camera:
+                self.reset_camera()
+            self.update()
+
+    def set_frame_data(self, pos: np.ndarray, data_dict: dict, domain=None):
+        if domain is not None:
+            self.set_domain(domain[0], domain[1], domain[2], reset_camera=False)
+        self._pos = pos
+        self._data = data_dict
+        self._dirty_gpu = True
+
+        # Auto-tracking: Follow Shell or Follow Armor
+        if pos is not None and len(pos) > 0:
+            ip = data_dict.get("is_proj")
+            dmg = data_dict.get("damage")
+            if self.follow_shell and ip is not None:
+                m = (ip > 0) & (dmg < 0.85) if dmg is not None else (ip > 0)
+                if np.any(m):
+                    self.target = np.mean(pos[m], axis=0).astype(np.float32)
+            elif self.follow_armor and ip is not None:
+                m = (ip == 0) & (dmg < 0.70) if dmg is not None else (ip == 0)
+                if np.any(m):
+                    self.target = np.mean(pos[m], axis=0).astype(np.float32)
+
+        self.update()
+
+    def set_color_mode(self, mode: str):
+        self.color_mode = mode
+        if self._pos is not None:
+            self._dirty_gpu = True
+            self.update()
+
+    def set_point_size(self, mult: float):
+        self.point_size_mult = max(0.3, min(3.0, float(mult)))
+        self.update()
+
+    def set_spall_scale(self, scale: float):
+        self.spall_size_scale = max(0.0, min(1.5, float(scale)))
+        if self._pos is not None:
+            self._dirty_gpu = True
+            self.update()
+
+    def set_hide_he(self, hide: bool):
+        self.hide_he = bool(hide)
+        if self._pos is not None:
+            self._dirty_gpu = True
+            self.update()
+
+    def set_slice_bounds(self, min_xyz, max_xyz):
+        self.slice_min_norm = np.asarray(min_xyz, dtype=np.float32)
+        self.slice_max_norm = np.asarray(max_xyz, dtype=np.float32)
+        self.update()
+
+    def set_view_preset(self, preset: str):
+        self.target = self.domain * 0.5
+        diag = float(np.linalg.norm(self.domain))
+        self.distance = max(0.9, diag * 0.98)
+        p = preset.lower()
+        if p == "side":
+            self.azimuth = 0.0
+            self.elevation = 0.0
+        elif p == "top":
+            self.azimuth = 0.0
+            self.elevation = math.radians(88.0)
+        elif p == "front":
+            self.azimuth = math.radians(-90.0)
+            self.elevation = 0.0
+        elif p == "rear":
+            self.azimuth = math.radians(90.0)
+            self.elevation = 0.0
+        else:  # iso
+            self.azimuth = math.radians(-35.0)
+            self.elevation = math.radians(18.0)
+        self.update()
+
+    def reset_camera(self):
+        self.set_view_preset("iso")
+
+    # --- Mouse Orbit / Pan / Zoom ------------------------------------------
+    def mousePressEvent(self, event):
+        self._last_mouse = event.position()
+        if event.button() == Qt.LeftButton and not (event.modifiers() & Qt.ControlModifier):
+            self._drag_mode = "orbit"
+        elif event.button() in (Qt.RightButton, Qt.MiddleButton) or (event.button() == Qt.LeftButton and (event.modifiers() & Qt.ControlModifier)):
+            self._drag_mode = "pan"
+
+    def mouseMoveEvent(self, event):
+        if self._last_mouse is None or self._drag_mode is None:
+            return
+        pos = event.position()
+        dx = float(pos.x() - self._last_mouse.x())
+        dy = float(pos.y() - self._last_mouse.y())
+        self._last_mouse = pos
+
+        if self._drag_mode == "orbit":
+            self.azimuth -= dx * 0.0075
+            self.elevation = max(math.radians(-88.0), min(math.radians(88.0), self.elevation + dy * 0.0075))
+            self.update()
+        elif self._drag_mode == "pan":
+            scale = self.distance * 0.0018
+            right = np.array([math.cos(self.azimuth), 0.0, -math.sin(self.azimuth)], dtype=np.float32)
+            up = np.array([0.0, 1.0, 0.0], dtype=np.float32)
+            self.target = self.target - right * (dx * scale) + up * (dy * scale)
+            self.update()
+
+    def mouseReleaseEvent(self, event):
+        self._drag_mode = None
+        self._last_mouse = None
+
+    def wheelEvent(self, event):
+        delta = event.angleDelta().y()
+        factor = 0.88 if delta > 0 else 1.13
+        self.distance = max(0.22, min(12.0, self.distance * factor))
+        self.update()

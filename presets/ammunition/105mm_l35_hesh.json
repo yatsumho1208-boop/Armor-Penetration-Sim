@@ -1,0 +1,13 @@
+{
+    "preset_type": "ammunition",
+    "version": "8.18.0",
+    "id": "105mm_l35_hesh",
+    "name": "105mm L35 HESH Squash Head",
+    "type": "HESH",
+    "speed": 730.0,
+    "calibre": 105.0,
+    "fuze_delay": 0.00016,
+    "he_filler_g": 2990.0,
+    "he_type": "COMP_B",
+    "description": "Plastic explosive squash head with authentic 2,990g Composition B/C4 filler generating internal rear spall"
+}

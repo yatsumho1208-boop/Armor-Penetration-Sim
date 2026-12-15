@@ -1,0 +1,55 @@
+{
+    "preset_type": "scenario",
+    "version": "8.7.0",
+    "name": "120mm DM53 APFSDS vs 100mm Sloped RHA",
+    "arena": {
+        "width_m": 1.8,
+        "height_m": 1.0,
+        "depth_m": 0.8,
+        "target_x_m": 0.9,
+        "target_y_m": 0.5,
+        "target_z_m": 0.4
+    },
+    "simulation": {
+        "preset": "balanced",
+        "frames": 50,
+        "substeps": 20
+    },
+    "plates": [
+        {
+            "name": "Glacis Plate",
+            "type": "rect",
+            "x": 80.0,
+            "y": 0.0,
+            "z": 0.0,
+            "pitch": 45.0,
+            "yaw": 0.0,
+            "roll": 0.0,
+            "height": 600.0,
+            "width": 500.0,
+            "layers": [
+                {
+                    "material": "MAT_RHA",
+                    "thickness": 100.0
+                }
+            ],
+            "is_fixed": true,
+            "anchor_mode": "both_edges"
+        }
+    ],
+    "projectiles": [
+        {
+            "name": "120mm DM53 APFSDS",
+            "type": "APFSDS",
+            "speed": 1750.0,
+            "calibre": 120.0,
+            "length": 685.0,
+            "x": -550.0,
+            "y": 0.0,
+            "z": 0.0,
+            "pitch": 0.0,
+            "yaw": 0.0,
+            "enabled": true
+        }
+    ]
+}

@@ -1,0 +1,12 @@
+{
+  "name": "Panzerfaust 60 149mm HEAT",
+  "type": "HEAT",
+  "speed": 45.0,
+  "calibre": 149.0,
+  "length_mm": 440.0,
+  "fuze_delay": 0.0,
+  "he_filler_g": 800.0,
+  "he_type": "RDX_WAX",
+  "spin_rpm": 0.0,
+  "description": "WWII German Panzerfaust 60 oversized 149mm bulbous drum shaped-charge warhead with tail shaft (~200mm RHA penetration)."
+}

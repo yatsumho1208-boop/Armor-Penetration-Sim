@@ -1,0 +1,73 @@
+{
+  "preset_type": "armor",
+  "version": "8.17.1",
+  "id": "panther_mantlet_shot_trap",
+  "name": "Panther Ausf. A Mantlet Shot Trap",
+  "description": "Curved 100mm cylindrical gun mantlet (-52 deg lower shot-trap lip) above a thin 16mm horizontal hull roof deck and 80mm @ 55 deg upper glacis.",
+  "arena": {
+    "width_m": 2.8,
+    "height_m": 1.4,
+    "depth_m": 1.0,
+    "target_x_m": 1.4,
+    "target_y_m": 0.72,
+    "target_z_m": 0.5
+  },
+  "plates": [
+    {
+      "name": "Panther Curved Gun Mantlet (100mm)",
+      "type": "saukopf_mantlet",
+      "shape": "saukopf_mantlet",
+      "x": 110.0,
+      "y": 120.0,
+      "z": 0.0,
+      "pitch": 0.0,
+      "yaw": 0.0,
+      "roll": 0.0,
+      "height": 380.0,
+      "width": 560.0,
+      "layers": [
+        { "material": "MAT_RHA", "thickness": 100.0, "face_hardened": false, "case_depth": 0.25 }
+      ],
+      "is_fixed": true,
+      "anchor_mode": "both_edges"
+    },
+    {
+      "name": "Panther Hull Roof (16mm Shot Trap)",
+      "type": "box",
+      "shape": "box",
+      "x": 130.0,
+      "y": -110.0,
+      "z": 0.0,
+      "pitch": 90.0,
+      "yaw": 0.0,
+      "roll": 0.0,
+      "height": 460.0,
+      "width": 560.0,
+      "layers": [
+        { "material": "MAT_RHA", "thickness": 16.0, "face_hardened": false, "case_depth": 0.25 }
+      ],
+      "is_fixed": true,
+      "anchor_mode": "both_edges"
+    },
+    {
+      "name": "Panther Upper Glacis (80mm @ -55 deg)",
+      "type": "box",
+      "shape": "box",
+      "x": -272.0,
+      "y": -230.0,
+      "z": 0.0,
+      "pitch": -55.0,
+      "yaw": 0.0,
+      "roll": 0.0,
+      "height": 420.0,
+      "width": 560.0,
+      "layers": [
+        { "material": "MAT_RHA", "thickness": 80.0, "face_hardened": false, "case_depth": 0.25 }
+      ],
+      "is_fixed": true,
+      "anchor_mode": "both_edges"
+    }
+  ],
+  "recommended_aim_x_mm": -220.0,
+  "recommended_aim_y_mm": -20.0
+}

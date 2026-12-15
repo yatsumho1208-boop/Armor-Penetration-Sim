@@ -1,0 +1,13 @@
+{
+    "preset_type": "ammunition",
+    "version": "8.17.0",
+    "id": "125mm_3bm42_mango_wha",
+    "name": "125mm 3BM42 Mango (WHA)",
+    "type": "APFSDS",
+    "core_material": "MAT_TUNGSTEN",
+    "speed": 1700.0,
+    "calibre": 125.0,
+    "length_mm": 570.0,
+    "fuze_delay": 0.0,
+    "description": "Soviet/Russian 125mm 3BM42 Mango dual-core Tungsten Heavy Alloy APFSDS"
+}

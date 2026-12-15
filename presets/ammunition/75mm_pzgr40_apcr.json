@@ -1,0 +1,11 @@
+{
+    "preset_type": "ammunition",
+    "version": "8.7.0",
+    "id": "75mm_pzgr40_apcr",
+    "name": "75mm PzGr 40 APCR",
+    "type": "APCR",
+    "speed": 990.0,
+    "calibre": 75.0,
+    "fuze_delay": 0.0,
+    "description": "Rigid composite tungsten carbide core with lightweight aluminum carrier"
+}

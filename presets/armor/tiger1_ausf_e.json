@@ -1,0 +1,127 @@
+{
+  "preset_type": "armor",
+  "version": "8.17.1",
+  "id": "tiger1_ausf_e",
+  "name": "Tiger I Ausf. E Heavy Front",
+  "description": "Iconic Panzer VI Tiger I Ausf. E: 100mm turret face + overlapping 100mm gun mantlet, 25mm hull roof, 100mm @ -9 deg driver's front plate, 60mm @ -80 deg glacis shelf, and 100mm @ +24 deg lower nose.",
+  "arena": {
+    "width_m": 2.8,
+    "height_m": 1.4,
+    "depth_m": 1.0,
+    "target_x_m": 1.4,
+    "target_y_m": 0.72,
+    "target_z_m": 0.5
+  },
+  "plates": [
+    {
+      "name": "Tiger I Overlapping Gun Mantlet (100mm)",
+      "type": "box",
+      "shape": "box",
+      "x": 35.0,
+      "y": 175.0,
+      "z": 0.0,
+      "pitch": -8.0,
+      "yaw": 0.0,
+      "roll": 0.0,
+      "height": 240.0,
+      "width": 520.0,
+      "layers": [
+        { "material": "MAT_RHA", "thickness": 100.0, "face_hardened": false, "case_depth": 0.25 }
+      ],
+      "is_fixed": true,
+      "anchor_mode": "both_edges"
+    },
+    {
+      "name": "Tiger I Turret Front Plate (100mm @ -8 deg)",
+      "type": "box",
+      "shape": "box",
+      "x": 145.0,
+      "y": 175.0,
+      "z": 0.0,
+      "pitch": -8.0,
+      "yaw": 0.0,
+      "roll": 0.0,
+      "height": 340.0,
+      "width": 580.0,
+      "layers": [
+        { "material": "MAT_RHA", "thickness": 100.0, "face_hardened": false, "case_depth": 0.25 }
+      ],
+      "is_fixed": true,
+      "anchor_mode": "both_edges"
+    },
+    {
+      "name": "Tiger I Hull Roof Deck (25mm)",
+      "type": "box",
+      "shape": "box",
+      "x": 115.0,
+      "y": -10.0,
+      "z": 0.0,
+      "pitch": 90.0,
+      "yaw": 0.0,
+      "roll": 0.0,
+      "height": 390.0,
+      "width": 580.0,
+      "layers": [
+        { "material": "MAT_RHA", "thickness": 25.0, "face_hardened": false, "case_depth": 0.25 }
+      ],
+      "is_fixed": true,
+      "anchor_mode": "both_edges"
+    },
+    {
+      "name": "Tiger I Driver Front Plate (100mm @ -9 deg)",
+      "type": "box",
+      "shape": "box",
+      "x": -95.0,
+      "y": -125.0,
+      "z": 0.0,
+      "pitch": -9.0,
+      "yaw": 0.0,
+      "roll": 0.0,
+      "height": 230.0,
+      "width": 580.0,
+      "layers": [
+        { "material": "MAT_RHA", "thickness": 100.0, "face_hardened": false, "case_depth": 0.25 }
+      ],
+      "is_fixed": true,
+      "anchor_mode": "both_edges"
+    },
+    {
+      "name": "Tiger I Glacis Shelf (60mm @ -80 deg)",
+      "type": "box",
+      "shape": "box",
+      "x": -225.0,
+      "y": -250.0,
+      "z": 0.0,
+      "pitch": -80.0,
+      "yaw": 0.0,
+      "roll": 0.0,
+      "height": 230.0,
+      "width": 580.0,
+      "layers": [
+        { "material": "MAT_RHA", "thickness": 60.0, "face_hardened": false, "case_depth": 0.25 }
+      ],
+      "is_fixed": true,
+      "anchor_mode": "both_edges"
+    },
+    {
+      "name": "Tiger I Lower Nose Plate (100mm @ +24 deg)",
+      "type": "box",
+      "shape": "box",
+      "x": -295.0,
+      "y": -375.0,
+      "z": 0.0,
+      "pitch": 24.0,
+      "yaw": 0.0,
+      "roll": 0.0,
+      "height": 230.0,
+      "width": 580.0,
+      "layers": [
+        { "material": "MAT_RHA", "thickness": 100.0, "face_hardened": false, "case_depth": 0.25 }
+      ],
+      "is_fixed": true,
+      "anchor_mode": "both_edges"
+    }
+  ],
+  "recommended_aim_x_mm": -380.0,
+  "recommended_aim_y_mm": -125.0
+}

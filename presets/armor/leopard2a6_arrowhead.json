@@ -1,0 +1,77 @@
+{
+    "preset_type": "armor",
+    "version": "8.17.0",
+    "id": "leopard2a6_arrowhead",
+    "name": "Leopard 2A6 Arrowhead Wedge + Main NERA Composite",
+    "description": "Hollow spaced arrowhead wedge (upper & lower 60-deg FHA deflection plates) ahead of the main Leopard 2A6 NERA/SiC/RHA turret array with rear Kevlar spall liner",
+    "arena": {
+        "width_m": 2.6,
+        "height_m": 1.2,
+        "depth_m": 0.8,
+        "target_x_m": 1.3,
+        "target_y_m": 0.6,
+        "target_z_m": 0.4
+    },
+    "plates": [
+        {
+            "name": "Arrowhead Upper Wedge (60 deg)",
+            "type": "box",
+            "shape": "box",
+            "x": -180.0,
+            "y": 135.0,
+            "z": 0.0,
+            "pitch": -60.0,
+            "yaw": 0.0,
+            "roll": 0.0,
+            "height": 340.0,
+            "width": 440.0,
+            "layers": [
+                {"material": "MAT_FHA", "thickness": 35.0, "face_hardened": true, "case_depth": 0.35},
+                {"material": "MAT_RUBBER", "thickness": 15.0}
+            ],
+            "is_fixed": true,
+            "anchor_mode": "both_edges"
+        },
+        {
+            "name": "Arrowhead Lower Wedge (-60 deg)",
+            "type": "box",
+            "shape": "box",
+            "x": -180.0,
+            "y": -135.0,
+            "z": 0.0,
+            "pitch": 60.0,
+            "yaw": 0.0,
+            "roll": 0.0,
+            "height": 340.0,
+            "width": 440.0,
+            "layers": [
+                {"material": "MAT_FHA", "thickness": 35.0, "face_hardened": true, "case_depth": 0.35},
+                {"material": "MAT_RUBBER", "thickness": 15.0}
+            ],
+            "is_fixed": true,
+            "anchor_mode": "both_edges"
+        },
+        {
+            "name": "Main Turret Composite + Kevlar Liner",
+            "type": "box",
+            "shape": "box",
+            "x": 110.0,
+            "y": 0.0,
+            "z": 0.0,
+            "pitch": 0.0,
+            "yaw": 0.0,
+            "roll": 0.0,
+            "height": 620.0,
+            "width": 440.0,
+            "layers": [
+                {"material": "MAT_RHA", "thickness": 40.0},
+                {"material": "MAT_RUBBER", "thickness": 20.0},
+                {"material": "MAT_CERAMIC", "thickness": 60.0},
+                {"material": "MAT_RHA", "thickness": 95.0},
+                {"material": "MAT_KEVLAR", "thickness": 25.0}
+            ],
+            "is_fixed": true,
+            "anchor_mode": "both_edges"
+        }
+    ]
+}
