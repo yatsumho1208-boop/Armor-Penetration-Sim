@@ -4,12 +4,15 @@
 [![Engine](https://img.shields.io/badge/compute-NVIDIA%20CUDA%20%2B%20Numba%20CPU-10b981.svg)](#)
 [![UI](https://img.shields.io/badge/desktop-PySide6%20%2B%20OpenGL%203.3-6366f1.svg)](#)
 [![Python](https://img.shields.io/badge/python-3.12-f59e0b.svg)](#)
+[![YouTube](https://img.shields.io/badge/YouTube-%40APSBallistics-ef4444.svg?logo=youtube&logoColor=white)](https://www.youtube.com/@APSBallistics)
 
 A high-fidelity **3D GPU/CPU MLS-MPM Hydrocode & Terminal Ballistics Simulation Suite** built for simulating modern and WWII armor-penetration physics in full 3D — complete with a native Windows desktop app (`APS_Ballistics_Lab.exe`), a **60–144 FPS hardware OpenGL 3.3 viewport**, a **persistent warm Taichi NVIDIA CUDA engine**, **Cinema PBR smooth-surface rendering**, and **Director Mode** 24-bit MP4/GIF video export.
 
 > **Why I built this:** I'm a huge tank enthusiast and couldn't find an armor penetration simulator that was both accurate enough and easy to use. I made a [2D version](https://github.com/yatsumho1208-boop/Armor-Penetration-Sim-2D) about a year ago, felt it could be much better, so I rebuilt it from the ground up in 3D :)
 >
 > **Try the Live 2D Web Demo:** https://yatsumho1208-boop.github.io/Armor-Penetration-Sim/sim/
+>
+> **Watch 3D Impact Shorts on YouTube:** https://www.youtube.com/@APSBallistics
 
 ---
 
