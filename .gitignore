@@ -1,4 +1,4 @@
-﻿logs_3d/
+logs_3d/
 runs/
 scratch/
 __pycache__/
@@ -10,9 +10,7 @@ __pycache__/
 *.vtk
 *.vtk.gz
 *.mp4
+!docs/assets/*.mp4
 *.gif
 .venv/
-
-*.stl
-
 *.stl
