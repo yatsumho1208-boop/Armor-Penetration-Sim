@@ -147,6 +147,16 @@
       padding: 16px; overflow-x: auto; font-family: Consolas, monospace; font-size: 0.86rem; color: #cbd5e1;
     }
 
+    .shorts-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 18px; }
+    .short-card {
+      background: var(--panel); border: 1px solid var(--border); border-radius: 12px;
+      overflow: hidden; display: flex; flex-direction: column;
+    }
+    .short-card video { width: 100%; aspect-ratio: 9 / 16; object-fit: cover; background: #050912; display: block; }
+    .short-meta { padding: 10px 12px; border-top: 1px solid var(--border); }
+    .short-tag { font-size: 0.72rem; font-weight: 700; color: var(--cyan); text-transform: uppercase; letter-spacing: 0.4px; }
+    .short-title { font-size: 0.9rem; font-weight: 700; color: #f8fafc; margin-top: 2px; }
+
     footer { padding: 36px 0; text-align: center; color: var(--muted); font-size: 0.88rem; }
   </style>
 </head>
@@ -159,6 +169,7 @@
       <a href="#features">Physics</a>
       <a href="#materials">Materials</a>
       <a href="#showcase">Showcase</a>
+      <a href="#shorts-library">Shorts Library</a>
       <a href="#quickstart">Quickstart</a>
       <a href="sim/index.html" style="color:var(--emerald);">▶ Live 2D Sim</a>
       <a href="https://github.com/yatsumho1208-boop/Armor-Penetration-Sim" target="_blank">GitHub ↗</a>
@@ -259,6 +270,13 @@
     </div>
   </section>
 
+  <!-- Shorts Video Library -->
+  <section id="shorts-library">
+    <h2>9:16 Impact Shorts Library</h2>
+    <p class="sub">Vertical simulation clips exported directly from APS 3D Ballistics Lab V9.0.</p>
+    <div class="shorts-grid" id="shorts-grid"></div>
+  </section>
+
   <!-- Quickstart -->
   <section id="quickstart">
     <h2>Quickstart &amp; CUDA Setup</h2>
@@ -311,6 +329,29 @@ python aps_desktop_app.py</pre>
   }
 
   renderMats(MATERIALS);
+
+  // Load vertical 9:16 Shorts Library from assets/shorts/library.json
+  fetch('assets/shorts/library.json')
+    .then(r => r.ok ? r.json() : [])
+    .then(items => {
+      const grid = document.getElementById('shorts-grid');
+      if (!items || !items.length) {
+        grid.innerHTML = '<div class="card"><p>More vertical impact clips coming soon!</p></div>';
+        return;
+      }
+      grid.innerHTML = items.map(v => {
+        const src = v.file.startsWith('http') ? v.file : ('assets/shorts/' + v.file);
+        return `
+          <div class="short-card">
+            <video src="${src}" controls muted loop playsinline preload="metadata"></video>
+            <div class="short-meta">
+              <div class="short-tag">${v.tag || '3D Ballistics'}</div>
+              <div class="short-title">${v.title || 'Simulation Clip'}</div>
+            </div>
+          </div>`;
+      }).join('');
+    })
+    .catch(() => {});
 </script>
 </body>
 </html>

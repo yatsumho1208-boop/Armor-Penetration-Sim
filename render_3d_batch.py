@@ -631,8 +631,12 @@ def render_screen_space_smooth_surface_numba(
         gnz = min(100, int(span_z * inv_cell) + 3)
         intact_grid = np.zeros((gnx, gny, gnz), dtype=np.uint16)
 
+        n_spd0 = speed_vals.shape[0]
         for p in range(n):
-            if dmg_vals[p] < 0.78:
+            sp_p = speed_vals[p] if p < n_spd0 else 0.0
+            is_pr_p = 1 if (p < n_proj and is_proj_arr[p] > 0) else 0
+            # Only stationary/slow intact ARMOR counts as solid plate anchor (never flying ejecta or projectile!)
+            if is_pr_p == 0 and dmg_vals[p] < 0.78 and sp_p < 85.0:
                 gx = int((world_pos[p, 0] - xmin) * inv_cell) + 1
                 gy = int((world_pos[p, 1] - ymin) * inv_cell) + 1
                 gz = int((world_pos[p, 2] - zmin) * inv_cell) + 1
@@ -642,7 +646,10 @@ def render_screen_space_smooth_surface_numba(
 
         for p in nb.prange(n):
             dp = dmg_vals[p]
-            if dp >= 0.80:
+            sp_p = speed_vals[p] if p < n_spd0 else 0.0
+            is_pr_p = 1 if (p < n_proj and is_proj_arr[p] > 0) else 0
+            # Detached armor spall/ejecta OR fractured shell debris far from intact armor
+            if (is_pr_p == 0 and (dp >= 0.78 or sp_p >= 180.0)) or (is_pr_p == 1 and dp >= 0.92 and sp_p >= 180.0):
                 gx = int((world_pos[p, 0] - xmin) * inv_cell) + 1
                 gy = int((world_pos[p, 1] - ymin) * inv_cell) + 1
                 gz = int((world_pos[p, 2] - zmin) * inv_cell) + 1
@@ -657,7 +664,7 @@ def render_screen_space_smooth_surface_numba(
                                     xx = gx + dx
                                     if 0 <= xx < gnx:
                                         intact_nb += int(intact_grid[xx, yy, zz])
-                # Detached from intact solid plate/projectile => true spall (hide/shrink cleanly!)
+                # Detached from intact solid plate => true spall (hide/shrink cleanly!)
                 if intact_nb < 4:
                     is_broken_arr[p] = 1
 
@@ -1416,6 +1423,92 @@ def _get_studio_bg(width, height):
     return bg.copy()
 
 
+@nb.njit(parallel=True, fastmath=True, cache=True)
+def filter_detached_spall_numba(pos, dmg, spd, is_proj):
+    """
+    O(N) 3D Spatial-Isolation Detached-Spall Filter executed BEFORE Early-Z culling.
+    Returns boolean uint8 keep_mask (1 = keep solid armor/crater rim/intact shell, 0 = hide detached spall).
+    Eliminates both flying armor ejecta and shattered shell cap spray across ALL colormaps without
+    leaving Early-Z occlusion holes in the intact plates behind the spall!
+    """
+    n = pos.shape[0]
+    keep = np.ones(n, dtype=np.uint8)
+    if n == 0:
+        return keep
+
+    xmin = pos[0, 0]; xmax = xmin
+    ymin = pos[0, 1]; ymax = ymin
+    zmin = pos[0, 2]; zmax = zmin
+    for p in range(1, n):
+        px0 = pos[p, 0]; py0 = pos[p, 1]; pz0 = pos[p, 2]
+        if px0 < xmin: xmin = px0
+        elif px0 > xmax: xmax = px0
+        if py0 < ymin: ymin = py0
+        elif py0 > ymax: ymax = py0
+        if pz0 < zmin: zmin = pz0
+        elif pz0 > zmax: zmax = pz0
+
+    cell_sz = 0.016
+    span_x = max(0.05, xmax - xmin)
+    span_y = max(0.05, ymax - ymin)
+    span_z = max(0.05, zmax - zmin)
+    if span_x / cell_sz > 120.0:
+        cell_sz = span_x / 120.0
+    if span_y / cell_sz > 96.0:
+        cell_sz = max(cell_sz, span_y / 96.0)
+    if span_z / cell_sz > 96.0:
+        cell_sz = max(cell_sz, span_z / 96.0)
+
+    inv_cell = 1.0 / cell_sz
+    gnx = min(124, int(span_x * inv_cell) + 3)
+    gny = min(100, int(span_y * inv_cell) + 3)
+    gnz = min(100, int(span_z * inv_cell) + 3)
+    intact_grid = np.zeros((gnx, gny, gnz), dtype=np.uint16)
+
+    has_spd = spd.shape[0] == n
+    has_ip = is_proj.shape[0] == n
+
+    for p in range(n):
+        sp_p = spd[p] if has_spd else 0.0
+        ip_p = is_proj[p] if has_ip else 0
+        if ip_p == 0 and dmg[p] < 0.78 and sp_p < 85.0:
+            gx = int((pos[p, 0] - xmin) * inv_cell) + 1
+            gy = int((pos[p, 1] - ymin) * inv_cell) + 1
+            gz = int((pos[p, 2] - zmin) * inv_cell) + 1
+            if 0 <= gx < gnx and 0 <= gy < gny and 0 <= gz < gnz:
+                if intact_grid[gx, gy, gz] < 65000:
+                    intact_grid[gx, gy, gz] += 1
+
+    for p in nb.prange(n):
+        dp = dmg[p]
+        sp_p = spd[p] if has_spd else 0.0
+        ip_p = is_proj[p] if has_ip else 0
+        if ip_p > 0:
+            # Shattered flying projectile cap/jacket fragments -> hide cleanly
+            if dp >= 0.85 and sp_p >= 140.0:
+                keep[p] = 0
+        else:
+            # Detached armor spall/ejecta far from stationary intact plate -> hide cleanly
+            if dp >= 0.78 or sp_p >= 140.0:
+                gx = int((pos[p, 0] - xmin) * inv_cell) + 1
+                gy = int((pos[p, 1] - ymin) * inv_cell) + 1
+                gz = int((pos[p, 2] - zmin) * inv_cell) + 1
+                intact_nb = 0
+                for dz in range(-1, 2):
+                    zz = gz + dz
+                    if 0 <= zz < gnz:
+                        for dy in range(-1, 2):
+                            yy = gy + dy
+                            if 0 <= yy < gny:
+                                for dx in range(-1, 2):
+                                    xx = gx + dx
+                                    if 0 <= xx < gnx:
+                                        intact_nb += int(intact_grid[xx, yy, zz])
+                if intact_nb < 4:
+                    keep[p] = 0
+    return keep
+
+
 def fast_render_3d_viewport(pos, data_dict, visual_mode="mat_id", azimuth=45.0, elevation=0.0,
                             slice_mode="none", plane_pos=0.0, invert_slice=False,
                             thickness=0.05,
@@ -1437,11 +1530,10 @@ def fast_render_3d_viewport(pos, data_dict, visual_mode="mat_id", azimuth=45.0, 
     active_keys = {"mat_id"}
     if smooth_surface:
         active_keys.add("is_proj")
-    if smooth_surface and visual_mode == "mat_id":
         active_keys.add("damage")
+        active_keys.add("velocity")
+    if smooth_surface and visual_mode == "mat_id":
         active_keys.add("temperature")
-        if cinema_fx and subsample == 1:
-            active_keys.add("velocity")
     if visual_mode == "damage":
         active_keys.add("damage")
     elif visual_mode == "pressure":
@@ -1460,6 +1552,20 @@ def fast_render_3d_viewport(pos, data_dict, visual_mode="mat_id", azimuth=45.0, 
     )
 
     num_pts = len(pos_cut)
+    # Pre-projection detached-spall hiding when spall_scale == 0:
+    # Works identically across ALL colormaps (mat_id, velocity, damage, pressure, temp)
+    # and prevents hidden flying spall from Early-Z culling intact armor/shell behind it!
+    if num_pts > 0 and float(spall_scale) <= 0.005 and "damage" in data_cut:
+        d_pre = np.ascontiguousarray(data_cut["damage"], dtype=np.float32)
+        v_pre = data_cut.get("velocity")
+        spd_pre = np.ascontiguousarray(np.linalg.norm(v_pre, axis=1), dtype=np.float32) if (v_pre is not None and len(v_pre) == num_pts) else np.zeros(0, dtype=np.float32)
+        ip_pre = np.ascontiguousarray(data_cut["is_proj"], dtype=np.int32) if ("is_proj" in data_cut and len(data_cut["is_proj"]) == num_pts) else np.zeros(0, dtype=np.int32)
+        keep_u8 = filter_detached_spall_numba(np.ascontiguousarray(pos_cut, dtype=np.float32), d_pre, spd_pre, ip_pre)
+        keep_b = keep_u8 > 0
+        if not np.all(keep_b):
+            pos_cut = pos_cut[keep_b]
+            data_cut = {k: (v[keep_b] if hasattr(v, "__len__") and len(v) == num_pts else v) for k, v in data_cut.items()}
+            num_pts = len(pos_cut)
     cfg = VISUAL_MODES.get(visual_mode, VISUAL_MODES["mat_id"])
 
     # 3D Camera Rotation Matrix
@@ -1580,27 +1686,30 @@ def fast_render_3d_viewport(pos, data_dict, visual_mode="mat_id", azimuth=45.0, 
                 surv_wpos = np.ascontiguousarray(pos_cut[surv_order], dtype=np.float32)
                 use_cin = 1 if (cinema_fx and step_sub == 1) else 0
                 d_src_all = data_cut.get("damage")
+                v_src_all = data_cut.get("velocity")
                 surv_dmg = np.ascontiguousarray(d_src_all[surv_order], dtype=np.float32) if (d_src_all is not None and len(d_src_all) == num_pts) else np.zeros(len(sx), dtype=np.float32)
+                if v_src_all is not None and len(v_src_all) == num_pts:
+                    v_surv = v_src_all[surv_order]
+                    spd_arr = np.ascontiguousarray(np.linalg.norm(v_surv, axis=1), dtype=np.float32)
+                else:
+                    v_surv = None
+                    spd_arr = np.zeros(0, dtype=np.float32)
+
                 if visual_mode == "mat_id":
                     t_src_all = data_cut.get("temperature")
-                    v_src_all = data_cut.get("velocity")
                     surv_tmp = np.ascontiguousarray(t_src_all[surv_order], dtype=np.float32) if (t_src_all is not None and len(t_src_all) == num_pts) else np.full(len(sx), 298.0, dtype=np.float32)
-                    if use_cin == 1 and v_src_all is not None and len(v_src_all) == num_pts:
-                        v_surv = v_src_all[surv_order]
+                    if use_cin == 1 and v_surv is not None:
                         v_rot = v_surv @ rot_cam.T
                         vx_scr = np.ascontiguousarray(v_rot[:, 0], dtype=np.float32)
                         vy_scr = np.ascontiguousarray(-v_rot[:, 1], dtype=np.float32)
-                        spd_arr = np.ascontiguousarray(np.linalg.norm(v_surv, axis=1), dtype=np.float32)
                     else:
                         vx_scr = np.zeros(0, dtype=np.float32)
                         vy_scr = np.zeros(0, dtype=np.float32)
-                        spd_arr = np.zeros(0, dtype=np.float32)
                     phys_fx = 1
                 else:
                     surv_tmp = np.full(len(sx), 298.0, dtype=np.float32)
                     vx_scr = np.zeros(0, dtype=np.float32)
                     vy_scr = np.zeros(0, dtype=np.float32)
-                    spd_arr = np.zeros(0, dtype=np.float32)
                     phys_fx = 0
                 ip_src_all = data_cut.get("is_proj")
                 if ip_src_all is not None and len(ip_src_all) == num_pts:
@@ -1767,6 +1876,20 @@ def render_3d_frame(pos, data_dict, visual_mode="mat_id", azimuth=45.0, elevatio
     )
 
     num_pts = len(pos_cut)
+    # Pre-projection detached-spall hiding when spall_scale == 0:
+    # Works identically across ALL colormaps (mat_id, velocity, damage, pressure, temp)
+    # and prevents hidden flying spall from Early-Z culling intact armor/shell behind it!
+    if num_pts > 0 and float(spall_scale) <= 0.005 and "damage" in data_cut:
+        d_pre = np.ascontiguousarray(data_cut["damage"], dtype=np.float32)
+        v_pre = data_cut.get("velocity")
+        spd_pre = np.ascontiguousarray(np.linalg.norm(v_pre, axis=1), dtype=np.float32) if (v_pre is not None and len(v_pre) == num_pts) else np.zeros(0, dtype=np.float32)
+        ip_pre = np.ascontiguousarray(data_cut["is_proj"], dtype=np.int32) if ("is_proj" in data_cut and len(data_cut["is_proj"]) == num_pts) else np.zeros(0, dtype=np.int32)
+        keep_u8 = filter_detached_spall_numba(np.ascontiguousarray(pos_cut, dtype=np.float32), d_pre, spd_pre, ip_pre)
+        keep_b = keep_u8 > 0
+        if not np.all(keep_b):
+            pos_cut = pos_cut[keep_b]
+            data_cut = {k: (v[keep_b] if hasattr(v, "__len__") and len(v) == num_pts else v) for k, v in data_cut.items()}
+            num_pts = len(pos_cut)
     if num_pts == 0:
         # Return blank placeholder image
         w, h = int(figsize[0] * dpi), int(figsize[1] * dpi)
@@ -1953,10 +2076,9 @@ def _collect_needed_keys(visual_mode, smooth_surface, cinema_fx, camera_keyframe
     if any_smooth:
         keys.add("is_proj")
         keys.add("damage")
+        keys.add("velocity")
     if any_smooth and ("mat_id" in modes):
         keys.add("temperature")
-        if cinema_fx:
-            keys.add("velocity")
     for vm in modes:
         if vm in ("damage", "pressure", "stress_eff", "temperature", "velocity"):
             keys.add(vm)

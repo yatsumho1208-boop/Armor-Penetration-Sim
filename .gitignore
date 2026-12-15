@@ -11,6 +11,7 @@ __pycache__/
 *.vtk.gz
 *.mp4
 !docs/assets/*.mp4
+!docs/assets/shorts/*.mp4
 *.gif
 .venv/
 *.stl
