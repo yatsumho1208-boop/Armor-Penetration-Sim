@@ -202,7 +202,7 @@
       </div>
     </div>
     <div class="hero-img">
-      <video src="assets/superpershing.mp4" poster="assets/cinema_pbr_spall_v9.png" autoplay loop muted playsinline controls controlsList="nodownload" oncontextmenu="return false;"></video>
+      <video src="assets/superpershing.mp4" poster="assets/cinema_pbr_spall_v9.png" autoplay loop muted playsinline controls></video>
       <div class="hero-cap">Live V9.0 3D Hydrocode Demo — Super Pershing spaced boilerplate armor impact rendered in Cinema PBR on NVIDIA CUDA.</div>
     </div>
   </section>
@@ -343,7 +343,7 @@ python aps_desktop_app.py</pre>
         const src = v.file.startsWith('http') ? v.file : ('assets/shorts/' + v.file);
         return `
           <div class="short-card">
-            <video src="${src}" controls controlsList="nodownload" oncontextmenu="return false;" muted loop playsinline preload="metadata"></video>
+            <video src="${src}" controls muted loop playsinline preload="auto"></video>
             <div class="short-meta">
               <div class="short-tag">${v.tag || '3D Ballistics'}</div>
               <div class="short-title">${v.title || 'Simulation Clip'}</div>
