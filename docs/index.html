@@ -1,0 +1,459 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>APS 3D Terminal Ballistics Lab V9.0 — GPU Hydrocode Suite</title>
+  <style>
+    :root {
+      --bg: #070c17;
+      --panel: #0f172a;
+      --panel-2: #162033;
+      --border: #1e293b;
+      --text: #e2e8f0;
+      --muted: #94a3b8;
+      --cyan: #38bdf8;
+      --emerald: #10b981;
+      --amber: #f59e0b;
+      --red: #ef4444;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html { scroll-behavior: smooth; }
+    body {
+      background: radial-gradient(circle at 20% 0%, #0f1f3a 0%, var(--bg) 45%);
+      color: var(--text);
+      font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+      line-height: 1.6;
+    }
+    a { color: var(--cyan); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+
+    /* Nav */
+    nav {
+      position: sticky; top: 0; z-index: 50;
+      background: rgba(7, 12, 23, 0.88);
+      backdrop-filter: blur(10px);
+      border-bottom: 1px solid var(--border);
+    }
+    .nav-inner {
+      max-width: 1180px; margin: 0 auto; padding: 14px 20px;
+      display: flex; align-items: center; justify-content: space-between; gap: 16px;
+    }
+    .brand { font-weight: 800; font-size: 1.05rem; letter-spacing: 0.4px; color: var(--cyan); }
+    .nav-links { display: flex; gap: 20px; flex-wrap: wrap; font-size: 0.92rem; }
+    .nav-links a { color: var(--muted); font-weight: 600; }
+    .nav-links a:hover { color: #fff; text-decoration: none; }
+
+    /* Layout */
+    .container { max-width: 1180px; margin: 0 auto; padding: 0 20px; }
+    section { padding: 64px 0; border-bottom: 1px solid rgba(30, 41, 59, 0.6); }
+
+    /* Hero */
+    .hero { padding: 72px 0 60px; display: grid; grid-template-columns: 1.1fr 1fr; gap: 36px; align-items: center; }
+    @media (max-width: 900px) { .hero { grid-template-columns: 1fr; } }
+    .badge {
+      display: inline-block; padding: 4px 12px; border-radius: 999px;
+      background: rgba(56, 189, 248, 0.12); border: 1px solid rgba(56, 189, 248, 0.4);
+      color: var(--cyan); font-size: 0.82rem; font-weight: 700; margin-bottom: 14px;
+    }
+    h1 { font-size: clamp(2rem, 4vw, 3rem); line-height: 1.15; margin-bottom: 16px; color: #f8fafc; }
+    .lead { color: var(--muted); font-size: 1.05rem; margin-bottom: 24px; }
+    .cta-row { display: flex; gap: 12px; flex-wrap: wrap; margin-bottom: 24px; }
+    .btn {
+      display: inline-flex; align-items: center; gap: 8px;
+      padding: 11px 20px; border-radius: 8px; font-weight: 700; font-size: 0.95rem;
+      border: 1px solid transparent; cursor: pointer; transition: 0.15s;
+    }
+    .btn-primary { background: var(--emerald); color: #04130d; }
+    .btn-primary:hover { background: #34d399; text-decoration: none; }
+    .btn-secondary { background: var(--panel-2); color: #f8fafc; border-color: #334155; }
+    .btn-secondary:hover { border-color: var(--cyan); text-decoration: none; }
+
+    .stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
+    @media (max-width: 600px) { .stats { grid-template-columns: repeat(2, 1fr); } }
+    .stat {
+      background: var(--panel); border: 1px solid var(--border);
+      border-radius: 8px; padding: 10px 12px; text-align: center;
+    }
+    .stat strong { display: block; font-size: 1.15rem; color: var(--cyan); }
+    .stat span { font-size: 0.78rem; color: var(--muted); }
+
+    .hero-img {
+      border-radius: 12px; overflow: hidden;
+      border: 1px solid #334155; box-shadow: 0 20px 50px rgba(0, 0, 0, 0.55);
+      background: var(--panel);
+    }
+    .hero-img img { width: 100%; display: block; }
+    .hero-cap { padding: 10px 14px; font-size: 0.82rem; color: var(--muted); border-top: 1px solid var(--border); }
+
+    /* Cards & Grids */
+    h2 { font-size: 1.75rem; margin-bottom: 10px; color: #f8fafc; }
+    .sub { color: var(--muted); margin-bottom: 28px; }
+    .grid-3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 18px; }
+    .grid-2 { display: grid; grid-template-columns: repeat(2, 1fr); gap: 22px; }
+    @media (max-width: 850px) { .grid-3, .grid-2 { grid-template-columns: 1fr; } }
+    .card {
+      background: var(--panel); border: 1px solid var(--border);
+      border-radius: 10px; padding: 20px;
+    }
+    .card h3 { color: var(--cyan); font-size: 1.05rem; margin-bottom: 8px; }
+    .card p { color: var(--muted); font-size: 0.92rem; }
+
+    /* Interactive Calculator */
+    .calc-tabs { display: flex; gap: 8px; margin-bottom: 18px; }
+    .tab-btn {
+      padding: 8px 16px; border-radius: 6px; border: 1px solid #334155;
+      background: var(--panel-2); color: var(--muted); font-weight: 700; cursor: pointer;
+    }
+    .tab-btn.active { background: var(--cyan); color: #06131f; border-color: var(--cyan); }
+    .calc-grid { display: grid; grid-template-columns: 1.15fr 0.85fr; gap: 22px; }
+    @media (max-width: 850px) { .calc-grid { grid-template-columns: 1fr; } }
+    .field { margin-bottom: 14px; }
+    .field label { display: flex; justify-content: space-between; font-size: 0.88rem; color: var(--muted); margin-bottom: 4px; }
+    .field label strong { color: #f8fafc; font-family: Consolas, monospace; }
+    .field input[type="range"], .field select {
+      width: 100%; accent-color: var(--cyan);
+      background: var(--panel-2); color: #f8fafc;
+      border: 1px solid #334155; border-radius: 6px; padding: 6px;
+    }
+    .result-box {
+      background: #060a14; border: 1px solid #1e293b; border-radius: 10px;
+      padding: 20px; display: flex; flex-direction: column; justify-content: center; gap: 14px;
+    }
+    .metric { display: flex; justify-content: space-between; align-items: baseline; border-bottom: 1px solid #1e293b; padding-bottom: 8px; }
+    .metric span { color: var(--muted); font-size: 0.9rem; }
+    .metric strong { font-family: Consolas, monospace; font-size: 1.2rem; color: var(--cyan); }
+    .verdict {
+      text-align: center; padding: 12px; border-radius: 8px;
+      font-weight: 800; font-size: 1rem; letter-spacing: 0.5px;
+    }
+    .v-pen { background: rgba(16, 185, 129, 0.15); color: #34d399; border: 1px solid #10b981; }
+    .v-stop { background: rgba(239, 68, 68, 0.15); color: #f87171; border: 1px solid #ef4444; }
+    .v-marg { background: rgba(245, 158, 11, 0.15); color: #fbbf24; border: 1px solid #f59e0b; }
+
+    /* Materials Table */
+    .search-bar {
+      width: 100%; max-width: 360px; padding: 9px 12px; margin-bottom: 14px;
+      border-radius: 6px; border: 1px solid #334155; background: var(--panel); color: #fff;
+    }
+    .table-wrap { overflow-x: auto; border: 1px solid var(--border); border-radius: 10px; }
+    table { width: 100%; border-collapse: collapse; background: var(--panel); font-size: 0.9rem; }
+    th, td { padding: 10px 14px; text-align: left; border-bottom: 1px solid var(--border); }
+    th { background: var(--panel-2); color: var(--cyan); font-weight: 700; }
+    tr:hover td { background: rgba(56, 189, 248, 0.05); }
+    code { font-family: Consolas, monospace; background: #1e293b; padding: 2px 6px; border-radius: 4px; font-size: 0.85em; }
+    pre {
+      background: #060a14; border: 1px solid var(--border); border-radius: 8px;
+      padding: 16px; overflow-x: auto; font-family: Consolas, monospace; font-size: 0.86rem; color: #cbd5e1;
+    }
+
+    footer { padding: 36px 0; text-align: center; color: var(--muted); font-size: 0.88rem; }
+  </style>
+</head>
+<body>
+
+<nav>
+  <div class="nav-inner">
+    <div class="brand">⚡ APS BALLISTICS LAB V9.0</div>
+    <div class="nav-links">
+      <a href="#features">Physics</a>
+      <a href="#calculator">Calculator</a>
+      <a href="#materials">Materials</a>
+      <a href="#showcase">Showcase</a>
+      <a href="#quickstart">Quickstart</a>
+      <a href="https://github.com/yatsumho1208-boop/Armor-Penetration-Sim" target="_blank">GitHub ↗</a>
+    </div>
+  </div>
+</nav>
+
+<div class="container">
+  <!-- Hero -->
+  <section class="hero" style="border-bottom: 1px solid var(--border);">
+    <div>
+      <span class="badge">V9.0.0 • NVIDIA CUDA + OpenGL 3.3 Desktop Suite</span>
+      <h1>3D GPU Hydrocode &amp; Terminal Ballistics Lab</h1>
+      <p class="lead">
+        Simulate modern APFSDS, tandem-charge HEAT, HESH, and WWII APHE impacts against multi-layer composite, ceramic, and ERA armor in full 3D — powered by a persistent warm Taichi CUDA solver and a 60–144 FPS OpenGL viewport.
+      </p>
+      <div class="cta-row">
+        <a class="btn btn-primary" href="https://github.com/yatsumho1208-boop/Armor-Penetration-Sim/releases" target="_blank">⬇ Download V9.0.0</a>
+        <a class="btn btn-secondary" href="https://github.com/yatsumho1208-boop/Armor-Penetration-Sim" target="_blank">View Source on GitHub</a>
+        <a class="btn btn-secondary" href="#calculator">🧮 Try Calculator</a>
+      </div>
+      <div class="stats">
+        <div class="stat"><strong>19</strong><span>Materials</span></div>
+        <div class="stat"><strong>4-Field</strong><span>Bardenhagen Contact</span></div>
+        <div class="stat"><strong>144 FPS</strong><span>OpenGL 3.3 GPU</span></div>
+        <div class="stat"><strong>Multi-Hit</strong><span>Full-State Follow-Up</span></div>
+      </div>
+    </div>
+    <div class="hero-img">
+      <img src="assets/cinema_pbr_spall_v9.png" alt="APS 3D Terminal Ballistics Lab V9.0 — 3.48M Particle Spaced Armor Impact" />
+      <div class="hero-cap">V9.0 Cinema PBR 6-Pass Smooth Surface — 3.48M particle spaced-armor penetration &amp; spall plume on NVIDIA RTX 4070 SUPER.</div>
+    </div>
+  </section>
+
+  <!-- Features -->
+  <section id="features">
+    <h2>Core Physics &amp; Engineering Features</h2>
+    <p class="sub">Built from first-principles 3D MLS-MPM continuum mechanics with full CPU &amp; NVIDIA CUDA GPU parity.</p>
+    <div class="grid-3">
+      <div class="card">
+        <h3>🚀 Persistent Warm CUDA Engine</h3>
+        <p>Active 4×4×4 sparse block bitmask, batched single-sync stepping, Morton Z-order sorting, and warm VRAM retention (~0.5–4 ms/substep on RTX 4070 SUPER).</p>
+      </div>
+      <div class="card">
+        <h3>🛡️ 4-Field Bardenhagen Contact</h3>
+        <p>Independent sliding, friction, and oblique hydrodynamic bite across Main Armor, Penetrator Core, Sacrificial Cap, and ERA Reactive Flyer fields.</p>
+      </div>
+      <div class="card">
+        <h3>💥 True Multi-Hit Follow-Up</h3>
+        <p>Preserves full velocity, stress, plastic strain, damage, craters, and spent ERA state from the previous shot so follow-up rounds strike weakened armor while spall keeps flying.</p>
+      </div>
+      <div class="card">
+        <h3>🔬 Advanced Material Models</h3>
+        <p>Mie-Grüneisen Shock Hugoniot EOS, 5-parameter Johnson-Cook fracture, 3D Weibull chunking, JH-2 ceramic dwell, Mooney-Rivlin NERA, asymmetric Kevlar, and DU/Ti/Al pyrophoricity.</p>
+      </div>
+      <div class="card">
+        <h3>✨ Cinema PBR &amp; Director Mode</h3>
+        <p>6-pass screen-space smooth solid reconstruction with 3D spatial-isolation spall hiding, HDR thermal bloom, keyframed camera choreography, and 24-bit H.264 MP4/GIF export.</p>
+      </div>
+      <div class="card">
+        <h3>📊 Full Ballistics Toolkit</h3>
+        <p>3D Armor &amp; Shell Builder (STL import, APHE filler cutaway, Range drag), automated binary-search V50 Finder, Batch Sweeps, Validation Suite, and HTML Reports.</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- Interactive Browser Calculator -->
+  <section id="calculator">
+    <h2>Interactive Ballistics Penetration Calculator</h2>
+    <p class="sub">Run instant analytical estimates right in your browser (uses the same Lanz-Odermatt &amp; De Marre equations built into V9.0's Armor Builder).</p>
+
+    <div class="calc-tabs">
+      <button class="tab-btn active" id="tab-apfsds" onclick="setCalcMode('apfsds')">APFSDS (Lanz-Odermatt)</button>
+      <button class="tab-btn" id="tab-ap" onclick="setCalcMode('ap')">WWII AP / APCBC (De Marre)</button>
+    </div>
+
+    <div class="card">
+      <div class="calc-grid">
+        <div>
+          <div id="inputs-apfsds">
+            <div class="field">
+              <label>Penetrator Material</label>
+              <select id="rod-mat" onchange="updateCalc()">
+                <option value="17600">Tungsten Heavy Alloy — WHA (17,600 kg/m³)</option>
+                <option value="18600">Depleted Uranium — DU (18,600 kg/m³)</option>
+                <option value="14800">Tungsten Carbide — WC-Co (14,800 kg/m³)</option>
+              </select>
+            </div>
+            <div class="field">
+              <label>Rod Length <strong><span id="lbl-rod-len">685</span> mm</strong></label>
+              <input type="range" id="rod-len" min="250" max="900" value="685" oninput="updateCalc()" />
+            </div>
+            <div class="field">
+              <label>Rod Diameter <strong><span id="lbl-rod-dia">24</span> mm</strong></label>
+              <input type="range" id="rod-dia" min="16" max="36" value="24" oninput="updateCalc()" />
+            </div>
+            <div class="field">
+              <label>Muzzle Velocity <strong><span id="lbl-rod-vel">1750</span> m/s</strong></label>
+              <input type="range" id="rod-vel" min="1200" max="2000" value="1750" oninput="updateCalc()" />
+            </div>
+          </div>
+
+          <div id="inputs-ap" style="display:none;">
+            <div class="field">
+              <label>Shell Calibre <strong><span id="lbl-ap-cal">88</span> mm</strong></label>
+              <input type="range" id="ap-cal" min="37" max="152" value="88" oninput="updateCalc()" />
+            </div>
+            <div class="field">
+              <label>Shell Mass <strong><span id="lbl-ap-mass">10.2</span> kg</strong></label>
+              <input type="range" id="ap-mass" min="1.0" max="45.0" step="0.2" value="10.2" oninput="updateCalc()" />
+            </div>
+            <div class="field">
+              <label>Muzzle Velocity <strong><span id="lbl-ap-vel">1000</span> m/s</strong></label>
+              <input type="range" id="ap-vel" min="500" max="1250" value="1000" oninput="updateCalc()" />
+            </div>
+          </div>
+
+          <div class="field">
+            <label>Engagement Range <strong><span id="lbl-range">500</span> m</strong></label>
+            <input type="range" id="range-m" min="0" max="3000" step="50" value="500" oninput="updateCalc()" />
+          </div>
+          <div class="field">
+            <label>Target RHA Plate Thickness <strong><span id="lbl-thick">120</span> mm</strong></label>
+            <input type="range" id="plate-thick" min="20" max="400" step="5" value="120" oninput="updateCalc()" />
+          </div>
+          <div class="field">
+            <label>Armor Slope / Obliquity <strong><span id="lbl-slope">60</span>°</strong></label>
+            <input type="range" id="plate-slope" min="0" max="75" value="60" oninput="updateCalc()" />
+          </div>
+        </div>
+
+        <div class="result-box">
+          <div class="metric"><span>Impact Velocity (after drag)</span><strong id="out-vimp">1,708 m/s</strong></div>
+          <div class="metric"><span>Line-of-Sight (LOS) Armor</span><strong id="out-los">240 mm</strong></div>
+          <div class="metric"><span>Estimated Penetration (RHA)</span><strong id="out-pen">612 mm</strong></div>
+          <div class="metric"><span>Penetration Margin</span><strong id="out-margin">+372 mm</strong></div>
+          <div id="out-verdict" class="verdict v-pen">COMPLETE PENETRATION</div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Materials -->
+  <section id="materials">
+    <h2>19-Material Constitutive Library</h2>
+    <p class="sub">Search all materials calibrated in <code>material_models_3d.py</code> and <code>simulation_config.json</code>.</p>
+    <input class="search-bar" id="mat-search" type="text" placeholder="Filter materials (e.g. Ceramic, Steel, DU, Kevlar)..." oninput="filterMats()" />
+    <div class="table-wrap">
+      <table id="mat-table">
+        <thead>
+          <tr><th>ID</th><th>Key</th><th>Material</th><th>Density (kg/m³)</th><th>Yield (MPa)</th><th>Hardness</th></tr>
+        </thead>
+        <tbody></tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- Showcase -->
+  <section id="showcase">
+    <h2>Visual Showcase</h2>
+    <p class="sub">Real outputs rendered directly by APS Terminal Ballistics Lab V9.0.</p>
+    <div class="grid-2">
+      <div class="hero-img">
+        <img src="assets/cinema_pbr_spall_v9.png" alt="Cinema PBR Full Spall Plume" />
+        <div class="hero-cap">Full 3.48M-particle spaced-armor impact with high-velocity metallic spall plume rendered in Cinema PBR.</div>
+      </div>
+      <div class="hero-img">
+        <img src="assets/cinema_pbr_v9.png" alt="Cinema PBR Smooth Surface with 3D Spatial Spall Hiding" />
+        <div class="hero-cap">Cinema PBR 6-Pass Smooth Surface — 3.48M particle spaced-armor cross-section with 3D spatial-isolation spall hiding.</div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Quickstart -->
+  <section id="quickstart">
+    <h2>Quickstart &amp; CUDA Setup</h2>
+    <p class="sub">Runs on NVIDIA CUDA GPUs (recommended, Python 3.12) with automatic Multi-Core Numba CPU fallback.</p>
+    <pre>git clone https://github.com/yatsumho1208-boop/Armor-Penetration-Sim.git
+cd Armor-Penetration-Sim
+pip install -r requirements.txt
+pip install PySide6 PyOpenGL
+
+# Launch V9.0 Modern GPU Desktop App:
+python aps_desktop_app.py</pre>
+  </section>
+
+  <footer>
+    <p>APS 3D Terminal Ballistics Lab V9.0 • Copyright 2026 <a href="https://github.com/yatsumho1208-boop" target="_blank">yatsumho1208-boop</a></p>
+    <p style="margin-top:6px;">Licensed under <a href="https://github.com/yatsumho1208-boop/Armor-Penetration-Sim/blob/main/LICENSE" target="_blank">PolyForm Noncommercial License 1.0.0</a> (free for personal, hobby &amp; educational use).</p>
+  </footer>
+</div>
+
+<script>
+  let calcMode = 'apfsds';
+  function setCalcMode(m) {
+    calcMode = m;
+    document.getElementById('tab-apfsds').classList.toggle('active', m === 'apfsds');
+    document.getElementById('tab-ap').classList.toggle('active', m === 'ap');
+    document.getElementById('inputs-apfsds').style.display = m === 'apfsds' ? 'block' : 'none';
+    document.getElementById('inputs-ap').style.display = m === 'ap' ? 'block' : 'none';
+    updateCalc();
+  }
+
+  function updateCalc() {
+    const rangeM = parseFloat(document.getElementById('range-m').value);
+    const thick = parseFloat(document.getElementById('plate-thick').value);
+    const slope = parseFloat(document.getElementById('plate-slope').value);
+    document.getElementById('lbl-range').textContent = rangeM;
+    document.getElementById('lbl-thick').textContent = thick;
+    document.getElementById('lbl-slope').textContent = slope;
+
+    const rad = slope * Math.PI / 180.0;
+    const los = thick / Math.max(0.15, Math.cos(rad));
+    let vImp = 0, pen = 0;
+
+    if (calcMode === 'apfsds') {
+      const rhoP = parseFloat(document.getElementById('rod-mat').value);
+      const L = parseFloat(document.getElementById('rod-len').value);
+      const D = parseFloat(document.getElementById('rod-dia').value);
+      const v0 = parseFloat(document.getElementById('rod-vel').value);
+      document.getElementById('lbl-rod-len').textContent = L;
+      document.getElementById('lbl-rod-dia').textContent = D;
+      document.getElementById('lbl-rod-vel').textContent = v0;
+
+      vImp = v0 * Math.exp(-0.000048 * rangeM);
+      const rhoT = 7850.0;
+      const ld = Math.max(5.0, L / D);
+      const fLD = 1.0 + 2.88 / Math.pow(ld, 1.35);
+      const vKm = vImp / 1000.0;
+      const c0 = 2.05;
+      const oblFactor = Math.pow(Math.cos(rad), 0.22);
+      pen = L * Math.sqrt(rhoP / rhoT) * fLD * Math.exp(-Math.pow(c0 / Math.max(0.5, vKm), 2) * 0.34) * oblFactor;
+    } else {
+      const cal = parseFloat(document.getElementById('ap-cal').value);
+      const mass = parseFloat(document.getElementById('ap-mass').value);
+      const v0 = parseFloat(document.getElementById('ap-vel').value);
+      document.getElementById('lbl-ap-cal').textContent = cal;
+      document.getElementById('lbl-ap-mass').textContent = mass.toFixed(1);
+      document.getElementById('lbl-ap-vel').textContent = v0;
+
+      vImp = v0 * Math.exp(-0.00018 * rangeM);
+      // Classic De Marre normalized to 75mm / 6.8kg / 790 m/s -> ~140 mm RHA
+      const p0 = 140.0 * Math.pow(mass / 6.8, 0.714) * Math.pow(75.0 / cal, 1.071) * Math.pow(vImp / 790.0, 1.428);
+      pen = p0 * Math.pow(Math.cos(rad), 0.35);
+    }
+
+    const margin = pen - los;
+    document.getElementById('out-vimp').textContent = Math.round(vImp).toLocaleString() + ' m/s';
+    document.getElementById('out-los').textContent = Math.round(los) + ' mm';
+    document.getElementById('out-pen').textContent = Math.round(pen) + ' mm';
+    document.getElementById('out-margin').textContent = (margin >= 0 ? '+' : '') + Math.round(margin) + ' mm';
+
+    const vEl = document.getElementById('out-verdict');
+    if (margin > 15) {
+      vEl.className = 'verdict v-pen'; vEl.textContent = 'COMPLETE PENETRATION';
+    } else if (margin < -15) {
+      vEl.className = 'verdict v-stop'; vEl.textContent = slope >= 65 ? 'LIKELY RICOCHET / STOPPED' : 'ARMOR STOPPED ROUND';
+    } else {
+      vEl.className = 'verdict v-marg'; vEl.textContent = 'MARGINAL / PARTIAL PENETRATION';
+    }
+  }
+
+  const MATERIALS = [
+    [0, "MAT_RHA", "RHA Armor Steel (MIL-A-12560)", "7,850", "820", "300 HB"],
+    [1, "MAT_TUNGSTEN", "Tungsten Heavy Alloy (WHA)", "17,600", "1,750", "420 HB"],
+    [2, "MAT_AL", "Aluminum 7075 Alloy", "2,700", "520", "150 HB"],
+    [3, "MAT_EXPLOSIVE", "High Explosive (Comp B / JWL)", "1,700", "2", "—"],
+    [4, "MAT_SOFT_STEEL", "Structural / Mild Steel (A36)", "7,850", "250", "120 HB"],
+    [5, "MAT_COPPER", "Copper Shaped-Charge Liner", "8,960", "90", "80 HB"],
+    [6, "MAT_FUZE", "Mechanical Base/Nose Fuze", "1,800", "10", "—"],
+    [7, "MAT_DU", "Depleted Uranium (U-0.75Ti)", "18,600", "1,050", "450 HB"],
+    [8, "MAT_CERAMIC", "Silicon Carbide Ceramic (SiC)", "3,200", "2,800", "1,800 HB"],
+    [9, "MAT_PROJECTILE_STEEL", "Hardened Cr-Mo Projectile Steel", "7,850", "1,550", "500 HB"],
+    [10, "MAT_RUBBER", "NERA Hyperelastic Elastomer", "1,100", "15", "—"],
+    [11, "MAT_TITANIUM", "Titanium Ti-6Al-4V", "4,430", "1,050", "360 HB"],
+    [12, "MAT_FHA", "Face-Hardened Steel (FHA)", "7,850", "2,000", "650 HB"],
+    [13, "MAT_WC", "Sintered Tungsten Carbide (WC-Co)", "14,800", "2,850", "1,350 HB"],
+    [14, "MAT_KEVLAR", "Kevlar 29 Aramid Spall Liner", "1,440", "320*", "40 HB"],
+    [15, "MAT_AL_FOAM", "Crushable Aluminum Foam", "520", "18", "15 HB"],
+    [16, "MAT_TEXTOLITE", "Soviet STEF Textolite Composite", "1,850", "240", "65 HB"],
+    [17, "MAT_CHA", "Cast Homogeneous Armor (CHA)", "7,800", "740", "260 HB"],
+    [18, "MAT_HHS", "High-Hardness Armor (Armox 500T)", "7,850", "1,450", "500 HB"],
+  ];
+
+  function renderMats(list) {
+    const tb = document.querySelector('#mat-table tbody');
+    tb.innerHTML = list.map(m => `<tr><td>${m[0]}</td><td><code>${m[1]}</code></td><td>${m[2]}</td><td>${m[3]}</td><td>${m[4]}</td><td>${m[5]}</td></tr>`).join('');
+  }
+  function filterMats() {
+    const q = document.getElementById('mat-search').value.toLowerCase();
+    renderMats(MATERIALS.filter(m => m.join(' ').toLowerCase().includes(q)));
+  }
+
+  renderMats(MATERIALS);
+  updateCalc();
+</script>
+</body>
+</html>
