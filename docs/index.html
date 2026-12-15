@@ -157,7 +157,6 @@
     <div class="brand">⚡ APS BALLISTICS LAB V9.0</div>
     <div class="nav-links">
       <a href="#features">Physics</a>
-      <a href="#calculator">Calculator</a>
       <a href="#materials">Materials</a>
       <a href="#showcase">Showcase</a>
       <a href="#quickstart">Quickstart</a>
@@ -178,7 +177,6 @@
       <div class="cta-row">
         <a class="btn btn-primary" href="https://github.com/yatsumho1208-boop/Armor-Penetration-Sim/releases" target="_blank">⬇ Download V9.0.0</a>
         <a class="btn btn-secondary" href="https://github.com/yatsumho1208-boop/Armor-Penetration-Sim" target="_blank">View Source on GitHub</a>
-        <a class="btn btn-secondary" href="#calculator">🧮 Try Calculator</a>
       </div>
       <div class="stats">
         <div class="stat"><strong>19</strong><span>Materials</span></div>
@@ -221,82 +219,6 @@
       <div class="card">
         <h3>📊 Full Ballistics Toolkit</h3>
         <p>3D Armor &amp; Shell Builder (STL import, APHE filler cutaway, Range drag), automated binary-search V50 Finder, Batch Sweeps, Validation Suite, and HTML Reports.</p>
-      </div>
-    </div>
-  </section>
-
-  <!-- Interactive Browser Calculator -->
-  <section id="calculator">
-    <h2>Interactive Ballistics Penetration Calculator</h2>
-    <p class="sub">Run instant analytical estimates right in your browser (uses the same Lanz-Odermatt &amp; De Marre equations built into V9.0's Armor Builder).</p>
-
-    <div class="calc-tabs">
-      <button class="tab-btn active" id="tab-apfsds" onclick="setCalcMode('apfsds')">APFSDS (Lanz-Odermatt)</button>
-      <button class="tab-btn" id="tab-ap" onclick="setCalcMode('ap')">WWII AP / APCBC (De Marre)</button>
-    </div>
-
-    <div class="card">
-      <div class="calc-grid">
-        <div>
-          <div id="inputs-apfsds">
-            <div class="field">
-              <label>Penetrator Material</label>
-              <select id="rod-mat" onchange="updateCalc()">
-                <option value="17600">Tungsten Heavy Alloy — WHA (17,600 kg/m³)</option>
-                <option value="18600">Depleted Uranium — DU (18,600 kg/m³)</option>
-                <option value="14800">Tungsten Carbide — WC-Co (14,800 kg/m³)</option>
-              </select>
-            </div>
-            <div class="field">
-              <label>Rod Length <strong><span id="lbl-rod-len">685</span> mm</strong></label>
-              <input type="range" id="rod-len" min="250" max="900" value="685" oninput="updateCalc()" />
-            </div>
-            <div class="field">
-              <label>Rod Diameter <strong><span id="lbl-rod-dia">24</span> mm</strong></label>
-              <input type="range" id="rod-dia" min="16" max="36" value="24" oninput="updateCalc()" />
-            </div>
-            <div class="field">
-              <label>Muzzle Velocity <strong><span id="lbl-rod-vel">1750</span> m/s</strong></label>
-              <input type="range" id="rod-vel" min="1200" max="2000" value="1750" oninput="updateCalc()" />
-            </div>
-          </div>
-
-          <div id="inputs-ap" style="display:none;">
-            <div class="field">
-              <label>Shell Calibre <strong><span id="lbl-ap-cal">88</span> mm</strong></label>
-              <input type="range" id="ap-cal" min="37" max="152" value="88" oninput="updateCalc()" />
-            </div>
-            <div class="field">
-              <label>Shell Mass <strong><span id="lbl-ap-mass">10.2</span> kg</strong></label>
-              <input type="range" id="ap-mass" min="1.0" max="45.0" step="0.2" value="10.2" oninput="updateCalc()" />
-            </div>
-            <div class="field">
-              <label>Muzzle Velocity <strong><span id="lbl-ap-vel">1000</span> m/s</strong></label>
-              <input type="range" id="ap-vel" min="500" max="1250" value="1000" oninput="updateCalc()" />
-            </div>
-          </div>
-
-          <div class="field">
-            <label>Engagement Range <strong><span id="lbl-range">500</span> m</strong></label>
-            <input type="range" id="range-m" min="0" max="3000" step="50" value="500" oninput="updateCalc()" />
-          </div>
-          <div class="field">
-            <label>Target RHA Plate Thickness <strong><span id="lbl-thick">120</span> mm</strong></label>
-            <input type="range" id="plate-thick" min="20" max="400" step="5" value="120" oninput="updateCalc()" />
-          </div>
-          <div class="field">
-            <label>Armor Slope / Obliquity <strong><span id="lbl-slope">60</span>°</strong></label>
-            <input type="range" id="plate-slope" min="0" max="75" value="60" oninput="updateCalc()" />
-          </div>
-        </div>
-
-        <div class="result-box">
-          <div class="metric"><span>Impact Velocity (after drag)</span><strong id="out-vimp">1,708 m/s</strong></div>
-          <div class="metric"><span>Line-of-Sight (LOS) Armor</span><strong id="out-los">240 mm</strong></div>
-          <div class="metric"><span>Estimated Penetration (RHA)</span><strong id="out-pen">612 mm</strong></div>
-          <div class="metric"><span>Penetration Margin</span><strong id="out-margin">+372 mm</strong></div>
-          <div id="out-verdict" class="verdict v-pen">COMPLETE PENETRATION</div>
-        </div>
       </div>
     </div>
   </section>
@@ -352,75 +274,6 @@ python aps_desktop_app.py</pre>
 </div>
 
 <script>
-  let calcMode = 'apfsds';
-  function setCalcMode(m) {
-    calcMode = m;
-    document.getElementById('tab-apfsds').classList.toggle('active', m === 'apfsds');
-    document.getElementById('tab-ap').classList.toggle('active', m === 'ap');
-    document.getElementById('inputs-apfsds').style.display = m === 'apfsds' ? 'block' : 'none';
-    document.getElementById('inputs-ap').style.display = m === 'ap' ? 'block' : 'none';
-    updateCalc();
-  }
-
-  function updateCalc() {
-    const rangeM = parseFloat(document.getElementById('range-m').value);
-    const thick = parseFloat(document.getElementById('plate-thick').value);
-    const slope = parseFloat(document.getElementById('plate-slope').value);
-    document.getElementById('lbl-range').textContent = rangeM;
-    document.getElementById('lbl-thick').textContent = thick;
-    document.getElementById('lbl-slope').textContent = slope;
-
-    const rad = slope * Math.PI / 180.0;
-    const los = thick / Math.max(0.15, Math.cos(rad));
-    let vImp = 0, pen = 0;
-
-    if (calcMode === 'apfsds') {
-      const rhoP = parseFloat(document.getElementById('rod-mat').value);
-      const L = parseFloat(document.getElementById('rod-len').value);
-      const D = parseFloat(document.getElementById('rod-dia').value);
-      const v0 = parseFloat(document.getElementById('rod-vel').value);
-      document.getElementById('lbl-rod-len').textContent = L;
-      document.getElementById('lbl-rod-dia').textContent = D;
-      document.getElementById('lbl-rod-vel').textContent = v0;
-
-      vImp = v0 * Math.exp(-0.000048 * rangeM);
-      const rhoT = 7850.0;
-      const ld = Math.max(5.0, L / D);
-      const fLD = 1.0 + 2.88 / Math.pow(ld, 1.35);
-      const vKm = vImp / 1000.0;
-      const c0 = 2.05;
-      const oblFactor = Math.pow(Math.cos(rad), 0.22);
-      pen = L * Math.sqrt(rhoP / rhoT) * fLD * Math.exp(-Math.pow(c0 / Math.max(0.5, vKm), 2) * 0.34) * oblFactor;
-    } else {
-      const cal = parseFloat(document.getElementById('ap-cal').value);
-      const mass = parseFloat(document.getElementById('ap-mass').value);
-      const v0 = parseFloat(document.getElementById('ap-vel').value);
-      document.getElementById('lbl-ap-cal').textContent = cal;
-      document.getElementById('lbl-ap-mass').textContent = mass.toFixed(1);
-      document.getElementById('lbl-ap-vel').textContent = v0;
-
-      vImp = v0 * Math.exp(-0.00018 * rangeM);
-      // Classic De Marre normalized to 75mm / 6.8kg / 790 m/s -> ~140 mm RHA
-      const p0 = 140.0 * Math.pow(mass / 6.8, 0.714) * Math.pow(75.0 / cal, 1.071) * Math.pow(vImp / 790.0, 1.428);
-      pen = p0 * Math.pow(Math.cos(rad), 0.35);
-    }
-
-    const margin = pen - los;
-    document.getElementById('out-vimp').textContent = Math.round(vImp).toLocaleString() + ' m/s';
-    document.getElementById('out-los').textContent = Math.round(los) + ' mm';
-    document.getElementById('out-pen').textContent = Math.round(pen) + ' mm';
-    document.getElementById('out-margin').textContent = (margin >= 0 ? '+' : '') + Math.round(margin) + ' mm';
-
-    const vEl = document.getElementById('out-verdict');
-    if (margin > 15) {
-      vEl.className = 'verdict v-pen'; vEl.textContent = 'COMPLETE PENETRATION';
-    } else if (margin < -15) {
-      vEl.className = 'verdict v-stop'; vEl.textContent = slope >= 65 ? 'LIKELY RICOCHET / STOPPED' : 'ARMOR STOPPED ROUND';
-    } else {
-      vEl.className = 'verdict v-marg'; vEl.textContent = 'MARGINAL / PARTIAL PENETRATION';
-    }
-  }
-
   const MATERIALS = [
     [0, "MAT_RHA", "RHA Armor Steel (MIL-A-12560)", "7,850", "820", "300 HB"],
     [1, "MAT_TUNGSTEN", "Tungsten Heavy Alloy (WHA)", "17,600", "1,750", "420 HB"],
@@ -453,7 +306,6 @@ python aps_desktop_app.py</pre>
   }
 
   renderMats(MATERIALS);
-  updateCalc();
 </script>
 </body>
 </html>
