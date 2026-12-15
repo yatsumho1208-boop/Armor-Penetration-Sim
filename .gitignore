@@ -14,3 +14,4 @@ __pycache__/
 *.gif
 .venv/
 *.stl
+shorts_exporter.py

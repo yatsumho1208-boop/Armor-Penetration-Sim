@@ -596,7 +596,7 @@ def render_screen_space_smooth_surface_numba(
     # regardless of speed) from ATTACHED fractured crater-rim / petaling plate steel
     # (which sits right next to intact solid neighbors and must NEVER be hidden).
     is_broken_arr = np.zeros(n, dtype=np.uint8)
-    if apply_phys_fx == 1 and n > 0:
+    if n > 0:
         xmin = world_pos[0, 0]
         xmax = xmin
         ymin = world_pos[0, 1]
@@ -1553,11 +1553,11 @@ def fast_render_3d_viewport(pos, data_dict, visual_mode="mat_id", azimuth=45.0, 
                 surv_mats = np.ascontiguousarray(m_src_all[surv_order], dtype=np.int32)
                 surv_wpos = np.ascontiguousarray(pos_cut[surv_order], dtype=np.float32)
                 use_cin = 1 if (cinema_fx and step_sub == 1) else 0
+                d_src_all = data_cut.get("damage")
+                surv_dmg = np.ascontiguousarray(d_src_all[surv_order], dtype=np.float32) if (d_src_all is not None and len(d_src_all) == num_pts) else np.zeros(len(sx), dtype=np.float32)
                 if visual_mode == "mat_id":
-                    d_src_all = data_cut.get("damage")
                     t_src_all = data_cut.get("temperature")
                     v_src_all = data_cut.get("velocity")
-                    surv_dmg = np.ascontiguousarray(d_src_all[surv_order], dtype=np.float32) if (d_src_all is not None and len(d_src_all) == num_pts) else np.zeros(len(sx), dtype=np.float32)
                     surv_tmp = np.ascontiguousarray(t_src_all[surv_order], dtype=np.float32) if (t_src_all is not None and len(t_src_all) == num_pts) else np.full(len(sx), 298.0, dtype=np.float32)
                     if use_cin == 1 and v_src_all is not None and len(v_src_all) == num_pts:
                         v_surv = v_src_all[surv_order]
@@ -1571,7 +1571,6 @@ def fast_render_3d_viewport(pos, data_dict, visual_mode="mat_id", azimuth=45.0, 
                         spd_arr = np.zeros(0, dtype=np.float32)
                     phys_fx = 1
                 else:
-                    surv_dmg = np.zeros(len(sx), dtype=np.float32)
                     surv_tmp = np.full(len(sx), 298.0, dtype=np.float32)
                     vx_scr = np.zeros(0, dtype=np.float32)
                     vy_scr = np.zeros(0, dtype=np.float32)
@@ -1908,8 +1907,8 @@ def _collect_needed_keys(visual_mode, smooth_surface, cinema_fx, camera_keyframe
                 any_smooth = True
     if any_smooth:
         keys.add("is_proj")
-    if any_smooth and ("mat_id" in modes):
         keys.add("damage")
+    if any_smooth and ("mat_id" in modes):
         keys.add("temperature")
         if cinema_fx:
             keys.add("velocity")
