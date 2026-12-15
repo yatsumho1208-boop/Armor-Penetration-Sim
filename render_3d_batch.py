@@ -1356,6 +1356,32 @@ _BG_CACHE = {}
 _MAT_PALETTE_U8 = (np.array(MATERIAL_PALETTE, dtype=np.float32) * 255.0).astype(np.uint8)
 
 
+_HUD_FONT_CACHE = {}
+
+def _get_hud_font(size: int, bold: bool = False):
+    key = (int(size), bool(bold))
+    f = _HUD_FONT_CACHE.get(key)
+    if f is not None:
+        return f
+    from PIL import ImageFont
+    cands = (
+        [r"C:\Windows\Fonts\segoeuib.ttf", r"C:\Windows\Fonts\arialbd.ttf"]
+        if bold else
+        [r"C:\Windows\Fonts\segoeui.ttf", r"C:\Windows\Fonts\arial.ttf"]
+    )
+    for fp in cands:
+        if os.path.exists(fp):
+            try:
+                f = ImageFont.truetype(fp, int(size))
+                _HUD_FONT_CACHE[key] = f
+                return f
+            except Exception:
+                pass
+    f = ImageFont.load_default()
+    _HUD_FONT_CACHE[key] = f
+    return f
+
+
 def _get_cmap_lut_u8(cmap_spec):
     """Returns a cached 256x3 uint8 RGB lookup table for ultra-fast vectorized colormapping."""
     key = cmap_spec if isinstance(cmap_spec, str) else id(cmap_spec)
@@ -1618,12 +1644,14 @@ def fast_render_3d_viewport(pos, data_dict, visual_mode="mat_id", azimuth=45.0, 
         s2y = int(cy_screen - p2_r[1] * scale)
         draw.line([s1x, s1y, s2x, s2y], fill=(30, 42, 60, 160), width=1)
 
-    # 6. Tactical Telemetry HUD Overlay (Top-Left)
-    draw.rectangle([14, 14, 380, 74], fill=(12, 18, 30, 220), outline=(0, 229, 255, 180), width=1)
-    draw.text((22, 20), "APS 3D TERMINAL BALLISTICS LAB V9.0", fill=(0, 229, 255), font=None)
-    draw.text((22, 36), f"FRAME {frame_idx:04d}  |  TIME: {sim_time_us:5.1f} µs  |  ACTIVE: {num_pts:,} pts",
-              fill=(255, 255, 255), font=None)
-    
+    # 6. Tactical Telemetry HUD Overlay (Top-Left) — Crisp TrueType Segoe UI (zero □ glyphs!)
+    hud_sc = max(0.78, min(1.25, width / 1080.0))
+    f_hdr = _get_hud_font(max(11, int(round(15 * hud_sc))), bold=True)
+    f_txt = _get_hud_font(max(10, int(round(13 * hud_sc))), bold=False)
+    f_sml = _get_hud_font(max(10, int(round(12 * hud_sc))), bold=False)
+
+    # Strip non-BMP emoji from mode label so Segoe UI never renders a missing-glyph □ box
+    clean_mode = "".join(ch for ch in str(cfg["label"]) if ord(ch) < 0x10000 and not (0x2600 <= ord(ch) <= 0x27BF)).strip()
     slice_tag = ""
     if slice_mode != "none":
         sm = slice_mode.lower()
@@ -1639,50 +1667,66 @@ def fast_render_3d_viewport(pos, data_dict, visual_mode="mat_id", azimuth=45.0, 
             slice_tag = f"  |  CUT: AXIAL FACE (X={plane_pos*1000:+.0f}mm)"
         else:
             slice_tag = f"  |  CUT: {slice_mode.upper()}"
-    draw.text((22, 52), f"MODE: {cfg['label']}{slice_tag}", fill=(255, 213, 79), font=None)
 
-    # 6. Scientific Gradient Colorbar or Material Legend (Top-Right)
+    line1 = "APS 3D TERMINAL BALLISTICS LAB V9.0"
+    line2 = f"FRAME {frame_idx:04d}  |  TIME: {sim_time_us:5.1f} µs  |  ACTIVE: {num_pts:,} pts"
+    line3 = f"MODE: {clean_mode}{slice_tag}"
+    hud_w = int(max(draw.textlength(line1, font=f_hdr), draw.textlength(line2, font=f_txt), draw.textlength(line3, font=f_txt))) + 24
+    lh = int(round(20 * hud_sc))
+    hud_h = 16 + lh * 3
+    draw.rectangle([14, 14, min(width - 14, 14 + hud_w), 14 + hud_h], fill=(12, 18, 30, 225), outline=(0, 229, 255, 190), width=1)
+    draw.text((24, 20), line1, fill=(0, 229, 255), font=f_hdr)
+    draw.text((24, 20 + lh), line2, fill=(248, 250, 252), font=f_txt)
+    draw.text((24, 20 + lh * 2), line3, fill=(255, 213, 79), font=f_txt)
+
+    # 6b. Scientific Gradient Colorbar or Material Legend (Top-Right)
     if visual_mode == "mat_id" and num_pts > 0 and "mat_id" in data_cut:
         u_mats = np.unique(data_cut["mat_id"])
         if len(u_mats) > 0:
-            leg_w = 215
-            leg_x = width - leg_w - 14
+            mat_names = [MATERIAL_NAMES.get(int(mid), f"Material {int(mid)}") for mid in u_mats]
+            max_nw = max([draw.textlength("ACTIVE MATERIALS", font=f_hdr)] + [draw.textlength(mn, font=f_txt) for mn in mat_names])
+            leg_w = int(max_nw) + 40
+            leg_x = max(14, width - leg_w - 14)
             leg_y = 14
-            row_h = 18
-            box_h = 24 + len(u_mats) * row_h
-            draw.rectangle([leg_x, leg_y, width - 14, leg_y + box_h], fill=(12, 18, 30, 220), outline=(38, 50, 56), width=1)
-            draw.text((leg_x + 8, leg_y + 5), "ACTIVE MATERIALS", fill=(0, 229, 255), font=None)
-            for idx_m, mid in enumerate(u_mats):
-                ry = leg_y + 22 + idx_m * row_h
+            row_h = int(round(21 * hud_sc))
+            box_h = int(round(30 * hud_sc)) + len(u_mats) * row_h + 6
+            draw.rectangle([leg_x, leg_y, width - 14, leg_y + box_h], fill=(12, 18, 30, 225), outline=(51, 65, 85), width=1)
+            draw.text((leg_x + 10, leg_y + 6), "ACTIVE MATERIALS", fill=(0, 229, 255), font=f_hdr)
+            for idx_m, (mid, m_name) in enumerate(zip(u_mats, mat_names)):
+                ry = leg_y + int(round(28 * hud_sc)) + idx_m * row_h
                 pal_idx = int(mid) if 0 <= int(mid) < len(MATERIAL_PALETTE) else 0
                 if material_color_overrides and int(mid) in material_color_overrides:
                     ov_rgb = material_color_overrides[int(mid)]
                     c_rgb = (int(ov_rgb[0]), int(ov_rgb[1]), int(ov_rgb[2]))
                 else:
                     c_rgb = tuple(int(c * 255) for c in MATERIAL_PALETTE[pal_idx])
-                draw.rectangle([leg_x + 8, ry + 2, leg_x + 20, ry + 13], fill=c_rgb, outline=(200, 210, 220))
-                m_name = MATERIAL_NAMES.get(int(mid), f"Material {int(mid)}")
-                draw.text((leg_x + 26, ry + 1), m_name[:25], fill=(236, 239, 241), font=None)
+                sw = int(round(12 * hud_sc))
+                draw.rectangle([leg_x + 10, ry + 3, leg_x + 10 + sw, ry + 3 + sw], fill=c_rgb, outline=(203, 213, 225))
+                draw.text((leg_x + 18 + sw, ry), m_name, fill=(241, 245, 249), font=f_txt)
     elif cfg.get("show_cbar", True):
-        cbar_x = width - 180
+        cbar_w = int(round(170 * hud_sc))
+        cbar_h = int(round(14 * hud_sc))
+        cbar_x = width - cbar_w - 28
         cbar_y = 18
-        cbar_w = 150
-        cbar_h = 14
 
-        draw.rectangle([cbar_x - 10, cbar_y - 6, width - 14, cbar_y + 44], fill=(12, 18, 30, 220), outline=(38, 50, 56), width=1)
-        draw.text((cbar_x, cbar_y - 2), cfg["cbar_label"], fill=(236, 239, 241), font=None)
+        draw.rectangle([cbar_x - 10, cbar_y - 6, width - 14, cbar_y + int(round(52 * hud_sc))], fill=(12, 18, 30, 225), outline=(51, 65, 85), width=1)
+        draw.text((cbar_x, cbar_y - 2), cfg["cbar_label"], fill=(241, 245, 249), font=f_txt)
 
         # Gradient bar (fast LUT lookup)
         lut = _get_cmap_lut_u8(cfg.get("cmap", "viridis"))
+        bar_top = cbar_y + int(round(18 * hud_sc))
         for col_i in range(cbar_w):
             l_idx = int((col_i * 255) // max(1, cbar_w - 1))
             c_rgb = (int(lut[l_idx, 0]), int(lut[l_idx, 1]), int(lut[l_idx, 2]))
-            draw.line([cbar_x + col_i, cbar_y + 14, cbar_x + col_i, cbar_y + 14 + cbar_h], fill=c_rgb)
+            draw.line([cbar_x + col_i, bar_top, cbar_x + col_i, bar_top + cbar_h], fill=c_rgb)
 
         # Ticks
         unit = cfg.get("unit", "")
-        draw.text((cbar_x, cbar_y + 30), f"{cfg['vmin']:.1f}{unit}", fill=(176, 190, 197), font=None)
-        draw.text((cbar_x + cbar_w - 40, cbar_y + 30), f"{cfg['vmax']:.1f}{unit}", fill=(176, 190, 197), font=None)
+        vmin_s = f"{cfg['vmin']:.1f}{unit}"
+        vmax_s = f"{cfg['vmax']:.1f}{unit}"
+        draw.text((cbar_x, bar_top + cbar_h + 4), vmin_s, fill=(176, 190, 197), font=f_sml)
+        vw = draw.textlength(vmax_s, font=f_sml)
+        draw.text((cbar_x + cbar_w - vw, bar_top + cbar_h + 4), vmax_s, fill=(176, 190, 197), font=f_sml)
 
     # 7. 3D Coordinate Axis Compass (Bottom-Left) & Navigation Hint (Bottom-Right)
     gizmo_x, gizmo_y = 45, height - 45
@@ -1695,10 +1739,11 @@ def fast_render_3d_viewport(pos, data_dict, visual_mode="mat_id", azimuth=45.0, 
         v_proj = rot_cam @ axis_v
         ax_end = (int(gizmo_x + v_proj[0] * g_len), int(gizmo_y - v_proj[1] * g_len))
         draw.line([gizmo_x, gizmo_y, ax_end[0], ax_end[1]], fill=col, width=2)
-        draw.text((ax_end[0] + 4, ax_end[1] - 4), name, fill=col, font=None)
+        draw.text((ax_end[0] + 5, ax_end[1] - 7), name, fill=col, font=f_sml)
 
     nav_txt = f"Zoom: {zoom_clamped*100:.0f}%  |  Drag: Orbit  |  Ctrl+Drag / R-Drag: Move  |  Ctrl+Scroll: Zoom"
-    draw.text((width - 420, height - 22), nav_txt, fill=(144, 164, 174), font=None)
+    nw = draw.textlength(nav_txt, font=f_sml)
+    draw.text((max(100, width - nw - 16), height - int(round(24 * hud_sc))), nav_txt, fill=(148, 163, 184), font=f_sml)
 
     return out_img
 
