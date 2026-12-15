@@ -12,3 +12,7 @@ __pycache__/
 *.mp4
 *.gif
 .venv/
+
+*.stl
+
+*.stl
