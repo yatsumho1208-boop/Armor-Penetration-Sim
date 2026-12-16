@@ -16,3 +16,4 @@ __pycache__/
 .venv/
 *.stl
 shorts_exporter.py
+shorts_exports/

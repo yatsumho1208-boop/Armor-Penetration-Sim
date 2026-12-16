@@ -42,7 +42,7 @@ from material_models_3d import (
     LINER_CONE, HESH_PLASTIC_HE, SUBCALIBRE_CORE, SACRIFICIAL_JACKET, THIN_WINDSCREEN
 )
 
-__version__ = "9.0.0"
+__version__ = "9.0.1"
 
 
 # Probe NVIDIA GPU hardware name via nvidia-smi
@@ -1347,14 +1347,15 @@ def g2p_and_constitutive_kernel_cpu(
         if deps_p > 0.0 and can_grow_void:
             damage[p] += (deps_p / eps_f) * crack_loc
 
-        # V8.23 Dynamic Principal-Stress Tensile Spallation (sigma_1 = -P + 2/3*sigma_eff)
-        # Produces authentic planar rear-face spall discs under HESH and oblique AP impacts
+        # V9.0.1 Peak-Plane Dynamic Tensile Spallation (pure hydrostatic peak p < -1.35*P_spall ≈ -1.62 GPa RHA):
+        # Only the narrow focal plane where the reflected rarefaction wave peaks snaps to damage=1.0,
+        # keeping the steel scab behind it intact (damage < 0.3) so it detaches as a solid chunk instead of sand!
         P_spall = spall_thresholds[mid] * ff_p
-        sigma_1_tens = -p_val + 0.6667 * stress_eff[p]
-        if p_val < 0.0 and sigma_1_tens > P_spall:
-            overstress = (sigma_1_tens - P_spall) / max(1e6, P_spall)
-            spall_rate = min(5.0e4, 2.5e3 * (1.0 + overstress * overstress)) * crack_loc
-            if is_proj[p] > 0 and (mid == MAT_TUNGSTEN or mid == MAT_DU):
+        P_peak = 1.35 * P_spall
+        if p_val < -P_peak:
+            overstress = (-p_val - P_peak) / max(1e6, P_peak)
+            spall_rate = min(8.0e5, 3.0e5 * (1.0 + overstress * overstress)) * crack_loc
+            if is_proj[p] > 0 and (mid == MAT_TUNGSTEN or mid == MAT_DU or mid == MAT_PROJECTILE_STEEL):
                 spall_rate *= 0.05
             damage[p] += spall_rate * dt
 
@@ -1386,6 +1387,10 @@ def g2p_and_constitutive_kernel_cpu(
         if damage[p] > 1.0:
             damage[p] = 1.0
 
+        # Optional Hull-Mounted Rim (is_fixed >= 25): exempt artificial mounting border from premature snapping
+        if is_fixed[p] >= 25:
+            damage[p] = 0.0
+
         if damage[p] >= 1.0:
             if pressure[p] < 0.0:
                 pressure[p] = 0.0
@@ -1396,13 +1401,17 @@ def g2p_and_constitutive_kernel_cpu(
                 stress_eff[p] = 0.0
 
         # -----------------------------------------------------------------------
-        # Phase 6: Structural Hull Impedance Absorption & Anchor Mechanics
+        # Phase 6: Optional Gradual Hull-Impedance Rim (active only when is_fixed > 0)
         # -----------------------------------------------------------------------
-        # Physical 3D structural mounting boundary impedance absorption:
-        # Replaces the 2D blanket decay hack. In 3D, energy naturally disperses
-        # spherically (1/r^2). Armor plate anchors transmit shock energy into
-        # the 50-ton vehicle chassis.
-        # Phase 6: Anchoring disabled — pure Newtonian continuum inertia & stress propagation
+        # Smooth quadratic impedance absorption (1..100) on outer plate perimeter
+        # transmits blast impulse into the virtual tank hull without hard-wall snapping
+        # or rigid reflections, keeping center steel density & free-back-face spall 100% real.
+        if is_fixed[p] > 0:
+            w_rim = float(is_fixed[p]) * 0.01
+            rim_keep = math.exp(-45000.0 * w_rim * w_rim * dt)
+            new_vx *= rim_keep
+            new_vy *= rim_keep
+            new_vz *= rim_keep
 
         # Advect position with CFL-bounded velocity & Void Boundary Check
         if mid == MAT_EXPLOSIVE and is_detonated[p] == 1:
@@ -2593,11 +2602,11 @@ if TAICHI_CUDA_AVAILABLE:
                         self.damage[p] += (deps_p / eps_f) * crack_loc
 
                     P_spall = self.spall[mid] * ff_p
-                    sigma_1_tens = -p_val + 0.6667 * self.stress_eff[p]
-                    if p_val < 0.0 and sigma_1_tens > P_spall:
-                        overstress = (sigma_1_tens - P_spall) / ti.max(1e6, P_spall)
-                        spall_rate = ti.min(5.0e4, 2.5e3 * (1.0 + overstress * overstress)) * crack_loc
-                        if self.is_proj[p] > 0 and (mid == MAT_TUNGSTEN or mid == MAT_DU):
+                    P_peak = 1.35 * P_spall
+                    if p_val < -P_peak:
+                        overstress = (-p_val - P_peak) / ti.max(1e6, P_peak)
+                        spall_rate = ti.min(8.0e5, 3.0e5 * (1.0 + overstress * overstress)) * crack_loc
+                        if self.is_proj[p] > 0 and (mid == MAT_TUNGSTEN or mid == MAT_DU or mid == MAT_PROJECTILE_STEEL):
                             spall_rate *= 0.05
                         self.damage[p] += spall_rate * dt
 
@@ -2627,6 +2636,10 @@ if TAICHI_CUDA_AVAILABLE:
                     if self.damage[p] > 1.0:
                         self.damage[p] = 1.0
 
+                    # Optional Hull-Mounted Rim (is_fixed >= 25): exempt artificial mounting border from premature snapping
+                    if self.is_fixed[p] >= 25:
+                        self.damage[p] = 0.0
+
                     if self.damage[p] >= 1.0:
                         if self.pressure[p] < 0.0:
                             self.pressure[p] = 0.0
@@ -2635,7 +2648,13 @@ if TAICHI_CUDA_AVAILABLE:
                             s01_new = 0.0; s02_new = 0.0; s12_new = 0.0
                             self.stress_eff[p] = 0.0
 
-                    # Phase 6: Anchoring disabled — pure Newtonian continuum inertia & stress propagation
+                    # Phase 6: Optional Gradual Hull-Impedance Rim (active only when is_fixed > 0)
+                    if self.is_fixed[p] > 0:
+                        w_rim = ti.cast(self.is_fixed[p], ti.f32) * 0.01
+                        rim_keep = ti.exp(-45000.0 * w_rim * w_rim * dt)
+                        new_vx *= rim_keep
+                        new_vy *= rim_keep
+                        new_vz *= rim_keep
 
                     # Detonated gas expansion drag & zero shear
                     if mid == MAT_EXPLOSIVE and self.is_detonated[p] == 1:
@@ -2917,13 +2936,44 @@ class MPMSolver3D:
         spread = MAT_WEIBULL_PARAMS[m_clipped, 0]
         scale_m = np.maximum(0.008, MAT_WEIBULL_PARAMS[m_clipped, 1])
 
-        # Spatially correlated 3D coarse cell hash (particles within ~2-4 cm share similar toughness -> solid chunks!)
-        ix = np.floor(self.pos[:, 0] / scale_m).astype(np.int64)
-        iy = np.floor(self.pos[:, 1] / scale_m).astype(np.int64)
-        iz = np.floor(self.pos[:, 2] / scale_m).astype(np.int64)
-        h = (ix * 73856093 ^ iy * 19349663 ^ iz * 83492791) & 0x7FFFFFFF
-        h = ((h ^ (h >> 13)) * 1274126177) & 0x7FFFFFFF
-        u = ((h & 0xFFFF).astype(np.float32) / 32767.5) - 1.0  # [-1, +1] per chunk cell
+        # Smooth trilinear 3D Weibull value noise (Hermite smoothstep across 8 lattice corners):
+        # preserves ~2-4 cm spatial toughness correlation for coherent metal chunks without blocky cube seams!
+        def _hash_3d(cx, cy, cz):
+            hv = (cx * 73856093 ^ cy * 19349663 ^ cz * 83492791) & 0x7FFFFFFF
+            hv = ((hv ^ (hv >> 13)) * 1274126177) & 0x7FFFFFFF
+            return ((hv & 0xFFFF).astype(np.float32) / 32767.5) - 1.0  # [-1, +1]
+
+        gx = self.pos[:, 0] / scale_m
+        gy = self.pos[:, 1] / scale_m
+        gz = self.pos[:, 2] / scale_m
+        ix = np.floor(gx).astype(np.int64)
+        iy = np.floor(gy).astype(np.int64)
+        iz = np.floor(gz).astype(np.int64)
+        fx = (gx - ix).astype(np.float32)
+        fy = (gy - iy).astype(np.float32)
+        fz = (gz - iz).astype(np.float32)
+        # C1 Hermite smoothstep eliminates square lattice edges
+        sx = fx * fx * (3.0 - 2.0 * fx)
+        sy = fy * fy * (3.0 - 2.0 * fy)
+        sz = fz * fz * (3.0 - 2.0 * fz)
+
+        c000 = _hash_3d(ix,     iy,     iz    )
+        c100 = _hash_3d(ix + 1, iy,     iz    )
+        c010 = _hash_3d(ix,     iy + 1, iz    )
+        c110 = _hash_3d(ix + 1, iy + 1, iz    )
+        c001 = _hash_3d(ix,     iy,     iz + 1)
+        c101 = _hash_3d(ix + 1, iy,     iz + 1)
+        c011 = _hash_3d(ix,     iy + 1, iz + 1)
+        c111 = _hash_3d(ix + 1, iy + 1, iz + 1)
+
+        c00 = c000 + sx * (c100 - c000)
+        c10 = c010 + sx * (c110 - c010)
+        c01 = c001 + sx * (c101 - c001)
+        c11 = c011 + sx * (c111 - c011)
+        c0 = c00 + sy * (c10 - c00)
+        c1 = c01 + sy * (c11 - c01)
+        # Rescale interpolated variance (~1.7x) so Weibull toughness contrast stays authentic
+        u = np.clip((c0 + sz * (c1 - c0)) * 1.7, -1.0, 1.0)
         self.flaw_factor = np.clip(1.0 + spread * u, 0.55, 1.55).astype(np.float32)
 
         # Pyrophoric fuel = 1.0 for DU / Titanium / Aluminum, 0.0 for non-pyrophoric materials

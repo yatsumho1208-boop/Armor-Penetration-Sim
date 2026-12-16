@@ -20,7 +20,7 @@ from PIL import Image, ImageDraw
 
 from material_models_3d import MATERIAL_PALETTE, MATERIAL_NAMES
 
-__version__ = "9.0.0"
+__version__ = "9.0.1"
 
 
 VISUAL_MODES = {
@@ -92,12 +92,25 @@ def fast_parse_vtk_3d(filename, needed_keys=None):
     if filename.endswith(".npz") or filename.endswith(".v8z"):
         try:
             with np.load(filename) as data:
-                pos_arr = np.asarray(data["pos"], dtype=np.float32)
+                files_set = set(data.files)
+                if "pos_u16" in files_set and "pos_bounds" in files_set:
+                    bounds = np.asarray(data["pos_bounds"], dtype=np.float32)
+                    pmin = bounds[0]
+                    pscale = np.maximum(1e-6, bounds[1] - pmin)
+                    pos_arr = (np.asarray(data["pos_u16"], dtype=np.float32) * (pscale / 65535.0) + pmin).astype(np.float32)
+                else:
+                    pos_arr = np.asarray(data["pos"], dtype=np.float32)
                 data_dict = {}
+                _key_alias = {
+                    "vel": "velocity",
+                    "damage_u8": "damage",
+                    "pressure_gpa": "pressure",
+                    "stress_gpa": "stress_eff",
+                }
                 for key in data.files:
-                    if key == "pos":
+                    if key in ("pos", "pos_u16", "pos_bounds"):
                         continue
-                    norm_key = "velocity" if key in ("velocity", "vel") else key
+                    norm_key = _key_alias.get(key, key)
                     if needed_keys is not None and norm_key not in needed_keys:
                         continue
                     if norm_key == "velocity":
@@ -106,6 +119,10 @@ def fast_parse_vtk_3d(filename, needed_keys=None):
                         data_dict["mat_id"] = np.asarray(data[key], dtype=np.int32)
                     elif norm_key == "is_proj":
                         data_dict["is_proj"] = np.asarray(data[key], dtype=np.int32)
+                    elif key == "damage_u8":
+                        data_dict["damage"] = np.asarray(data[key], dtype=np.float32) * (1.0 / 255.0)
+                    elif key in ("pressure_gpa", "stress_gpa"):
+                        data_dict[norm_key] = np.asarray(data[key], dtype=np.float32) * 1.0e9
                     else:
                         data_dict[norm_key] = np.asarray(data[key], dtype=np.float32)
                 return pos_arr, data_dict
@@ -635,8 +652,8 @@ def render_screen_space_smooth_surface_numba(
         for p in range(n):
             sp_p = speed_vals[p] if p < n_spd0 else 0.0
             is_pr_p = 1 if (p < n_proj and is_proj_arr[p] > 0) else 0
-            # Only stationary/slow intact ARMOR counts as solid plate anchor (never flying ejecta or projectile!)
-            if is_pr_p == 0 and dmg_vals[p] < 0.78 and sp_p < 85.0:
+            # Any intact solid ARMOR counts as solid plate/scab (including shock-compressed zones & solid flying HESH scabs)
+            if is_pr_p == 0 and dmg_vals[p] < 0.78:
                 gx = int((world_pos[p, 0] - xmin) * inv_cell) + 1
                 gy = int((world_pos[p, 1] - ymin) * inv_cell) + 1
                 gz = int((world_pos[p, 2] - zmin) * inv_cell) + 1
@@ -648,8 +665,8 @@ def render_screen_space_smooth_surface_numba(
             dp = dmg_vals[p]
             sp_p = speed_vals[p] if p < n_spd0 else 0.0
             is_pr_p = 1 if (p < n_proj and is_proj_arr[p] > 0) else 0
-            # Detached armor spall/ejecta OR fractured shell debris far from intact armor
-            if (is_pr_p == 0 and (dp >= 0.78 or sp_p >= 180.0)) or (is_pr_p == 1 and dp >= 0.92 and sp_p >= 180.0):
+            # Detached fractured armor spall/ejecta OR shattered shell debris far from intact armor
+            if (is_pr_p == 0 and dp >= 0.78) or (is_pr_p == 1 and dp >= 0.92 and sp_p >= 180.0):
                 gx = int((world_pos[p, 0] - xmin) * inv_cell) + 1
                 gy = int((world_pos[p, 1] - ymin) * inv_cell) + 1
                 gz = int((world_pos[p, 2] - zmin) * inv_cell) + 1
@@ -676,12 +693,17 @@ def render_screen_space_smooth_surface_numba(
     band_h = (height + num_bands - 1) // num_bands
     inv_r_sq = 1.0 / max(1.0, float(r_sq))
     hide_spall = 1 if float(spall_scale) <= 0.005 else 0
-    sp_sc = max(0.05, min(1.0, float(spall_scale)))
-    r_small_f = max(1.0, float(radius) * sp_sc)
-    r_small = max(1, int(math.floor(r_small_f)))
-    # Keep small splinters round/diamond (never chunky 3x3 square blocks when r_small == 1!)
-    r_sq_small = 1.05 if r_small == 1 else (r_small_f * r_small_f)
-    inv_r_sq_small = 1.0 / r_sq_small
+    sp_sc = max(0.01, min(1.0, float(spall_scale)))
+    if sp_sc <= 0.25:
+        # Ultra-fine 1x1 px pinpoint fragments (5x less visual clutter than 3x3 cross!)
+        r_small = 0
+        r_sq_small = 0.5
+    else:
+        r_small_f = max(1.0, float(radius) * sp_sc)
+        r_small = max(1, int(math.floor(r_small_f)))
+        # Keep small splinters round/diamond (never chunky 3x3 square blocks when r_small == 1!)
+        r_sq_small = 1.05 if r_small == 1 else (r_small_f * r_small_f)
+    inv_r_sq_small = 1.0 / max(1.0, r_sq_small)
     n_spd = speed_vals.shape[0]
     d_reject = depth_scale_world * 0.25
     d_cap_flat = depth_scale_world * 0.025
@@ -1471,7 +1493,7 @@ def filter_detached_spall_numba(pos, dmg, spd, is_proj):
     for p in range(n):
         sp_p = spd[p] if has_spd else 0.0
         ip_p = is_proj[p] if has_ip else 0
-        if ip_p == 0 and dmg[p] < 0.78 and sp_p < 85.0:
+        if ip_p == 0 and dmg[p] < 0.78:
             gx = int((pos[p, 0] - xmin) * inv_cell) + 1
             gy = int((pos[p, 1] - ymin) * inv_cell) + 1
             gz = int((pos[p, 2] - zmin) * inv_cell) + 1
@@ -1488,8 +1510,8 @@ def filter_detached_spall_numba(pos, dmg, spd, is_proj):
             if dp >= 0.85 and sp_p >= 140.0:
                 keep[p] = 0
         else:
-            # Detached armor spall/ejecta far from stationary intact plate -> hide cleanly
-            if dp >= 0.78 or sp_p >= 140.0:
+            # Detached fractured armor spall/ejecta far from intact plate/scab -> hide cleanly
+            if dp >= 0.78:
                 gx = int((pos[p, 0] - xmin) * inv_cell) + 1
                 gy = int((pos[p, 1] - ymin) * inv_cell) + 1
                 gz = int((pos[p, 2] - zmin) * inv_cell) + 1

@@ -26,7 +26,7 @@ from material_models_3d import (
     eval_curved_plate_surface
 )
 
-__version__ = "9.0.0"
+__version__ = "9.0.1"
 
 
 def make_json_serializable(obj):
@@ -2027,22 +2027,38 @@ class ArmorBuilder3DApp:
         z_min = -target_z
         z_max = lz - target_z
 
-        # Out-of-bounds checking across plates and projectiles
+        # Exact 3D rotated bounding-box out-of-bounds checking across plates and projectiles
         out_of_bounds = False
         oob_items = []
+        oob_tol = 1e-4  # 0.1 mm floating-point tolerance
         plates = self.config.get("plates", [])
         for p in plates:
             px = float(p.get("x", 0.0)) / 1000.0
             py = float(p.get("y", 0.0)) / 1000.0
             pz = float(p.get("z", 0.0)) / 1000.0
-            h = float(p.get("height", 600.0)) / 2000.0
-            w = float(p.get("width", 500.0)) / 2000.0
-            r_bb = max(h, w)
-            if (px - r_bb < x_min or px + r_bb > x_max or
-                py - r_bb < y_min or py + r_bb > y_max or
-                pz - r_bb < z_min or pz + r_bb > z_max):
+            layers_p = p.get("layers", [])
+            t_mm = sum(float(l.get("thickness", 50.0)) for l in layers_p) if layers_p else float(p.get("thickness", 100.0))
+            hx = max(0.005, t_mm / 2000.0)
+            hy = max(0.005, float(p.get("height", 600.0)) / 2000.0)
+            hz = max(0.005, float(p.get("width", 500.0)) / 2000.0)
+            rot_bb = rotation_matrix_3d(float(p.get("pitch", 0.0)), float(p.get("yaw", 0.0)), float(p.get("roll", 0.0)))
+            corners = np.array([
+                [-hx, -hy, -hz], [-hx, -hy, hz], [-hx, hy, -hz], [-hx, hy, hz],
+                [ hx, -hy, -hz], [ hx, -hy, hz], [ hx, hy, -hz], [ hx, hy, hz],
+            ], dtype=np.float32) @ rot_bb.T + np.array([px, py, pz], dtype=np.float32)
+            over_x = max(0.0, x_min - float(np.min(corners[:, 0])), float(np.max(corners[:, 0])) - x_max)
+            over_y = max(0.0, y_min - float(np.min(corners[:, 1])), float(np.max(corners[:, 1])) - y_max)
+            over_z = max(0.0, z_min - float(np.min(corners[:, 2])), float(np.max(corners[:, 2])) - z_max)
+            axes_over = []
+            if over_x > oob_tol:
+                axes_over.append(f"X+{over_x * 1000.0:.0f}mm")
+            if over_y > oob_tol:
+                axes_over.append(f"Y+{over_y * 1000.0:.0f}mm")
+            if over_z > oob_tol:
+                axes_over.append(f"Z+{over_z * 1000.0:.0f}mm")
+            if axes_over:
                 out_of_bounds = True
-                oob_items.append(p.get("name", "Plate"))
+                oob_items.append(f"{p.get('name', 'Plate')} ({', '.join(axes_over)})")
 
         projs = self.config.get("projectiles", [])
         for pr in projs:
@@ -2051,11 +2067,21 @@ class ArmorBuilder3DApp:
             pr_x = float(pr.get("x", -500.0)) / 1000.0
             pr_y = float(pr.get("y", 0.0)) / 1000.0
             pr_z = float(pr.get("z", 0.0)) / 1000.0
-            if (pr_x < x_min or pr_x > x_max or
-                pr_y < y_min or pr_y > y_max or
-                pr_z < z_min or pr_z > z_max):
+            cal_r = float(pr.get("calibre", 75.0)) / 2000.0
+            len_m = float(pr.get("length", float(pr.get("calibre", 75.0)) * 3.0)) / 1000.0
+            over_x = max(0.0, x_min - (pr_x - len_m), pr_x - x_max)
+            over_y = max(0.0, y_min - (pr_y - cal_r), (pr_y + cal_r) - y_max)
+            over_z = max(0.0, z_min - (pr_z - cal_r), (pr_z + cal_r) - z_max)
+            axes_over = []
+            if over_x > oob_tol:
+                axes_over.append(f"X+{over_x * 1000.0:.0f}mm")
+            if over_y > oob_tol:
+                axes_over.append(f"Y+{over_y * 1000.0:.0f}mm")
+            if over_z > oob_tol:
+                axes_over.append(f"Z+{over_z * 1000.0:.0f}mm")
+            if axes_over:
                 out_of_bounds = True
-                oob_items.append(pr.get("name", "Round"))
+                oob_items.append(f"{pr.get('name', 'Round')} ({', '.join(axes_over)})")
 
         # Perspective Metric Grid Floor at domain bottom y_min
         floor_y = y_min
@@ -2353,8 +2379,9 @@ class ArmorBuilder3DApp:
             hud_y_next += 30
 
         if out_of_bounds:
-            oob_msg = f"⚠️ [OUT OF BOUNDS] {', '.join(oob_items[:2])} outside arena! Expand in 'Arena Domain' tab."
-            self.canvas.create_rectangle(12, hud_y_next, 510, hud_y_next + 24, fill="#3E1A1A", outline="#FF5722")
+            oob_msg = f"⚠️ [OUT OF BOUNDS] {'; '.join(oob_items[:2])} — expand in 'Arena Domain' tab."
+            box_w = max(510, min(cw - 24, 28 + len(oob_msg) * 7))
+            self.canvas.create_rectangle(12, hud_y_next, 12 + box_w, hud_y_next + 24, fill="#3E1A1A", outline="#FF5722")
             self.canvas.create_text(20, hud_y_next + 12, anchor="w", text=oob_msg, fill="#FF8A65", font=("Segoe UI", 8, "bold"))
 
         # 7. 3D Coordinate Axis Compass (Bottom-Left)

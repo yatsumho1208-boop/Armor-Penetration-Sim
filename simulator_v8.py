@@ -32,7 +32,7 @@ from material_models_3d import (
 )
 from data_logger_3d import DataLogger3D
 
-__version__ = "9.0.0"
+__version__ = "9.0.1"
 
 
 # ---------------------------------------------------------------------------
@@ -73,10 +73,28 @@ def rotation_matrix_3d(pitch_deg, yaw_deg, roll_deg=0.0):
     return Ry @ Rz @ Rx
 
 
+def _compute_hull_rim_flags(local_y, local_z, half_h: float, half_w: float, mat_arr, rim_frac: float = 0.12):
+    """
+    Computes a smooth 0..100 quadratic hull-impedance rim mask on the outer perimeter (Y/Z edges)
+    of an armor plate, leaving the center impact zone and free rear face at 0 (100% real steel).
+    Excludes explosive layers (MAT_EXPLOSIVE) so ERA / energetic fillers remain completely free.
+    """
+    hh = max(1e-4, float(half_h))
+    hw = max(1e-4, float(half_w))
+    inner = 1.0 - rim_frac
+    ey = np.clip((np.abs(local_y) / hh - inner) / max(1e-4, rim_frac), 0.0, 1.0)
+    ez = np.clip((np.abs(local_z) / hw - inner) / max(1e-4, rim_frac), 0.0, 1.0)
+    w = np.maximum(ey, ez)
+    flags = np.rint(w * 100.0).astype(np.int32)
+    if mat_arr is not None:
+        flags[mat_arr == MAT_EXPLOSIVE] = 0
+    return flags
+
+
 # ---------------------------------------------------------------------------
 # 3D Plate Generator
 # ---------------------------------------------------------------------------
-def create_3d_armor_plate(solver, plate_dict, spacing, target_pos=(0.9, 0.5, 0.4), plate_id=1):
+def create_3d_armor_plate(solver, plate_dict, spacing, target_pos=(0.9, 0.5, 0.4), plate_id=1, hull_mounted=False):
     """Spawns a 3D multi-layer angled armor plate into the MPM simulation."""
     base_x = target_pos[0] + plate_dict.get("x", 0.0) / 1000.0
     base_y = target_pos[1] + plate_dict.get("y", 0.0) / 1000.0
@@ -418,14 +436,19 @@ def create_3d_armor_plate(solver, plate_dict, spacing, target_pos=(0.9, 0.5, 0.4
             miter_mask = None
 
         if miter_mask is not None:
-            world_pts = local_pts[miter_mask] @ rot_mat.T + np.array([base_x, base_y, base_z], dtype=np.float32)
+            lpts_flat = local_pts[miter_mask]
+            world_pts = lpts_flat @ rot_mat.T + np.array([base_x, base_y, base_z], dtype=np.float32)
             mat_all = np.broadcast_to(mat_x[:, None, None], (nx, ny_eff, nz_eff))[miter_mask]
             mass_all = np.broadcast_to(mass_x[:, None, None], (nx, ny_eff, nz_eff))[miter_mask]
         else:
-            world_pts = local_pts.reshape(-1, 3) @ rot_mat.T + np.array([base_x, base_y, base_z], dtype=np.float32)
+            lpts_flat = local_pts.reshape(-1, 3)
+            world_pts = lpts_flat @ rot_mat.T + np.array([base_x, base_y, base_z], dtype=np.float32)
             mat_all = np.broadcast_to(mat_x[:, None, None], (nx, ny_eff, nz_eff)).reshape(-1)
             mass_all = np.broadcast_to(mass_x[:, None, None], (nx, ny_eff, nz_eff)).reshape(-1)
-        fix_all = np.zeros(len(world_pts), dtype=np.int32)
+        if hull_mounted and len(world_pts) > 0:
+            fix_all = _compute_hull_rim_flags(lpts_flat[:, 1], lpts_flat[:, 2], height * 0.5, width * 0.5, mat_all)
+        else:
+            fix_all = np.zeros(len(world_pts), dtype=np.int32)
 
         # Deduplicate voxels along the mitered center ridge for pike plates
         if is_pike and len(world_pts) > 0:
@@ -475,7 +498,10 @@ def create_3d_armor_plate(solver, plate_dict, spacing, target_pos=(0.9, 0.5, 0.4
 
         mat_all = np.broadcast_to(mat_x[:, None, None], (nx, ny, nz)).reshape(-1)
         mass_all = np.broadcast_to(mass_x[:, None, None], (nx, ny, nz)).reshape(-1)
-        fix_all = np.zeros(len(world_pts), dtype=np.int32)
+        if hull_mounted and len(world_pts) > 0:
+            fix_all = _compute_hull_rim_flags(local_pts[:, 1], local_pts[:, 2], height * 0.5, width * 0.5, mat_all)
+        else:
+            fix_all = np.zeros(len(world_pts), dtype=np.int32)
 
         if lx is not None:
             in_b = (
@@ -1514,6 +1540,8 @@ def main():
                         help="Continue simulation from the latest frame / checkpoint in --log-dir")
     parser.add_argument("--followup", action="store_true",
                         help="V8.24 Multi-Hit: keep damaged armor from latest frame and fire a fresh projectile from config")
+    parser.add_argument("--hull-mounted", action="store_true",
+                        help="Enable gradual hull-impedance rim anchoring on outer plate edges (prevents free-floating drift under HESH/HE blast without faking mass)")
     parser.add_argument("--resume-frame", type=int, default=None,
                         help="Optional specific frame number in --log-dir to resume from")
 
@@ -1739,12 +1767,13 @@ def run_simulation(args, frame_callback=None, cancel_check=None):
                             a_mass = c_mass[arm_mask]
                             a_mat = np.asarray(ck["mat_id"], dtype=np.int32)[arm_mask]
                             a_fm = np.asarray(ck["fuze_mode"], dtype=np.int32)[arm_mask] if "fuze_mode" in ck.files else np.ones(len(a_pos), dtype=np.int32)
+                            a_fix = np.asarray(ck["is_fixed"], dtype=np.int32)[arm_mask] if "is_fixed" in ck.files else None
                             solver.add_particles(
                                 pos=a_pos,
                                 vel=a_vel,
                                 mass=a_mass,
                                 mat_ids=a_mat,
-                                is_fixed=None,
+                                is_fixed=a_fix,
                                 fuze_modes=a_fm,
                                 is_proj=0,
                             )
@@ -1813,13 +1842,15 @@ def run_simulation(args, frame_callback=None, cancel_check=None):
         if not followup_loaded:
             # Spawn 3D armor plates (each plate gets a unique 1-based plate_id; ERA plates set bit 256 for Field 3 Reactive Contact)
             plates = cfg.get("plates", [])
+            use_hull_rim = bool(getattr(args, "hull_mounted", False))
             total_plate_pts = 0
             for p_idx, p in enumerate(plates):
                 has_era_lyr = any(str(l.get("material", "")).upper() == "MAT_EXPLOSIVE" for l in p.get("layers", []))
                 pid_tag = (p_idx + 1) | (256 if has_era_lyr else 0)
-                n_p = create_3d_armor_plate(solver, p, effective_spacing, target_pos, plate_id=pid_tag)
+                mount_this = use_hull_rim and (not has_era_lyr)
+                n_p = create_3d_armor_plate(solver, p, effective_spacing, target_pos, plate_id=pid_tag, hull_mounted=mount_this)
                 total_plate_pts += n_p
-                print(f"[ARMOR] Spawned plate '{p.get('name', 'Plate')}' ({n_p:,} particles){' [Field-3 Reactive ERA]' if has_era_lyr else ''}")
+                print(f"[ARMOR] Spawned plate '{p.get('name', 'Plate')}' ({n_p:,} particles){' [Field-3 Reactive ERA]' if has_era_lyr else ''}{' [Hull-Mounted Rim]' if mount_this else ''}")
 
         # Spawn 3D projectiles (Tandem-Charge HEAT auto-splits into coaxial Precursor + delayed Main Charge!)
         projectiles = cfg.get("projectiles", [])
@@ -2079,7 +2110,7 @@ def run_simulation(args, frame_callback=None, cancel_check=None):
         render_vtk_sequence_to_gif(
             args.log_dir, args.gif, fps=20, visual_mode="mat_id",
             domain_size=(solver.lx, solver.ly, solver.lz),
-            smooth_surface=True, smooth_iters=3, radius_scale=1.80, cinema_fx=True
+            smooth_surface=True, smooth_iters=4, radius_scale=0.80, proj_radius_scale=0.20, cinema_fx=True
         )
     if args.mp4:
         print(f"\n[MP4] Rendering 24-bit H.264 MP4 output: {args.mp4}")
@@ -2087,7 +2118,7 @@ def run_simulation(args, frame_callback=None, cancel_check=None):
         render_vtk_sequence_to_mp4(
             args.log_dir, args.mp4, fps=30, visual_mode="mat_id",
             domain_size=(solver.lx, solver.ly, solver.lz),
-            smooth_surface=True, smooth_iters=3, radius_scale=1.80, cinema_fx=True
+            smooth_surface=True, smooth_iters=4, radius_scale=0.80, proj_radius_scale=0.20, cinema_fx=True
         )
 
     return {

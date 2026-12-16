@@ -24,7 +24,7 @@ from render_3d_batch import (
 )
 from material_models_3d import MATERIAL_NAMES, MATERIAL_PALETTE, MAT_EXPLOSIVE
 
-__version__ = "9.0.0"
+__version__ = "9.0.1"
 
 
 class CollapsibleSection(ttk.Frame):
@@ -1154,6 +1154,7 @@ class FrameViewer3DApp:
                 sc_px = min(vp_w, vp_h) * 0.88 * max(0.15, min(10.0, float(self.zoom)))
                 eff_pan_x = -float(rx) * sc_px
                 eff_pan_y = float(ry) * sc_px
+        self._last_eff_pan = (float(eff_pan_x), float(eff_pan_y))
 
         # Render 3D frame via multi-core parallel rasterizer
         img = fast_render_3d_viewport(
@@ -1220,8 +1221,9 @@ class FrameViewer3DApp:
                 px_c, py_c, lines_c = self._probe_callout
                 dr.ellipse([px_c - 6, py_c - 6, px_c + 6, py_c + 6], outline=(255, 213, 79), width=2)
                 bx = min(w_cur - 235, max(8, px_c + 12))
-                by = min(h_cur - 95, max(8, py_c - 40))
-                dr.rectangle([bx, by, bx + 225, by + 16 + 14 * len(lines_c)], fill=(12, 18, 30), outline=(255, 213, 79), width=1)
+                box_h = 16 + 14 * len(lines_c)
+                by = min(h_cur - box_h - 8, max(8, py_c - 40))
+                dr.rectangle([bx, by, bx + 225, by + box_h], fill=(12, 18, 30), outline=(255, 213, 79), width=1)
                 for li, ltxt in enumerate(lines_c):
                     dr.text((bx + 8, by + 6 + li * 14), ltxt, fill=((0, 229, 255) if li == 0 else (236, 239, 241)))
 
@@ -1393,56 +1395,88 @@ class FrameViewer3DApp:
             self._display_image(self._last_pil_img)
 
     def _inspect_particle_at(self, click_x, click_y):
-        """V8.21 Click-to-Inspect Particle Probe: finds nearest visible particle to viewport click."""
+        """V9.0.1 Click-to-Inspect Particle Probe: exact camera/slice/material parity with fast_render_3d_viewport."""
         if not self.files or self._last_pil_img is None:
             return
         pos, data = self._get_parsed_frame(self.current_frame_idx)
         if len(pos) == 0:
             return
         w_cur, h_cur = self._last_pil_img.size
-        cx, cy, cz = self.domain_size[0] * 0.5, self.domain_size[1] * 0.5, self.domain_size[2] * 0.5
-        az = math.radians(self.azimuth)
-        el = math.radians(self.elevation)
-        ca, sa = math.cos(az), math.sin(az)
-        ce, se = math.cos(el), math.sin(el)
-        ry = np.array([[ca, 0.0, sa], [0.0, 1.0, 0.0], [-sa, 0.0, ca]], dtype=np.float32)
-        rx = np.array([[1.0, 0.0, 0.0], [0.0, ce, -se], [0.0, se, ce]], dtype=np.float32)
-        rot_cam = rx @ ry
-        max_dom = max(float(self.domain_size[0]), float(self.domain_size[1]), float(self.domain_size[2]))
-        scale = (min(w_cur, h_cur) * 0.72 * max(0.20, min(6.0, float(self.zoom)))) / max(1e-6, max_dom)
-        cx_s = w_cur * 0.5 + float(self.pan_x)
-        cy_s = h_cur * 0.5 + float(self.pan_y)
 
-        step = max(1, len(pos) // 80000)
-        p_sub = pos[::step]
+        # Convert Tkinter label click coordinates into exact PIL viewport image coordinates
+        lbl_w = max(w_cur, self.lbl_viewport.winfo_width())
+        lbl_h = max(h_cur, self.lbl_viewport.winfo_height())
+        ix_click = float(click_x) - (lbl_w - w_cur) * 0.5
+        iy_click = float(click_y) - (lbl_h - h_cur) * 0.5
+
+        # Apply exact same cross-section slice & visible_materials filter as fast_render_3d_viewport
+        cx, cy, cz = self.domain_size[0] * 0.5, self.domain_size[1] * 0.5, self.domain_size[2] * 0.5
+        pos_vis, data_vis = apply_cross_section_slice(
+            pos, data,
+            slice_mode=self.slice_mode,
+            plane_pos=self.plane_offset_m,
+            thickness=self.slab_thickness_m,
+            invert=self.invert_slice,
+            domain_center=(cx, cy, cz),
+            visible_materials=self.visible_materials,
+        )
+        if len(pos_vis) == 0:
+            return
+
+        # Exact same camera projection as render_3d_batch.fast_render_3d_viewport (rot_cam = Ry @ Rz)
+        rad_p = math.radians(self.elevation)
+        rad_y = math.radians(self.azimuth)
+        Rz = np.array([
+            [math.cos(rad_p), -math.sin(rad_p), 0.0],
+            [math.sin(rad_p),  math.cos(rad_p), 0.0],
+            [0.0,              0.0,             1.0],
+        ], dtype=np.float32)
+        Ry = np.array([
+            [ math.cos(rad_y), 0.0, math.sin(rad_y)],
+            [ 0.0,             1.0, 0.0],
+            [-math.sin(rad_y), 0.0, math.cos(rad_y)],
+        ], dtype=np.float32)
+        rot_cam = Ry @ Rz
+        zoom_clamped = max(0.15, min(10.0, float(self.zoom)))
+        scale = min(w_cur, h_cur) * 0.88 * zoom_clamped
+        eff_px, eff_py = getattr(self, "_last_eff_pan", (float(self.pan_x), float(self.pan_y)))
+        cx_s = w_cur * 0.5 + eff_px
+        cy_s = h_cur * 0.5 + eff_py
+
+        step = max(1, len(pos_vis) // 160000)
+        p_sub = pos_vis[::step]
         rel = p_sub - np.array([cx, cy, cz], dtype=np.float32)
         pr = rel @ rot_cam.T
         sx = cx_s + pr[:, 0] * scale
         sy = cy_s - pr[:, 1] * scale
-        d2 = (sx - click_x) ** 2 + (sy - click_y) ** 2
-        near = np.where(d2 <= 18.0 ** 2)[0]
+        d2 = (sx - ix_click) ** 2 + (sy - iy_click) ** 2
+        near = np.where(d2 <= 6.0 ** 2)[0]
+        if len(near) == 0:
+            near = np.where(d2 <= 14.0 ** 2)[0]
         if len(near) == 0:
             best_sub = int(np.argmin(d2))
         else:
-            # Pick front-most (largest depth pr[:, 2]) among particles near the click
+            # Pick front-most (largest depth pr[:, 2]) among visible particles right under the cursor
             best_sub = int(near[np.argmax(pr[near, 2])])
         idx_p = best_sub * step
-        mid = int(data["mat_id"][idx_p]) if "mat_id" in data else 0
+        mid = int(data_vis["mat_id"][idx_p]) if "mat_id" in data_vis else 0
         mname = MATERIAL_NAMES.get(mid, f"Mat {mid}")
-        vel = data.get("velocity")
+        vel = data_vis.get("velocity")
         vmag = float(np.linalg.norm(vel[idx_p])) if (vel is not None and len(vel) > idx_p) else 0.0
-        pres = data.get("pressure")
+        vx_val = float(vel[idx_p, 0]) if (vel is not None and len(vel) > idx_p) else 0.0
+        pres = data_vis.get("pressure")
         pval = float(pres[idx_p]) if (pres is not None and len(pres) > idx_p) else 0.0
-        pgpa = pval * 1e-9 if abs(pval) > 1e6 else pval
-        tmp = data.get("temperature")
+        pgpa = pval * 1e-9
+        tmp = data_vis.get("temperature")
         tval = float(tmp[idx_p]) if (tmp is not None and len(tmp) > idx_p) else 298.0
-        dmg = data.get("damage")
+        dmg = data_vis.get("damage")
         dval = float(dmg[idx_p]) if (dmg is not None and len(dmg) > idx_p) else 0.0
         self._probe_callout = (
-            int(click_x), int(click_y),
+            int(round(ix_click)), int(round(iy_click)),
             [
-                f"🔍 {mname[:24]}",
+                f"{mname[:26]}",
                 f"Vel:  {vmag:7.1f} m/s",
+                f"Vx:   {vx_val:+7.1f} m/s",
                 f"Pres: {pgpa:+7.2f} GPa",
                 f"Temp: {tval:7.0f} K",
                 f"Dmg:  {dval*100:6.1f} %",

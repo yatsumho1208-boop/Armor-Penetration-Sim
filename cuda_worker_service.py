@@ -55,7 +55,7 @@ def main():
         "gpu_available": gpu_ok,
         "gpu_name": gpu_name,
         "boot_s": round(boot_s, 2),
-        "version": getattr(sim, "__version__", "9.0.0"),
+        "version": getattr(sim, "__version__", "9.0.1"),
     })
 
     cmd_queue = queue.Queue()
@@ -128,6 +128,7 @@ def main():
             format=item.get("format", "compressed"),
             resume=bool(item.get("resume", False)),
             followup=bool(item.get("followup", False)),
+            hull_mounted=bool(item.get("hull_mounted", False)),
             resume_frame=item.get("resume_frame", None),
         )
 

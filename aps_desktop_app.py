@@ -37,7 +37,7 @@ if BASE_DIR not in sys.path:
 from gl_viewport_3d import GPUViewport3D
 from render_3d_batch import fast_parse_vtk_3d
 
-__version__ = "9.0.0"
+__version__ = "9.0.1"
 IPC_PREFIX = "@@APS_IPC@@"
 
 
@@ -228,7 +228,9 @@ class ExportWorker(QThread):
     failed = Signal(str)
 
     def __init__(self, log_dir: str, out_path: str, kind: str, domain, visual_mode: str,
-                 azimuth: float = -35.0, elevation: float = 18.0, zoom: float = 1.0, spall_scale: float = 0.55):
+                 azimuth: float = -35.0, elevation: float = 18.0, zoom: float = 1.0, spall_scale: float = 0.55,
+                 slice_mode: str = "none", plane_pos: float = 0.0, invert_slice: bool = False,
+                 visible_materials=None):
         super().__init__()
         self.log_dir = log_dir
         self.out_path = out_path
@@ -239,24 +241,28 @@ class ExportWorker(QThread):
         self.elevation = float(elevation)
         self.zoom = float(zoom)
         self.spall_scale = float(spall_scale)
+        self.slice_mode = slice_mode
+        self.plane_pos = float(plane_pos)
+        self.invert_slice = bool(invert_slice)
+        self.visible_materials = visible_materials
 
     def run(self):
         try:
             from render_3d_batch import render_vtk_sequence_to_gif, render_vtk_sequence_to_mp4
+            # Exact Frame Viewer V9.0 Cinema PBR parity (smooth_iters=4, armor 80%, shell 20%)
+            common_kw = dict(
+                visual_mode=self.visual_mode,
+                azimuth=self.azimuth, elevation=self.elevation, zoom=self.zoom,
+                slice_mode=self.slice_mode, plane_pos=self.plane_pos, invert_slice=self.invert_slice,
+                visible_materials=self.visible_materials,
+                domain_size=self.domain, smooth_surface=True, smooth_iters=4,
+                radius_scale=0.80, proj_radius_scale=0.20, cinema_fx=True,
+                spall_scale=self.spall_scale,
+            )
             if self.kind == "mp4":
-                render_vtk_sequence_to_mp4(
-                    self.log_dir, self.out_path, fps=24, visual_mode=self.visual_mode,
-                    azimuth=self.azimuth, elevation=self.elevation, zoom=self.zoom,
-                    domain_size=self.domain, smooth_surface=True, smooth_iters=3,
-                    radius_scale=1.80, cinema_fx=True, spall_scale=self.spall_scale,
-                )
+                render_vtk_sequence_to_mp4(self.log_dir, self.out_path, fps=24, **common_kw)
             else:
-                render_vtk_sequence_to_gif(
-                    self.log_dir, self.out_path, fps=20, visual_mode=self.visual_mode,
-                    azimuth=self.azimuth, elevation=self.elevation, zoom=self.zoom,
-                    domain_size=self.domain, smooth_surface=True, smooth_iters=3,
-                    radius_scale=1.80, cinema_fx=True, spall_scale=self.spall_scale,
-                )
+                render_vtk_sequence_to_gif(self.log_dir, self.out_path, fps=20, **common_kw)
             self.finished_ok.emit(self.out_path)
         except Exception as e:
             self.failed.emit(str(e))
@@ -476,6 +482,14 @@ class APSDesktopApp(QMainWindow):
         self.chk_live_stream.setChecked(True)
         sim_form.addRow(self.chk_live_stream)
 
+        self.chk_hull_mounted = QCheckBox("Hull-Mounted Rim (HESH/HE Anchor)")
+        self.chk_hull_mounted.setChecked(False)
+        self.chk_hull_mounted.setToolTip(
+            "Applies a smooth quadratic impedance border on outer plate edges (12% rim) so HESH/HE "
+            "blasts don't push the whole plate backward, while keeping center steel density & free-back-face spall 100% real."
+        )
+        sim_form.addRow(self.chk_hull_mounted)
+
         self.pb_sim = QProgressBar()
         self.pb_sim.setValue(0)
         self.pb_sim.setFormat("Idle")
@@ -604,6 +618,13 @@ class APSDesktopApp(QMainWindow):
 
         self.chk_pingpong = QCheckBox("🔁 Ping-Pong")
         pb_row.addWidget(self.chk_pingpong)
+
+        self.live_follow = True
+        self.btn_live = QPushButton("🔴 LIVE")
+        self.btn_live.setMinimumWidth(68)
+        self.btn_live.setToolTip("Jump to the latest simulated frame and auto-follow live CUDA output")
+        self.btn_live.clicked.connect(self._jump_to_live)
+        pb_row.addWidget(self.btn_live)
 
         self.sld_frame = QSlider(Qt.Horizontal)
         self.sld_frame.setRange(0, 0)
@@ -779,6 +800,9 @@ class APSDesktopApp(QMainWindow):
             self.btn_resume.setEnabled(False)
             self.btn_stop.setEnabled(True)
             self.sparkline.clear()
+            self._set_live_follow(True)
+            if not getattr(self, "_last_run_was_resume", False):
+                self.frame_files = []
             self.pb_sim.setRange(0, max(1, int(ev.get("frames", 50))))
             self.pb_sim.setValue(0)
             self.pb_sim.setFormat("Running on CUDA...")
@@ -795,9 +819,19 @@ class APSDesktopApp(QMainWindow):
             if f_idx > 0:
                 self.sparkline.push(ev.get("v_pen", 0.0), ev.get("p_max", 0.0))
             npz_path = ev.get("npz_path", "")
-            if self.chk_live_stream.isChecked() and npz_path and os.path.exists(npz_path):
-                self._load_single_npz_into_viewport(npz_path, domain=ev.get("domain"))
-                self.lbl_frame_counter.setText(f"LIVE {f_idx:04d} / {end_f:04d}")
+            if npz_path and os.path.exists(npz_path):
+                if not self.frame_files or self.frame_files[-1] != npz_path:
+                    self.frame_files.append(npz_path)
+                    self.sld_frame.blockSignals(True)
+                    self.sld_frame.setRange(0, max(0, len(self.frame_files) - 1))
+                    self.sld_frame.blockSignals(False)
+                if self.chk_live_stream.isChecked() and self.live_follow:
+                    self.cur_frame_idx = len(self.frame_files) - 1
+                    self.sld_frame.blockSignals(True)
+                    self.sld_frame.setValue(self.cur_frame_idx)
+                    self.sld_frame.blockSignals(False)
+                    self._load_single_npz_into_viewport(npz_path, domain=ev.get("domain"))
+                    self.lbl_frame_counter.setText(f"🔴 LIVE {f_idx:04d} / {end_f:04d}")
         elif etype == "DONE":
             self.sim_running = False
             self.btn_run.setEnabled(True)
@@ -832,6 +866,7 @@ class APSDesktopApp(QMainWindow):
         self.playing = False
         self.play_timer.stop()
         self.btn_play.setText("▶ Play")
+        self._last_run_was_resume = bool(resume)
         self.log_dir = os.path.join(BASE_DIR, "logs_3d")
         self._send_worker_cmd({
             "cmd": "RUN",
@@ -841,6 +876,7 @@ class APSDesktopApp(QMainWindow):
             "log_dir": self.log_dir,
             "resume": bool(resume),
             "followup": bool(followup),
+            "hull_mounted": bool(self.chk_hull_mounted.isChecked()),
             "device": "auto",
         })
 
@@ -874,9 +910,35 @@ class APSDesktopApp(QMainWindow):
         except Exception:
             pass
 
-    def _load_frame_index(self, idx: int):
+    def _set_live_follow(self, active: bool):
+        self.live_follow = bool(active)
+        if self.live_follow:
+            self.btn_live.setText("🔴 LIVE")
+            self.btn_live.setStyleSheet(
+                "QPushButton { background-color: #7f1d1d; border: 1px solid #ef4444; color: #fecaca; font-weight: 700; }"
+                "QPushButton:hover { background-color: #991b1b; }"
+            )
+        else:
+            self.btn_live.setText("⚪ LIVE")
+            self.btn_live.setStyleSheet(
+                "QPushButton { background-color: #1e293b; border: 1px solid #475569; color: #94a3b8; font-weight: 700; }"
+                "QPushButton:hover { border-color: #ef4444; color: #f8fafc; }"
+            )
+
+    def _jump_to_live(self):
+        if self.playing:
+            self._toggle_play()
+        self._set_live_follow(True)
+        if not self.sim_running:
+            self._scan_and_load_frames(load_last=True)
+        elif self.frame_files:
+            self._load_frame_index(len(self.frame_files) - 1, from_user=False)
+
+    def _load_frame_index(self, idx: int, from_user: bool = True):
         if not self.frame_files:
             return
+        if from_user and self.sim_running and self.live_follow:
+            self._set_live_follow(False)
         idx = max(0, min(len(self.frame_files) - 1, int(idx)))
         self.cur_frame_idx = idx
         self.sld_frame.blockSignals(True)
@@ -886,13 +948,13 @@ class APSDesktopApp(QMainWindow):
         self.lbl_frame_counter.setText(f"Frame {idx:04d} / {len(self.frame_files) - 1:04d}")
 
     def _on_slider_frame(self, val: int):
-        self._load_frame_index(val)
+        self._load_frame_index(val, from_user=True)
 
     def _step_frame(self, delta: int):
         if not self.frame_files:
             return
         nxt = (self.cur_frame_idx + delta) % len(self.frame_files)
-        self._load_frame_index(nxt)
+        self._load_frame_index(nxt, from_user=True)
 
     def _toggle_play(self):
         if not self.frame_files:
@@ -967,9 +1029,40 @@ class APSDesktopApp(QMainWindow):
         el_deg = _m.degrees(self.viewport.elevation)
         zoom_val = max(0.35, min(4.0, (diag * 0.98) / max(0.22, float(self.viewport.distance))))
         spall_val = self.sld_spall.value() / 100.0
+        # Map active GPU cutaway sliders & Hide Explosive toggle to exact Frame Viewer export kwargs
+        vis_mats = None
+        if self.chk_hide_he.isChecked():
+            vis_mats = [m for m in range(19) if m != 3]
+        sl_mode, pl_pos, inv_sl = "none", 0.0, False
+        if self.sld_zmax.value() < 100 or self.sld_zmin.value() > 0:
+            sl_mode = "side"
+            if self.sld_zmax.value() < 100:
+                pl_pos = (self.sld_zmax.value() / 100.0 - 0.5) * dom[2]
+                inv_sl = False
+            else:
+                pl_pos = (self.sld_zmin.value() / 100.0 - 0.5) * dom[2]
+                inv_sl = True
+        elif self.sld_ymax.value() < 100 or self.sld_ymin.value() > 0:
+            sl_mode = "top"
+            if self.sld_ymax.value() < 100:
+                pl_pos = (self.sld_ymax.value() / 100.0 - 0.5) * dom[1]
+                inv_sl = False
+            else:
+                pl_pos = (self.sld_ymin.value() / 100.0 - 0.5) * dom[1]
+                inv_sl = True
+        elif self.sld_xmax.value() < 100 or self.sld_xmin.value() > 0:
+            sl_mode = "front"
+            if self.sld_xmax.value() < 100:
+                pl_pos = (self.sld_xmax.value() / 100.0 - 0.5) * dom[0]
+                inv_sl = False
+            else:
+                pl_pos = (self.sld_xmin.value() / 100.0 - 0.5) * dom[0]
+                inv_sl = True
         self._export_thread = ExportWorker(
             self.log_dir, out, kind, dom, self.cmb_colormap.currentText(),
             azimuth=az_deg, elevation=el_deg, zoom=zoom_val, spall_scale=spall_val,
+            slice_mode=sl_mode, plane_pos=pl_pos, invert_slice=inv_sl,
+            visible_materials=vis_mats,
         )
         self._export_thread.finished_ok.connect(
             lambda p: (self._append_log(f"[EXPORT DONE] Saved {p}"), self.status_bar.showMessage(f"Exported: {os.path.basename(p)}", 6000))

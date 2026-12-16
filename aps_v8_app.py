@@ -25,7 +25,7 @@ from frame_viewer_3d import FrameViewer3DApp
 from smooth_frame_viewer_3d import SmoothFrameViewer3DApp
 from mpm_solver_gpu import is_gpu_available, get_gpu_device_name
 
-__version__ = "9.0.0"
+__version__ = "9.0.1"
 
 
 class APSUnifiedApp:
@@ -1001,12 +1001,13 @@ class APSUnifiedApp:
                     perforated = False
                     past_pct = 0.0
                     if len(npzs) >= 2:
-                        d0 = np.load(npzs[0])
-                        d1 = np.load(npzs[-1])
+                        from render_3d_batch import fast_parse_vtk_3d
+                        pos0, d0 = fast_parse_vtk_3d(npzs[0], needed_keys={"is_proj"})
+                        pos1, d1 = fast_parse_vtk_3d(npzs[-1], needed_keys={"is_proj"})
                         ip0, ip1 = d0["is_proj"], d1["is_proj"]
-                        t_pos0 = d0["pos"][ip0 == 0]
-                        p_pos0 = d0["pos"][ip0 > 0]
-                        p_pos1 = d1["pos"][ip1 > 0]
+                        t_pos0 = pos0[ip0 == 0]
+                        p_pos0 = pos0[ip0 > 0]
+                        p_pos1 = pos1[ip1 > 0]
                         if len(t_pos0) > 0 and len(p_pos0) > 0 and len(p_pos1) > 0:
                             y_ray = float(np.mean(p_pos0[:, 1]))
                             z_ray = float(np.mean(p_pos0[:, 2]))
@@ -1236,7 +1237,9 @@ class APSUnifiedApp:
                     passed = False
                     detail = "No frames"
                     if len(npzs) >= 2:
-                        d0 = np.load(npzs[0]); d1 = np.load(npzs[-1])
+                        from render_3d_batch import fast_parse_vtk_3d
+                        pos0, d0 = fast_parse_vtk_3d(npzs[0], needed_keys={"is_proj", "mat_id", "temperature"})
+                        pos1, d1 = fast_parse_vtk_3d(npzs[-1], needed_keys={"is_proj", "mat_id", "temperature"})
                         if expect == "era_indep":
                             he0 = (d0["mat_id"] == 3)
                             he1 = (d1["mat_id"] == 3)
@@ -1246,7 +1249,7 @@ class APSUnifiedApp:
                             detail = f"Detonated HE={n_exp} pts | Unhit ERA intact={n_unexp} pts"
                         else:
                             ip0, ip1 = d0["is_proj"], d1["is_proj"]
-                            t0 = d0["pos"][ip0 == 0]; p0 = d0["pos"][ip0 > 0]; p1 = d1["pos"][ip1 > 0]
+                            t0 = pos0[ip0 == 0]; p0 = pos0[ip0 > 0]; p1 = pos1[ip1 > 0]
                             y_ray = float(np.mean(p0[:, 1]))
                             z_ray = float(np.mean(p0[:, 2]))
                             near_ray = (np.abs(t0[:, 1] - y_ray) < 0.020) & (np.abs(t0[:, 2] - z_ray) < 0.020)
