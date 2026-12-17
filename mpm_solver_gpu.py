@@ -1065,14 +1065,27 @@ def g2p_and_constitutive_kernel_cpu(
             cy = min(ny - 1, max(0, b_y + 1))
             cz = min(nz - 1, max(0, b_z + 1))
             proj_m_near = 0.0
+            proj_v_max = 0.0
             for di in range(-1, 2):
                 gi = min(nx - 1, max(0, cx + di))
                 for dj in range(-1, 2):
                     gj = min(ny - 1, max(0, cy + dj))
                     for dk in range(-1, 2):
                         gk = min(nz - 1, max(0, cz + dk))
-                        proj_m_near += grid_m_c[gi, gj, gk] + grid_m_s[gi, gj, gk]
-            direct_hit = (proj_m_near > 1e-12) and (p_val > 1.2e9 or ep_pl[p] > 0.15 or damage[p] > 0.25)
+                        mc = grid_m_c[gi, gj, gk]
+                        ms = grid_m_s[gi, gj, gk]
+                        proj_m_near += mc + ms
+                        if mc > 1e-12:
+                            vc = math.sqrt(grid_v_c[gi, gj, gk, 0]**2 + grid_v_c[gi, gj, gk, 1]**2 + grid_v_c[gi, gj, gk, 2]**2)
+                            if vc > proj_v_max:
+                                proj_v_max = vc
+                        if ms > 1e-12:
+                            vs = math.sqrt(grid_v_s[gi, gj, gk, 0]**2 + grid_v_s[gi, gj, gk, 1]**2 + grid_v_s[gi, gj, gk, 2]**2)
+                            if vs > proj_v_max:
+                                proj_v_max = vs
+            # Shock-insensitive ERA (Held v^2*d criterion): requires hypervelocity threat (>850 m/s HEAT jet / APFSDS),
+            # never prematurely triggered by slow (<500 m/s) piezo nose tips or small-arms bumps!
+            direct_hit = (proj_m_near > 1e-12) and (proj_v_max > 850.0) and (p_val > 0.5e9 or ep_pl[p] > 0.10 or damage[p] > 0.18)
             if direct_hit or p_val > 14.0e9:
                 is_triggered[p] = 1
                 is_detonated[p] = 1
@@ -2362,14 +2375,27 @@ if TAICHI_CUDA_AVAILABLE:
                         cy = ti.min(self.ny - 1, ti.max(0, b_y + 1))
                         cz = ti.min(self.nz - 1, ti.max(0, b_z + 1))
                         proj_m_near = 0.0
+                        proj_v_max = 0.0
                         for di in ti.static(range(-1, 2)):
                             gi = ti.min(self.nx - 1, ti.max(0, cx + di))
                             for dj in ti.static(range(-1, 2)):
                                 gj = ti.min(self.ny - 1, ti.max(0, cy + dj))
                                 for dk in ti.static(range(-1, 2)):
                                     gk = ti.min(self.nz - 1, ti.max(0, cz + dk))
-                                    proj_m_near += self.grid_m_c[gi, gj, gk] + self.grid_m_s[gi, gj, gk]
-                        direct_hit = (proj_m_near > 1e-12) and (p_val > 1.2e9 or self.ep_pl[p] > 0.15 or self.damage[p] > 0.25)
+                                    mc = self.grid_m_c[gi, gj, gk]
+                                    ms = self.grid_m_s[gi, gj, gk]
+                                    proj_m_near += mc + ms
+                                    if mc > 1e-12:
+                                        vc = ti.sqrt(self.grid_v_c[gi, gj, gk, 0]**2 + self.grid_v_c[gi, gj, gk, 1]**2 + self.grid_v_c[gi, gj, gk, 2]**2)
+                                        if vc > proj_v_max:
+                                            proj_v_max = vc
+                                    if ms > 1e-12:
+                                        vs = ti.sqrt(self.grid_v_s[gi, gj, gk, 0]**2 + self.grid_v_s[gi, gj, gk, 1]**2 + self.grid_v_s[gi, gj, gk, 2]**2)
+                                        if vs > proj_v_max:
+                                            proj_v_max = vs
+                        # Shock-insensitive ERA (Held v^2*d criterion): requires hypervelocity threat (>850 m/s HEAT jet / APFSDS),
+                        # never prematurely triggered by slow (<500 m/s) piezo nose tips or small-arms bumps!
+                        direct_hit = (proj_m_near > 1e-12) and (proj_v_max > 850.0) and (p_val > 0.5e9 or self.ep_pl[p] > 0.10 or self.damage[p] > 0.18)
                         if direct_hit or p_val > 14.0e9:
                             self.is_triggered[p] = 1
                             self.is_detonated[p] = 1

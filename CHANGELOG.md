@@ -44,6 +44,8 @@ Format adheres to [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) and [
 
 ## [9.0.1] - 2026-12-16
 
+🎬 **8M-Particle 183mm FV4005 HESH Showcase Video:** [Watch on YouTube](https://youtu.be/GTM-tScg2f4)
+
 ### Added
 - **Optional Gradual Hull-Impedance Rim (`--hull-mounted` / Desktop App Checkbox)**: Added an optional **`Hull-Mounted Rim (HESH/HE Anchor)`** toggle in `aps_desktop_app.py`, `cuda_worker_service.py`, `simulator_v8.py`, and both CPU & CUDA kernels in `mpm_solver_gpu.py`. Applies a smooth quadratic impedance absorption border (`0..100` in `is_fixed`, outer 12% Y/Z perimeter rim; skips ERA plates and `MAT_EXPLOSIVE`) with damage exemption inside the mounting strip — cutting rigid-body plate drift under HESH/HE blast without faking steel density, distorting shock speed, or causing artificial border snapping.
 - **`🔴 LIVE` Auto-Follow Button (`aps_desktop_app.py`)**: Added a YouTube-style **`🔴 LIVE`** toggle in the playback bar that auto-detaches (`⚪ LIVE`) whenever you scrub earlier frames during an active CUDA run, and snaps right back to live-tracking the newest frame on click.

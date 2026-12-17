@@ -954,8 +954,10 @@ def create_3d_shell_projectile(solver, proj_dict, spacing, target_pos=(0.9, 0.5,
                             else:
                                 in_projectile = False  # Hollow standoff chamber inside collar
 
-                        # Base booster slave detonator
-                        if in_projectile and x_axial < max(p_spacing * 3.0, length_m * 0.08) and r < radius_m * 0.40:
+                        # Base booster slave detonator (placed right at the rear of the HE charge,
+                        # NOT at the far end of the empty RPG-7 / Panzerfaust tail boom!)
+                        he_rear_x = length_m * (0.34 if is_rpg else (0.38 if is_pzf else 0.0))
+                        if in_projectile and (he_rear_x <= x_axial < he_rear_x + max(p_spacing * 3.0, length_m * 0.08)) and r < radius_m * 0.40:
                             mat_curr = MAT_FUZE
                             curr_delay = 0.0
                             f_mode = FUZE_TIME_DELAY
