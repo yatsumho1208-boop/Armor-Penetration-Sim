@@ -159,6 +159,62 @@ QStatusBar {
 }
 """
 
+LIGHT_STYLESHEET = """
+QMainWindow, QWidget {
+    background-color: #f1f5f9;
+    color: #0f172a;
+    font-family: "Segoe UI", Arial, sans-serif;
+    font-size: 12px;
+}
+QGroupBox {
+    background-color: #ffffff;
+    border: 1px solid #cbd5e1;
+    border-radius: 6px;
+    margin-top: 12px;
+    padding: 8px 6px 6px 6px;
+    font-weight: 700;
+    color: #0369a1;
+}
+QGroupBox::title {
+    subcontrol-origin: margin;
+    left: 10px;
+    padding: 0 4px;
+}
+QPushButton {
+    background-color: #e2e8f0;
+    color: #0f172a;
+    border: 1px solid #cbd5e1;
+    border-radius: 5px;
+    padding: 5px 10px;
+    font-weight: 600;
+}
+QPushButton:hover { background-color: #cbd5e1; border-color: #94a3b8; }
+QPushButton:pressed { background-color: #94a3b8; }
+QPushButton:checked { background-color: #0284c7; color: #ffffff; border-color: #0369a1; }
+QPushButton#BtnRun { background-color: #059669; color: #ffffff; border-color: #047857; font-weight: 800; }
+QPushButton#BtnRun:hover { background-color: #10b981; }
+QPushButton#BtnFollowup { background-color: #d97706; color: #ffffff; border-color: #b45309; font-weight: 800; }
+QPushButton#BtnStop { background-color: #dc2626; color: #ffffff; border-color: #b91c1c; font-weight: 800; }
+QPushButton#BtnAccent { background-color: #0284c7; color: #ffffff; border-color: #0369a1; font-weight: 700; }
+QComboBox, QSpinBox, QDoubleSpinBox, QLineEdit, QPlainTextEdit {
+    background-color: #ffffff;
+    color: #0f172a;
+    border: 1px solid #cbd5e1;
+    border-radius: 4px;
+    padding: 3px 6px;
+}
+QProgressBar {
+    border: 1px solid #cbd5e1;
+    border-radius: 4px;
+    background: #e2e8f0;
+    text-align: center;
+    color: #0f172a;
+    font-weight: 600;
+}
+QProgressBar::chunk { background-color: #0284c7; border-radius: 3px; }
+QStatusBar { background-color: #e2e8f0; border-top: 1px solid #cbd5e1; color: #334155; }
+"""
+
 
 # ---------------------------------------------------------------------------
 # Live Telemetry Sparkline Widget (V_pen cyan + P_max amber)
@@ -375,15 +431,15 @@ class APSDesktopApp(QMainWindow):
         root_lay.setSpacing(6)
 
         # 1. Top Command Toolbar
-        top_bar = QFrame()
-        top_bar.setStyleSheet("QFrame { background-color: #0f172a; border: 1px solid #1e293b; border-radius: 6px; }")
-        tb_lay = QHBoxLayout(top_bar)
+        self._top_bar = QFrame()
+        self._top_bar.setStyleSheet("QFrame { background-color: #0f172a; border: 1px solid #1e293b; border-radius: 6px; }")
+        tb_lay = QHBoxLayout(self._top_bar)
         tb_lay.setContentsMargins(10, 6, 10, 6)
         tb_lay.setSpacing(8)
 
-        lbl_title = QLabel("⚡ APS BALLISTICS LAB V9.0")
-        lbl_title.setStyleSheet("font-size: 15px; font-weight: 800; color: #38bdf8; border: none;")
-        tb_lay.addWidget(lbl_title)
+        self._lbl_title = QLabel("⚡ APS BALLISTICS LAB V9.0")
+        self._lbl_title.setStyleSheet("font-size: 15px; font-weight: 800; color: #38bdf8; border: none;")
+        tb_lay.addWidget(self._lbl_title)
 
         self.lbl_cuda_pill = QLabel("🟡 Warming CUDA...")
         self.lbl_cuda_pill.setStyleSheet(
@@ -428,7 +484,14 @@ class APSDesktopApp(QMainWindow):
         btn_exports.clicked.connect(self._open_exports_folder)
         tb_lay.addWidget(btn_exports)
 
-        root_lay.addWidget(top_bar)
+        self.light_theme = False
+        self.btn_theme = QPushButton("☀️ Light")
+        self.btn_theme.setCheckable(True)
+        self.btn_theme.setToolTip("Toggle Light / Daylight Sky Theme")
+        self.btn_theme.toggled.connect(self._toggle_theme)
+        tb_lay.addWidget(self.btn_theme)
+
+        root_lay.addWidget(self._top_bar)
 
         # 2. Main Horizontal Splitter (Left Controls | Center GPU 3D Viewport | Right Render/Slice Dock)
         h_split = QSplitter(Qt.Horizontal)
@@ -477,6 +540,16 @@ class APSDesktopApp(QMainWindow):
         self.sp_frames.setRange(5, 500)
         self.sp_frames.setValue(45)
         sim_form.addRow("Frames:", self.sp_frames)
+
+        self.cmb_device = QComboBox()
+        self.cmb_device.addItem("Auto (CUDA GPU)", "auto")
+        self.cmb_device.addItem("CUDA GPU", "cuda")
+        self.cmb_device.addItem("CPU (Numba)", "cpu")
+        self.cmb_device.setToolTip(
+            "Choose compute backend: Auto uses NVIDIA CUDA GPU when available, "
+            "or pick CPU (Numba) to run strictly on CPU without touching the GPU."
+        )
+        sim_form.addRow("Compute:", self.cmb_device)
 
         self.chk_live_stream = QCheckBox("Live GPU Viewport Streaming")
         self.chk_live_stream.setChecked(True)
@@ -805,7 +878,8 @@ class APSDesktopApp(QMainWindow):
                 self.frame_files = []
             self.pb_sim.setRange(0, max(1, int(ev.get("frames", 50))))
             self.pb_sim.setValue(0)
-            self.pb_sim.setFormat("Running on CUDA...")
+            dev_sel = self.cmb_device.currentData() if hasattr(self, "cmb_device") else "auto"
+            self.pb_sim.setFormat("Running on CPU (Numba)..." if dev_sel == "cpu" else "Running on CUDA...")
         elif etype == "FRAME":
             f_idx = int(ev.get("frame", 0))
             end_f = max(1, int(ev.get("end_frame", 1)))
@@ -877,7 +951,7 @@ class APSDesktopApp(QMainWindow):
             "resume": bool(resume),
             "followup": bool(followup),
             "hull_mounted": bool(self.chk_hull_mounted.isChecked()),
-            "device": "auto",
+            "device": self.cmb_device.currentData() or "auto",
         })
 
     def _stop_sim(self):
@@ -1201,6 +1275,22 @@ class APSDesktopApp(QMainWindow):
                 self.pb_vram.setFormat(f"RTX VRAM: {used:,} / {tot:,} MiB ({pct}%)")
         except Exception:
             pass
+
+    def _toggle_theme(self, enabled: bool):
+        self.light_theme = bool(enabled)
+        app = QApplication.instance()
+        if app is not None:
+            app.setStyleSheet(LIGHT_STYLESHEET if self.light_theme else DARK_STYLESHEET)
+        if self.light_theme:
+            self.btn_theme.setText("🌙 Dark")
+            self._top_bar.setStyleSheet("QFrame { background-color: #ffffff; border: 1px solid #cbd5e1; border-radius: 6px; }")
+            self._lbl_title.setStyleSheet("font-size: 15px; font-weight: 800; color: #0284c7; border: none;")
+        else:
+            self.btn_theme.setText("☀️ Light")
+            self._top_bar.setStyleSheet("QFrame { background-color: #0f172a; border: 1px solid #1e293b; border-radius: 6px; }")
+            self._lbl_title.setStyleSheet("font-size: 15px; font-weight: 800; color: #38bdf8; border: none;")
+        if hasattr(self, "viewport") and self.viewport is not None:
+            self.viewport.set_light_theme(self.light_theme)
 
     def _append_log(self, msg: str):
         self.txt_console.appendPlainText(msg)

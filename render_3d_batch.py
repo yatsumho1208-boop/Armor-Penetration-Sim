@@ -1423,24 +1423,36 @@ def _get_cmap_lut_u8(cmap_spec):
     return lut
 
 
-def _get_studio_bg(width, height):
-    """Returns a fresh copy of the cached studio spotlight + vignette RGBA background."""
-    key = (width, height)
+def _get_studio_bg(width, height, light_theme=False):
+    """Returns a fresh copy of the cached studio spotlight (dark) or daylight sky (light) RGBA background."""
+    key = (width, height, bool(light_theme))
     bg = _BG_CACHE.get(key)
     if bg is None:
-        if len(_BG_CACHE) > 8:
+        if len(_BG_CACHE) > 12:
             _BG_CACHE.clear()
         yy = np.linspace(-1.0, 1.0, height, dtype=np.float32)[:, None]
         xx = np.linspace(-1.0, 1.0, width, dtype=np.float32)[None, :]
-        # Subtle overhead studio spotlight + gentle corner vignette
-        rad2 = (xx * xx) * 0.65 + ((yy + 0.15) ** 2) * 0.85
-        spot = np.clip(1.0 - 0.58 * rad2, 0.35, 1.0)
-        y_base = np.linspace(18.0, 6.0, height, dtype=np.float32)[:, None] * spot
         bg = np.empty((height, width, 4), dtype=np.uint8)
-        bg[:, :, 0] = np.clip(y_base * 0.78, 0, 255).astype(np.uint8)
-        bg[:, :, 1] = np.clip(y_base * 1.12, 0, 255).astype(np.uint8)
-        bg[:, :, 2] = np.clip(y_base * 1.68, 0, 255).astype(np.uint8)
-        bg[:, :, 3] = 255
+        if light_theme:
+            # Crisp daylight sky gradient: rich sky blue at top -> bright atmospheric horizon at bottom
+            t = np.linspace(0.0, 1.0, height, dtype=np.float32)[:, None]
+            sun_lift = np.clip(1.0 - 0.14 * (xx * xx + (yy + 0.35) ** 2), 0.88, 1.04)
+            r = (118.0 + 104.0 * (t ** 0.82)) * sun_lift
+            g = (176.0 + 62.0 * (t ** 0.85)) * sun_lift
+            b = (232.0 + 18.0 * (t ** 0.90)) * sun_lift
+            bg[:, :, 0] = np.clip(r, 0, 255).astype(np.uint8)
+            bg[:, :, 1] = np.clip(g, 0, 255).astype(np.uint8)
+            bg[:, :, 2] = np.clip(b, 0, 255).astype(np.uint8)
+            bg[:, :, 3] = 255
+        else:
+            # Subtle overhead studio spotlight + gentle corner vignette
+            rad2 = (xx * xx) * 0.65 + ((yy + 0.15) ** 2) * 0.85
+            spot = np.clip(1.0 - 0.58 * rad2, 0.35, 1.0)
+            y_base = np.linspace(18.0, 6.0, height, dtype=np.float32)[:, None] * spot
+            bg[:, :, 0] = np.clip(y_base * 0.78, 0, 255).astype(np.uint8)
+            bg[:, :, 1] = np.clip(y_base * 1.12, 0, 255).astype(np.uint8)
+            bg[:, :, 2] = np.clip(y_base * 1.68, 0, 255).astype(np.uint8)
+            bg[:, :, 3] = 255
         _BG_CACHE[key] = bg
     return bg.copy()
 
@@ -1539,7 +1551,8 @@ def fast_render_3d_viewport(pos, data_dict, visual_mode="mat_id", azimuth=45.0, 
                             zoom=1.0, pan_x=0.0, pan_y=0.0, subsample=1,
                             smooth_surface=False, smooth_iters=3, radius_scale=1.0,
                             cinema_fx=True, ref_num_pts=None, spall_scale=0.38,
-                            proj_radius_scale=0.0, material_color_overrides=None):
+                            proj_radius_scale=0.0, material_color_overrides=None,
+                            light_theme=False):
     """
     High-end 3D terminal ballistics viewport renderer.
     Supports both multi-core parallel 3D Blinn-Phong sphere splatting and parallel
@@ -1614,8 +1627,8 @@ def fast_render_3d_viewport(pos, data_dict, visual_mode="mat_id", azimuth=45.0, 
     cx_screen = width / 2.0 + float(pan_x)
     cy_screen = height / 2.0 + float(pan_y)
 
-    # 1. Cached Studio Gradient Background
-    img_arr = _get_studio_bg(width, height)
+    # 1. Cached Studio / Sky Gradient Background
+    img_arr = _get_studio_bg(width, height, light_theme=light_theme)
 
     if num_pts > 0:
         step_sub = max(1, int(subsample))
@@ -1805,10 +1818,20 @@ def fast_render_3d_viewport(pos, data_dict, visual_mode="mat_id", azimuth=45.0, 
     hud_w = int(max(draw.textlength(line1, font=f_hdr), draw.textlength(line2, font=f_txt), draw.textlength(line3, font=f_txt))) + 24
     lh = int(round(20 * hud_sc))
     hud_h = 16 + lh * 3
-    draw.rectangle([14, 14, min(width - 14, 14 + hud_w), 14 + hud_h], fill=(12, 18, 30, 225), outline=(0, 229, 255, 190), width=1)
-    draw.text((24, 20), line1, fill=(0, 229, 255), font=f_hdr)
-    draw.text((24, 20 + lh), line2, fill=(248, 250, 252), font=f_txt)
-    draw.text((24, 20 + lh * 2), line3, fill=(255, 213, 79), font=f_txt)
+    hud_fill = (248, 250, 252, 228) if light_theme else (12, 18, 30, 225)
+    hud_border = (2, 132, 199, 200) if light_theme else (0, 229, 255, 190)
+    leg_border = (148, 163, 184) if light_theme else (51, 65, 85)
+    hdr_col = (3, 105, 161) if light_theme else (0, 229, 255)
+    txt_col = (15, 23, 42) if light_theme else (248, 250, 252)
+    txt_col2 = (30, 41, 59) if light_theme else (241, 245, 249)
+    mode_col = (180, 83, 9) if light_theme else (255, 213, 79)
+    tick_col = (71, 85, 105) if light_theme else (176, 190, 197)
+    sw_outline = (71, 85, 105) if light_theme else (203, 213, 225)
+
+    draw.rectangle([14, 14, min(width - 14, 14 + hud_w), 14 + hud_h], fill=hud_fill, outline=hud_border, width=1)
+    draw.text((24, 20), line1, fill=hdr_col, font=f_hdr)
+    draw.text((24, 20 + lh), line2, fill=txt_col, font=f_txt)
+    draw.text((24, 20 + lh * 2), line3, fill=mode_col, font=f_txt)
 
     # 6b. Scientific Gradient Colorbar or Material Legend (Top-Right)
     if visual_mode == "mat_id" and num_pts > 0 and "mat_id" in data_cut:
@@ -1821,8 +1844,8 @@ def fast_render_3d_viewport(pos, data_dict, visual_mode="mat_id", azimuth=45.0, 
             leg_y = 14
             row_h = int(round(21 * hud_sc))
             box_h = int(round(30 * hud_sc)) + len(u_mats) * row_h + 6
-            draw.rectangle([leg_x, leg_y, width - 14, leg_y + box_h], fill=(12, 18, 30, 225), outline=(51, 65, 85), width=1)
-            draw.text((leg_x + 10, leg_y + 6), "ACTIVE MATERIALS", fill=(0, 229, 255), font=f_hdr)
+            draw.rectangle([leg_x, leg_y, width - 14, leg_y + box_h], fill=hud_fill, outline=leg_border, width=1)
+            draw.text((leg_x + 10, leg_y + 6), "ACTIVE MATERIALS", fill=hdr_col, font=f_hdr)
             for idx_m, (mid, m_name) in enumerate(zip(u_mats, mat_names)):
                 ry = leg_y + int(round(28 * hud_sc)) + idx_m * row_h
                 pal_idx = int(mid) if 0 <= int(mid) < len(MATERIAL_PALETTE) else 0
@@ -1832,16 +1855,16 @@ def fast_render_3d_viewport(pos, data_dict, visual_mode="mat_id", azimuth=45.0, 
                 else:
                     c_rgb = tuple(int(c * 255) for c in MATERIAL_PALETTE[pal_idx])
                 sw = int(round(12 * hud_sc))
-                draw.rectangle([leg_x + 10, ry + 3, leg_x + 10 + sw, ry + 3 + sw], fill=c_rgb, outline=(203, 213, 225))
-                draw.text((leg_x + 18 + sw, ry), m_name, fill=(241, 245, 249), font=f_txt)
+                draw.rectangle([leg_x + 10, ry + 3, leg_x + 10 + sw, ry + 3 + sw], fill=c_rgb, outline=sw_outline)
+                draw.text((leg_x + 18 + sw, ry), m_name, fill=txt_col2, font=f_txt)
     elif cfg.get("show_cbar", True):
         cbar_w = int(round(170 * hud_sc))
         cbar_h = int(round(14 * hud_sc))
         cbar_x = width - cbar_w - 28
         cbar_y = 18
 
-        draw.rectangle([cbar_x - 10, cbar_y - 6, width - 14, cbar_y + int(round(52 * hud_sc))], fill=(12, 18, 30, 225), outline=(51, 65, 85), width=1)
-        draw.text((cbar_x, cbar_y - 2), cfg["cbar_label"], fill=(241, 245, 249), font=f_txt)
+        draw.rectangle([cbar_x - 10, cbar_y - 6, width - 14, cbar_y + int(round(52 * hud_sc))], fill=hud_fill, outline=leg_border, width=1)
+        draw.text((cbar_x, cbar_y - 2), cfg["cbar_label"], fill=txt_col2, font=f_txt)
 
         # Gradient bar (fast LUT lookup)
         lut = _get_cmap_lut_u8(cfg.get("cmap", "viridis"))
@@ -1855,17 +1878,18 @@ def fast_render_3d_viewport(pos, data_dict, visual_mode="mat_id", azimuth=45.0, 
         unit = cfg.get("unit", "")
         vmin_s = f"{cfg['vmin']:.1f}{unit}"
         vmax_s = f"{cfg['vmax']:.1f}{unit}"
-        draw.text((cbar_x, bar_top + cbar_h + 4), vmin_s, fill=(176, 190, 197), font=f_sml)
+        draw.text((cbar_x, bar_top + cbar_h + 4), vmin_s, fill=tick_col, font=f_sml)
         vw = draw.textlength(vmax_s, font=f_sml)
-        draw.text((cbar_x + cbar_w - vw, bar_top + cbar_h + 4), vmax_s, fill=(176, 190, 197), font=f_sml)
+        draw.text((cbar_x + cbar_w - vw, bar_top + cbar_h + 4), vmax_s, fill=tick_col, font=f_sml)
 
     # 7. 3D Coordinate Axis Compass (Bottom-Left) & Navigation Hint (Bottom-Right)
     gizmo_x, gizmo_y = 45, height - 45
     g_len = 32.0
+    ax_cols = [(220, 38, 38), (22, 163, 74), (37, 99, 235)] if light_theme else [(255, 82, 82), (105, 240, 174), (68, 138, 255)]
     for axis_v, col, name in [
-        (np.array([1.0, 0.0, 0.0]), (255, 82, 82), "X"),
-        (np.array([0.0, 1.0, 0.0]), (105, 240, 174), "Y"),
-        (np.array([0.0, 0.0, 1.0]), (68, 138, 255), "Z")
+        (np.array([1.0, 0.0, 0.0]), ax_cols[0], "X"),
+        (np.array([0.0, 1.0, 0.0]), ax_cols[1], "Y"),
+        (np.array([0.0, 0.0, 1.0]), ax_cols[2], "Z")
     ]:
         v_proj = rot_cam @ axis_v
         ax_end = (int(gizmo_x + v_proj[0] * g_len), int(gizmo_y - v_proj[1] * g_len))
@@ -1874,7 +1898,7 @@ def fast_render_3d_viewport(pos, data_dict, visual_mode="mat_id", azimuth=45.0, 
 
     nav_txt = f"Zoom: {zoom_clamped*100:.0f}%  |  Drag: Orbit  |  Ctrl+Drag / R-Drag: Move  |  Ctrl+Scroll: Zoom"
     nw = draw.textlength(nav_txt, font=f_sml)
-    draw.text((max(100, width - nw - 16), height - int(round(24 * hud_sc))), nav_txt, fill=(148, 163, 184), font=f_sml)
+    draw.text((max(100, width - nw - 16), height - int(round(24 * hud_sc))), nav_txt, fill=(51, 65, 85) if light_theme else (148, 163, 184), font=f_sml)
 
     return out_img
 

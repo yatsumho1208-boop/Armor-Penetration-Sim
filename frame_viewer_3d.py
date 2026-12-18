@@ -80,6 +80,7 @@ class FrameViewer3DApp:
         self.proj_radius_scale = 0.20
         self.spall_scale = 0.38
         self.cinema_fx = True
+        self.light_theme = False
         self.temporal_interp = bool(smooth_surface_default)
         self.subframe_alpha = 0.0
         if isinstance(self.root, (tk.Tk, tk.Toplevel)):
@@ -572,6 +573,12 @@ class FrameViewer3DApp:
             command=self._toggle_cinema_fx
         )
         self.btn_cinema_toggle.pack(side=tk.RIGHT, padx=4, pady=4)
+        self.btn_theme_toggle = ttk.Button(
+            top_bar,
+            text=("🌙 Dark" if self.light_theme else "☀️ Light / Sky"),
+            command=self._toggle_light_theme
+        )
+        self.btn_theme_toggle.pack(side=tk.RIGHT, padx=4, pady=4)
 
         # 3D Viewport canvas container
         self.canvas_container = tk.Frame(parent, bg="#0B0F17")
@@ -925,6 +932,16 @@ class FrameViewer3DApp:
     # -----------------------------------------------------------------------
     # Frame Loading & Caching Pipeline
     # -----------------------------------------------------------------------
+    def _toggle_light_theme(self):
+        self.light_theme = not self.light_theme
+        if hasattr(self, "btn_theme_toggle"):
+            self.btn_theme_toggle.config(
+                text=("🌙 Dark" if self.light_theme else "☀️ Light / Sky")
+            )
+        with self._lock:
+            self.cache.clear()
+        self.load_frame(self.current_frame_idx)
+
     def _toggle_cinema_fx(self):
         self.cinema_fx = not self.cinema_fx
         if hasattr(self, "btn_cinema_toggle"):
@@ -1173,7 +1190,8 @@ class FrameViewer3DApp:
             spall_scale=self.spall_scale,
             cinema_fx=(self.cinema_fx and subsample == 1),
             ref_num_pts=self._seq_ref_pts,
-            material_color_overrides=self.material_color_overrides or None
+            material_color_overrides=self.material_color_overrides or None,
+            light_theme=self.light_theme
         ).convert("RGB")
 
         if subsample == 1:
@@ -1803,7 +1821,8 @@ class FrameViewer3DApp:
                     spall_scale=self.spall_scale,
                     cinema_fx=self.cinema_fx,
                     ref_num_pts=self._seq_ref_pts,
-                    material_color_overrides=self.material_color_overrides or None
+                    material_color_overrides=self.material_color_overrides or None,
+                    light_theme=self.light_theme
                 ).convert("RGB")
                 cache_key = (
                     0, 0.0, self.visual_mode, round(self.azimuth, 1), round(self.elevation, 1),

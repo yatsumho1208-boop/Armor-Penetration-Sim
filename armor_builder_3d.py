@@ -1134,6 +1134,10 @@ class ArmorBuilder3DApp:
         btn_import = ttk.Button(top_bar, text="📥 CAD", command=self.import_3d_model)
         btn_import.pack(side=tk.LEFT, padx=2, pady=6)
 
+        self.light_theme = False
+        self.btn_theme = ttk.Button(top_bar, text="☀️ Sky", command=self._toggle_light_theme)
+        self.btn_theme.pack(side=tk.RIGHT, padx=4, pady=6)
+
         # Notebook tabs
         self.notebook = ttk.Notebook(sidebar)
         self.notebook.pack(fill=tk.BOTH, expand=True, padx=8, pady=4)
@@ -1888,6 +1892,15 @@ class ArmorBuilder3DApp:
         self.canvas = tk.Canvas(parent, bg="#080C14", highlightthickness=0)
         self.canvas.pack(fill=tk.BOTH, expand=True, padx=6, pady=(0, 6))
 
+    def _toggle_light_theme(self):
+        self.light_theme = not self.light_theme
+        if hasattr(self, "btn_theme"):
+            self.btn_theme.config(text=("🌙 Dark" if self.light_theme else "☀️ Sky"))
+        if hasattr(self, "canvas"):
+            self.canvas.configure(bg="#A8D5F7" if self.light_theme else "#080C14")
+        if hasattr(self, "redraw_3d_viewport"):
+            self.redraw_3d_viewport()
+
         self.canvas.bind("<ButtonPress-1>", self._on_canvas_press)
         self.canvas.bind("<B1-Motion>", self._on_canvas_drag)
         self.canvas.bind("<ButtonRelease-1>", self._on_canvas_release)
@@ -2145,13 +2158,26 @@ class ArmorBuilder3DApp:
 
             # Check if this is an imported 3D mesh CAD plate
             mesh_tris = p.get("_mesh_tris", None)
-            if mesh_tris is None and p.get("mesh_file") and os.path.exists(p.get("mesh_file")):
-                try:
-                    norm_tris, _ = parse_3d_model_file(p["mesh_file"])
-                    p["_mesh_tris"] = norm_tris
-                    mesh_tris = norm_tris
-                except Exception:
-                    pass
+            if mesh_tris is None and p.get("mesh_file"):
+                mpath = str(p.get("mesh_file"))
+                if not os.path.exists(mpath):
+                    base_d = os.path.dirname(os.path.abspath(__file__))
+                    for d_cand in (base_d, os.path.join(base_d, "presets"), os.path.join(base_d, "presets", "armor"), os.path.join(base_d, "models")):
+                        cand = os.path.join(d_cand, os.path.basename(mpath))
+                        if os.path.exists(cand):
+                            mpath = cand
+                            break
+                if os.path.exists(mpath):
+                    try:
+                        norm_tris, _ = parse_3d_model_file(
+                            mpath,
+                            scale_multiplier=p.get("mesh_scale", None),
+                            align_vehicle=p.get("align_vehicle", None),
+                        )
+                        p["_mesh_tris"] = norm_tris
+                        mesh_tris = norm_tris
+                    except Exception:
+                        pass
 
             if mesh_tris is not None and len(mesh_tris) > 0:
                 layers = p.get("layers", [])

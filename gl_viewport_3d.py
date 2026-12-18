@@ -345,6 +345,11 @@ class GPUViewport3D(QOpenGLWidget):
         self._fps_t0 = time.perf_counter()
         self._fps_frames = 0
         self._last_fps = 60.0
+        self.light_theme = False
+
+    def set_light_theme(self, enabled: bool):
+        self.light_theme = bool(enabled)
+        self.update()
 
     # --- OpenGL Lifecycle --------------------------------------------------
     def initializeGL(self):
@@ -471,6 +476,10 @@ class GPUViewport3D(QOpenGLWidget):
         self._dirty_gpu = False
 
     def paintGL(self):
+        if self.light_theme:
+            GL.glClearColor(0.68, 0.84, 0.96, 1.0)
+        else:
+            GL.glClearColor(0.055, 0.075, 0.115, 1.0)
         GL.glClear(GL.GL_COLOR_BUFFER_BIT | GL.GL_DEPTH_BUFFER_BIT)
         if not self._gl_ready:
             return

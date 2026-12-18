@@ -10,7 +10,8 @@ Format adheres to [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) and [
 
 | Version | Release Date | Primary Highlights | Status |
 | :--- | :--- | :--- | :--- |
-| **[v9.0.1](#901---2026-12-16)** | Dec 16, 2026 | 🛡️ **Optional Gradual Hull-Impedance Rim (`--hull-mounted` / `Hull-Mounted Rim (HESH/HE Anchor)` Checkbox in Desktop App)**, 🎬 **Pre-Early-Z 3D Spatial-Isolation Spall Hiding Across All Colormaps + Crisp TrueType Segoe UI HUD (`render_3d_batch.py`)**, 🔫 **Full-State Multi-Hit `--followup` Spall Momentum Preservation**, 🎨 **Structural/Mild Steel A36 Color & OpenGL Velocity/Pressure Colormap Fixes** | **Current** |
+| **[v9.0.2](#902---2026-12-18)** | Dec 18, 2026 | ☀️ **Global Light / Daylight Sky Theme Toggle Across Entire Suite (`aps_desktop_app.py`, `gl_viewport_3d.py`, `render_3d_batch.py`, `frame_viewer_3d.py`, `armor_builder_3d.py`)**, ⚙️ **Desktop App `Compute:` GPU / CPU Backend Selector (`cuda_worker_service.py`)**, 🛡️ **Velocity-Gated ERA Initiation & 3D Armor Builder `.stl` Mesh Rendering Fix** | **Current** |
+| **[v9.0.1](#901---2026-12-16)** | Dec 16, 2026 | 🛡️ **Optional Gradual Hull-Impedance Rim (`--hull-mounted` / `Hull-Mounted Rim (HESH/HE Anchor)` Checkbox in Desktop App)**, 🎬 **Pre-Early-Z 3D Spatial-Isolation Spall Hiding Across All Colormaps + Crisp TrueType Segoe UI HUD (`render_3d_batch.py`)**, 🔫 **Full-State Multi-Hit `--followup` Spall Momentum Preservation**, 🎨 **Structural/Mild Steel A36 Color & OpenGL Velocity/Pressure Colormap Fixes** | Verified |
 | **[v9.0.0](#900---2026-12-15)** | Dec 15, 2026 | 🚀 **Native Windows Desktop Application (`APS_Ballistics_Lab.exe` + `PySide6` Modern Dark UI + Custom Icon)**, ⚡ **Hardware-Accelerated OpenGL 3.3 Core 3D Viewport (60–144 FPS PBR Point-Sprites, 0-Lag GPU Shader X/Y/Z Slicing, Live Frame Streaming, `🎯 Follow Shell` & `🛡️ Follow Armor`)**, 🔥 **Persistent Warm Taichi CUDA Worker (`cuda_worker_service.py`) & 17× Faster Kernel Compile (`97.4s → 5.74s` via Loop-Unroll Optimization)**, 🏷️ **Unified V9.0.0 Versioning Across All Modules** | Verified |
 | **[v8.24.0](#8240---2026-12-15)** | Dec 15, 2026 | 🛡️ **4th Bardenhagen Contact Field for ERA Reactive Flyers (`Field 3`: Independent Sliding/Oblique Contact vs. Main Armor & Penetrator)**, 🔫 **True Multi-Hit Follow-Up Shot Mode (`--followup` CLI & `🔫 FOLLOW-UP SHOT` Button Preserving Craters, Cracks, Damage & Spent ERA)**, 📏 **Engagement Range Aerodynamic Drag Slider (`0–3,000 m`) & 1-Click `💾 Save / 📂 Load Scenario` Bundles**, 🎥 **Frame Viewer `🛡️ Follow Armor (Auto-Track Target)`, `📸 Snap PNG` & `🔁 Ping-Pong Bounce Playback` + `📁 Exports` Header Shortcut** | Verified |
 | **[v8.23.0](#8230---2026-12-14)** | Dec 14, 2026 | 🔬 **Core Hydrocode Physics Accuracy Overhaul (Exact Exponential Volume Jacobian `J·exp(dt·tr D)` & True Mie-Grüneisen Shock Hugoniot `μ = 1/J − 1`, Maximum Principal Tensile Stress Spallation `σ₁ = −P + ⅔σ_eff` for Planar HESH/AP Rear Scabbing, Physical Shock-Front Viscous Entropy Heating, Tension–Compression Asymmetric Kevlar Aramid Spall Blanket `MAT_KEVLAR`)**, 🧪 **1-Click Automated 3-Shot Ballistics Validation Benchmark Suite (`🧪 Validate Physics`)**, ⚙️ **In-App Live Physics & Material Parameter Tuner (`⚙️ Physics Tuner` for `simulation_config.json`)** | Verified |
@@ -39,6 +40,21 @@ Format adheres to [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) and [
 | **[v8.4.1](#841---2026-10-27)** | Oct 27, 2026 | 🎯 **Terminal Ballistics Physics Recalibration**, 🛡️ **Armor Over-Strength Fixed**, 📉 **Compressive Failure Strain Capped**, ⛰️ **Failed Rubble Shear Limits** | Verified |
 | **[v8.4.0](#840---2026-10-27)** | Oct 27, 2026 | 🔄 **Complete BHN Hardness Removal & Revert**, 🎯 **3D Shell Nose-Tip Coordinate Alignment**, 🌐 **Arena Domain Resizing & Persistence**, 📦 **3D Domain Constraint Wireframe Box**, 📥 **3D CAD Model Importer (.stl/.obj)** | Verified |
 | **[v8.3.0](#830---2026-10-27)** | Oct 27, 2026 | 🎨 **Complete Dark Theme Overhaul** (Zero White Backgrounds), ⏱️ **HESH Fuze Delay Halved** | Verified |
+
+---
+
+## [9.0.2] - 2026-12-18
+
+### Added
+- **☀️ Global Light / Daylight Sky Theme Toggle:** Added one-click Light / Daylight Sky theme toggles across the entire suite:
+  - **`render_3d_batch.py`:** `fast_render_3d_viewport(..., light_theme=True)` renders a realistic zenith-to-horizon daylight sky gradient with high-contrast light frosted HUD cards, dark navy text, and daylight-tuned axis gizmo colors.
+  - **`aps_desktop_app.py` & `gl_viewport_3d.py`:** Toolbar `☀️ Light` / `🌙 Dark` toggle switches the entire PySide6 Desktop Suite between dark studio and light UI stylesheets while switching the live OpenGL 3D GPU viewport background to daylight sky blue.
+  - **`frame_viewer_3d.py` & `armor_builder_3d.py`:** Top-bar `☀️ Light / Sky` toggle switches the Cinema PBR viewport and 3D Armor Builder canvas to daylight sky mode.
+- **⚙️ Desktop App GPU / CPU Compute Selector (`aps_desktop_app.py` & `cuda_worker_service.py`):** Added a `Compute:` dropdown (`Auto (CUDA GPU)` / `CUDA GPU` / `CPU (Numba)`) so users can run CPU-only simulations without touching GPU VRAM.
+
+### Fixed
+- **Velocity-Gated ERA Initiation (`mpm_solver_gpu.py`):** Replaced the pressure-only threshold with a velocity-gated Held criterion (`proj_v_max > 850 m/s`) so hypervelocity HEAT jets and APFSDS reliably detonate ERA while slow nose-cap bumps do not.
+- **3D Armor Builder `.stl` Preview (`armor_builder_3d.py`):** Resolved `mesh_file` paths across `presets/` and forwarded `mesh_scale` & `align_vehicle` to `parse_3d_model_file()`.
 
 ---
 

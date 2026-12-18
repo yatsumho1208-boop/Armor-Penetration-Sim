@@ -98,8 +98,9 @@ def main():
         cancel_event.clear()
         run_count += 1
 
-        # Reclaim Taichi GPU VRAM cleanly between runs while keeping Python/Numba/cache warm
-        if run_count > 1 and msg.TAICHI_CUDA_AVAILABLE:
+        # Reclaim Taichi GPU VRAM cleanly between CUDA runs (skip when user explicitly chose CPU)
+        req_dev = str(item.get("device", "auto")).lower()
+        if run_count > 1 and req_dev != "cpu" and msg.TAICHI_CUDA_AVAILABLE:
             try:
                 import taichi as ti
                 ti.reset()
