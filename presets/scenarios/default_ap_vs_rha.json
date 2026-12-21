@@ -1,0 +1,50 @@
+{
+    "arena": {
+        "width_m": 1.4,
+        "height_m": 0.7,
+        "depth_m": 0.6,
+        "target_x_m": 0.65,
+        "target_y_m": 0.35,
+        "target_z_m": 0.3
+    },
+    "plates": [
+        {
+            "name": "100mm RHA Plate",
+            "type": "box",
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0,
+            "pitch": 0.0,
+            "yaw": 0.0,
+            "roll": 0.0,
+            "height": 450.0,
+            "width": 450.0,
+            "layers": [
+                {
+                    "material": "MAT_RHA",
+                    "thickness": 100.0,
+                    "face_hardened": false,
+                    "case_depth": 0.25
+                }
+            ],
+            "is_fixed": true,
+            "anchor_mode": "both_edges"
+        }
+    ],
+    "projectiles": [
+        {
+            "name": "75mm Solid AP",
+            "type": "AP",
+            "x": -120.0,
+            "y": 0.0,
+            "z": 0.0,
+            "speed": 800.0,
+            "pitch": 0.0,
+            "yaw": 0.0,
+            "calibre": 75.0,
+            "fuze_delay": 0.0,
+            "enabled": true
+        }
+    ],
+    "resolution_preset": "hd"
+}

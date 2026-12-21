@@ -10,7 +10,10 @@ Format adheres to [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) and [
 
 | Version | Release Date | Primary Highlights | Status |
 | :--- | :--- | :--- | :--- |
-| **[v9.0.2](#902---2026-12-18)** | Dec 18, 2026 | ☀️ **Global Light / Daylight Sky Theme Toggle Across Entire Suite (`aps_desktop_app.py`, `gl_viewport_3d.py`, `render_3d_batch.py`, `frame_viewer_3d.py`, `armor_builder_3d.py`)**, ⚙️ **Desktop App `Compute:` GPU / CPU Backend Selector (`cuda_worker_service.py`)**, 🛡️ **Velocity-Gated ERA Initiation & 3D Armor Builder `.stl` Mesh Rendering Fix** | **Current** |
+| **[v9.1.2](#912---2026-12-21)** | Dec 21, 2026 | ✨ **ANSYS-Style Solid Surface PBR Upgrade (Fracture-Lip & Material-Seam Bilateral Preservation, CAD Crease/Bevel Accent, Dedicated Matte Concrete/Sand, 90% Metallic 24k Gold & Glossy Fresnel Water Finishes)**, 💥 **5th Bardenhagen Contact Field (`Field 4`: Momentum-Conserving Fractured Armor Debris / Crack-Decoupling for Snappy Metal Ripping & Clean Spall Detachment)**, 🔥 **HEAT Shaped-Charge Jetting Fix & Recalibration (Detonated Non-HESH Gas Decoupled to Field 2, Continuous Taylor-Angle Collapse & Free-Air-Only Standoff Collimation — Clean 250 mm+ RHA Penetration while Keeping HESH 100% Isolated)** | **Current** |
+| **[v9.1.1](#911---2026-12-21)** | Dec 21, 2026 | 🧪 **4 New Exotic Materials (`MAT_CONCRETE` 40 MPa Brittle Drucker-Prager, `MAT_GOLD` 19.3 g/cm³ Ductile 24k Au, `MAT_SAND` Granular Silica Sand, `MAT_WATER` Inviscid Cavitation Fluid `p >= 0`)**, 🧱 **Custom Pinched-Pillow Sandbag (`presets/sandbag_pillow.stl`) & Open-Top Ballistic Water Tank (`presets/water_tank_open.stl`) with 1-Click Armor Builder Buttons**, 🛠️ **Fixed Elastic Strain Energy Ledger Unit Scaling (`simulator_v8.py`)** | Verified |
+| **[v9.1.0](#910---2026-12-21)** | Dec 21, 2026 | 💥 **HE / APHE / HEAT / ERA Physics Overhaul (Authentic QF HE Shell Anatomy w/ Nose Percussion Fuze, Copper Driving Band & Inert Rear Tracer, True `7,400 m/s` Front-to-Back Chapman-Jouguet Detonation Wave, APHE Fuze Shatter/Dud State, 5-State ERA `INTACT / DEAD_PRESSED / TRIGGERED / DETONATING / SPENT`, Free-Flight-Only HEAT Jet Collimation so ERA Disrupts Jets, Strict HESH Regression Lock)**, 📊 **Per-Frame Energy & Mass Conservation Ledger (`e_th_kj`, `e_el_kj`, `mass_kg`)**, ☀️ **Global Light / Daylight Sky Theme Toggle Across Entire Suite & `🔄 Reset Default` Simple Plate vs AP in Armor Builder** | Verified |
+| **[v9.0.2](#902---2026-12-18)** | Dec 18, 2026 | ☀️ **Global Light / Daylight Sky Theme Toggle Across Entire Suite (`aps_desktop_app.py`, `gl_viewport_3d.py`, `render_3d_batch.py`, `frame_viewer_3d.py`, `armor_builder_3d.py`)**, ⚙️ **Desktop App `Compute:` GPU / CPU Backend Selector (`cuda_worker_service.py`)**, 🛡️ **Velocity-Gated ERA Initiation & 3D Armor Builder `.stl` Mesh Rendering Fix** | Verified |
 | **[v9.0.1](#901---2026-12-16)** | Dec 16, 2026 | 🛡️ **Optional Gradual Hull-Impedance Rim (`--hull-mounted` / `Hull-Mounted Rim (HESH/HE Anchor)` Checkbox in Desktop App)**, 🎬 **Pre-Early-Z 3D Spatial-Isolation Spall Hiding Across All Colormaps + Crisp TrueType Segoe UI HUD (`render_3d_batch.py`)**, 🔫 **Full-State Multi-Hit `--followup` Spall Momentum Preservation**, 🎨 **Structural/Mild Steel A36 Color & OpenGL Velocity/Pressure Colormap Fixes** | Verified |
 | **[v9.0.0](#900---2026-12-15)** | Dec 15, 2026 | 🚀 **Native Windows Desktop Application (`APS_Ballistics_Lab.exe` + `PySide6` Modern Dark UI + Custom Icon)**, ⚡ **Hardware-Accelerated OpenGL 3.3 Core 3D Viewport (60–144 FPS PBR Point-Sprites, 0-Lag GPU Shader X/Y/Z Slicing, Live Frame Streaming, `🎯 Follow Shell` & `🛡️ Follow Armor`)**, 🔥 **Persistent Warm Taichi CUDA Worker (`cuda_worker_service.py`) & 17× Faster Kernel Compile (`97.4s → 5.74s` via Loop-Unroll Optimization)**, 🏷️ **Unified V9.0.0 Versioning Across All Modules** | Verified |
 | **[v8.24.0](#8240---2026-12-15)** | Dec 15, 2026 | 🛡️ **4th Bardenhagen Contact Field for ERA Reactive Flyers (`Field 3`: Independent Sliding/Oblique Contact vs. Main Armor & Penetrator)**, 🔫 **True Multi-Hit Follow-Up Shot Mode (`--followup` CLI & `🔫 FOLLOW-UP SHOT` Button Preserving Craters, Cracks, Damage & Spent ERA)**, 📏 **Engagement Range Aerodynamic Drag Slider (`0–3,000 m`) & 1-Click `💾 Save / 📂 Load Scenario` Bundles**, 🎥 **Frame Viewer `🛡️ Follow Armor (Auto-Track Target)`, `📸 Snap PNG` & `🔁 Ping-Pong Bounce Playback` + `📁 Exports` Header Shortcut** | Verified |
@@ -40,6 +43,65 @@ Format adheres to [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) and [
 | **[v8.4.1](#841---2026-10-27)** | Oct 27, 2026 | 🎯 **Terminal Ballistics Physics Recalibration**, 🛡️ **Armor Over-Strength Fixed**, 📉 **Compressive Failure Strain Capped**, ⛰️ **Failed Rubble Shear Limits** | Verified |
 | **[v8.4.0](#840---2026-10-27)** | Oct 27, 2026 | 🔄 **Complete BHN Hardness Removal & Revert**, 🎯 **3D Shell Nose-Tip Coordinate Alignment**, 🌐 **Arena Domain Resizing & Persistence**, 📦 **3D Domain Constraint Wireframe Box**, 📥 **3D CAD Model Importer (.stl/.obj)** | Verified |
 | **[v8.3.0](#830---2026-10-27)** | Oct 27, 2026 | 🎨 **Complete Dark Theme Overhaul** (Zero White Backgrounds), ⏱️ **HESH Fuze Delay Halved** | Verified |
+
+---
+
+## [9.1.2] - 2026-12-21
+
+### Added
+- **✨ ANSYS-Style Sharp Solid Surface PBR Rendering (`render_3d_batch.py`):**
+  - Updated Pass 3 bilateral depth smoothing to stop across fracture lips (`Δdamage > 0.38`) and dampen cross-material blending so torn metal edges, crater mouths, and plate seams stay razor-sharp.
+  - Added CAD-style normal-discontinuity crease AO and edge bevel specular along sharp bends and tears.
+  - Added dedicated PBR finishes for the new materials: coarse matte mineral grain for Concrete & Sand, `90%` mirror-luster metallic gold (`MAT_GOLD`), and glossy Fresnel sheen (zero grain/scorch) for Liquid Water (`MAT_WATER`).
+- **💥 5-Field Bardenhagen Contact — Fractured Armor / Crack Decoupling (`mpm_solver_gpu.py`, GPU):**
+  - Added **Field 4 (`grid_m_f`, `grid_v_f`)** for fully fractured armor particles (`damage ≥ 0.92`, excluding ERA/explosives/water) so cracks and spall planes stop bridging tension across `2·dx` grid nodes while conserving 100% of mass and compressive momentum.
+
+### Fixed
+- **🔥 HEAT Shaped-Charge Jetting Recalibrated (`mpm_solver_gpu.py`, CPU + GPU):**
+  - Decoupled detonated non-HESH explosive gas into Field 2 (`grid_m_s`) so the outward-expanding JWL fireball no longer drags the copper liner (`MAT_COPPER`, Field 1) apart into a wide shotgun spray — while leaving HESH (`HESH_PLASTIC_HE`) 100% untouched.
+  - Added continuous Taylor-angle inward collapse acceleration to `r_stag = 2.2·dx` and gated free-flight collimation on `grid_m_t == 0 and grid_m_e == 0` so the hypervelocity copper jet stays razor-focused in standoff air and releases cleanly on armor/ERA contact. Verified `120 mm HEAT-FS` drilling cleanly through `250 mm RHA` (`v_exit ≈ 3,024 m/s`).
+- **🧱 Sandbag Slope Alignment & UI Cleanup (`armor_builder_3d.py`):**
+  - `🧱 + Sandbag` now inherits the selected plate's `pitch`/`yaw`/`roll` and sits flush along the 3D plate normal; removed Concrete/Gold from the `Special:` row so they sit cleanly under normal Quick Mat buttons.
+
+---
+
+## [9.1.1] - 2026-12-21
+
+### Added
+- **🧪 4 New Exotic Materials (`material_models_3d.py`, `mpm_solver_gpu.py`, `NUM_MATERIALS: 19 → 23`, Full CPU & CUDA GPU Parity):**
+  - **`MAT_CONCRETE = 19` (Reinforced Concrete, `2,400 kg/m³`):** Brittle Drucker-Prager pressure-dependent concrete (`f'c = 40 MPa` unconfined → `240 MPa` confined, `5 MPa` tensile spall for realistic rear-face scabbing, `95 MPa` crushed aggregate friction).
+  - **`MAT_GOLD = 20` (Pure 24k Solid Gold, `19,300 kg/m³`):** Published Marsh/LASL Hugoniot (`C0 = 3,056 m/s, S = 1.57, Γ0 = 2.97`), soft ultra-ductile FCC plasticity (`120 MPa` yield, `T_m = 1,337 K`) that stretches into heavy petals and craters without shattering.
+  - **`MAT_SAND = 21` (Silica Sand / Sandbag Fill, `1,650 kg/m³`):** Low initial bag-skin cohesion (`2.5 MPa`, `0.5 MPa` tensile rupture) transitioning cleanly into cohesionless Mohr-Coulomb granular sand flow (`45 MPa` confinement cap, `35 MPa` loose friction).
+  - **`MAT_WATER = 22` (Liquid Water, `1,000 kg/m³`):** Dedicated **Inviscid Cavitation Fluid** constitutive branch in both CPU (Numba) and GPU (Taichi CUDA) kernels (`C0 = 1,480 m/s, S = 1.98`, zero deviatoric shear stress `s = 0`, instant tensile cavitation `p = max(0, p)` preventing jello stretching, exempt from metal vaporisation and hull-rim pinning).
+- **🧱 Custom 3D Meshes & 1-Click Armor Builder Presets (`armor_builder_3d.py`, `presets/`):**
+  - Added procedural watertight pinched-pillow sandbag (`presets/sandbag_pillow.stl`, `140 × 260 × 418 mm`) and 5-sided open-top ballistic water tank (`presets/water_tank_open.stl`, `300 × 360 × 360 mm`, `10 mm` aluminum shell).
+  - Added 1-click **`🧱 + Sandbag`**, **`💧 + Water Tank`** (auto-spawns open-top aluminum tank + snugly fitted `276 mm` `MAT_WATER` fill), **`🏛️ + Concrete`**, and **`🪙 + Gold`** buttons plus Exotic quick-material buttons in Armor Builder.
+
+### Fixed
+- **Elastic Strain Energy Telemetry Overflow (`simulator_v8.py`):** Removed erroneous `* 1e9` scaling on `p_data["pressure"]` and `p_data["stress_eff"]` (already in Pascals) and promoted energy reduction to `float64`.
+
+---
+
+## [9.1.0] - 2026-12-21
+
+### Added
+- **💥 Authentic QF HE Shell Anatomy & Percussion Fuze (`simulator_v8.py` & `mpm_solver_gpu.py`):**
+  - Rebuilt `SHELL_HE` with realistic internal anatomy: tapered boat-tail base, thick solid steel base, inert rear pyrotechnic tracer plug (`f_mode = 9`, never detonates), copper driving band, steel fragmentation casing, TNT/RDX bursting cavity, and nose point-detonating percussion fuze.
+  - Replaced instantaneous neighbor HE ignition with a true **`7,400 m/s` Chapman-Jouguet front-to-back detonation wave** (`detonation_timer = dist / 7400.0`).
+  - Added modular **APHE base-fuze shatter/dud failure** (`DUD_SHATTERED`, `is_triggered = -1`) when the fuze is destroyed (`damage > 0.92`) before the delay expires.
+- **🛡️ 5-State ERA State Machine (`mpm_solver_gpu.py`, CPU + GPU):**
+  - Distinguishes `INTACT (0)`, `DEAD_PRESSED (-1)` (desensitized inert ERA after low-velocity crush unless shocked `> 16 GPa`), `TRIGGERED`, `DETONATING`, and `SPENT (2)` (vented expanded gas past `J > 8.0` for clean `--followup` multi-hit continuity).
+- **🔥 Physical HEAT Jetting & ERA Disruption (`mpm_solver_gpu.py`, CPU + GPU):**
+  - Removed radial position teleportation (`pos -= 0.65 * r_perp`) and restricted jet collimation strictly to **free air** (`P < 0.35 GPa, ep_pl < 0.15, damage < 0.28`), releasing both collimation and the `damage <= 0.35` clamp on armor/ERA contact so ERA flyer plates genuinely deflect, shear, and particulize HEAT jets.
+- **📊 Per-Frame Energy & Mass Conservation Ledger (`simulator_v8.py`):**
+  - Logs `e_th_kj` (thermal energy), `e_el_kj` (elastic strain energy), and `mass_kg` (active mass inside domain) per frame to `telemetry.csv` with zero inner-substep GPU overhead.
+- **🧪 Automated HESH Baseline Regression Suite (`validate_overhaul_v91.py`):**
+  - Locks `v9.0.2` HESH rear-face scab velocity and shock pressure within `±2.5%` while keeping HESH (`fmode == 1 / 5`) completely isolated from HE/HEAT/ERA changes.
+- **🔄 Armor Builder Simple Default Reset (`armor_builder_3d.py`):**
+  - Added 1-click `🔄 Reset Default` button resetting to a clean `1.60 × 0.80 × 0.60 m` arena with a single `100 mm` RHA plate vs `75 mm` solid AP shell.
+
+### Known Issues
+- **HEAT Shaped-Charge Jetting:** Currently experimental / known issues with jet collimation and penetration consistency across resolutions — under active recalibration for an upcoming update.
 
 ---
 

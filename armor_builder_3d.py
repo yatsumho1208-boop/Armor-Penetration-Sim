@@ -19,7 +19,8 @@ from material_models_3d import (
     MATERIAL_NAMES, MATERIAL_PALETTE,
     MAT_RHA, MAT_TUNGSTEN, MAT_AL, MAT_EXPLOSIVE, MAT_SOFT_STEEL, MAT_COPPER,
     MAT_FUZE, MAT_DU, MAT_CERAMIC, MAT_PROJECTILE_STEEL, MAT_RUBBER, MAT_TITANIUM,
-    MAT_FHA, MAT_WC, MAT_KEVLAR, MAT_AL_FOAM, MAT_TEXTOLITE, MAT_CHA, MAT_HHS, DENSITY_MAP,
+    MAT_FHA, MAT_WC, MAT_KEVLAR, MAT_AL_FOAM, MAT_TEXTOLITE, MAT_CHA, MAT_HHS,
+    MAT_CONCRETE, MAT_GOLD, MAT_SAND, MAT_WATER, DENSITY_MAP,
     SHELL_NAME_MAP, get_default_fuze_delay, compute_apfsds_geometry,
     EXPLOSIVE_TYPES, DEFAULT_EXPLOSIVE_BY_SHELL, compute_aphe_cavity_geometry,
     estimate_analytical_penetration_mm,
@@ -110,6 +111,10 @@ MAT_FACE_COLORS = {
     "MAT_TEXTOLITE": {"base": "#9E7A47", "hi": "#C29C63", "shadow": "#6E522B"},
     "MAT_CHA": {"base": "#6B7378", "hi": "#8C959C", "shadow": "#494F54"},
     "MAT_HHS": {"base": "#3D5770", "hi": "#5C7C99", "shadow": "#26384A"},
+    "MAT_CONCRETE": {"base": "#A8A69E", "hi": "#C7C5BC", "shadow": "#75736D"},
+    "MAT_GOLD": {"base": "#F5C733", "hi": "#FFE169", "shadow": "#B88A14"},
+    "MAT_SAND": {"base": "#D1B880", "hi": "#E6D2A3", "shadow": "#9C8454"},
+    "MAT_WATER": {"base": "#2E9EEB", "hi": "#69C2FF", "shadow": "#1565A6"},
 }
 
 AVAILABLE_ARMOR_MATERIALS = [
@@ -130,7 +135,11 @@ AVAILABLE_ARMOR_MATERIALS = [
     "MAT_KEVLAR",
     "MAT_DU",
     "MAT_COPPER",
-    "MAT_EXPLOSIVE"
+    "MAT_EXPLOSIVE",
+    "MAT_CONCRETE",
+    "MAT_GOLD",
+    "MAT_SAND",
+    "MAT_WATER",
 ]
 
 
@@ -954,35 +963,32 @@ class ArmorBuilder3DApp:
         self._history_current = self._capture_history_snapshot()
         self._update_undo_redo_buttons()
 
-    def _load_default_config(self):
-        if os.path.exists(self.config_file):
+    def _get_simple_default_config(self):
+        preset_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "presets", "scenarios", "default_ap_vs_rha.json")
+        if os.path.exists(preset_path):
             try:
-                with open(self.config_file, "r") as f:
+                with open(preset_path, "r", encoding="utf-8") as f:
                     return json.load(f)
             except Exception:
                 pass
-
         return {
             "arena": {
-                "width_m": 1.8,
-                "height_m": 1.0,
-                "depth_m": 0.8,
-                "target_x_m": 0.9,
-                "target_y_m": 0.5,
-                "target_z_m": 0.4
+                "width_m": 1.4,
+                "height_m": 0.7,
+                "depth_m": 0.6,
+                "target_x_m": 0.65,
+                "target_y_m": 0.35,
+                "target_z_m": 0.3
             },
             "plates": [
                 {
-                    "name": "Glacis Composite Array",
+                    "name": "100mm RHA Plate",
                     "type": "box",
-                    "x": 80.0, "y": 0.0, "z": 0.0,
+                    "x": 0.0, "y": 0.0, "z": 0.0,
                     "pitch": 0.0, "yaw": 0.0, "roll": 0.0,
-                    "height": 550.0, "width": 450.0,
+                    "height": 450.0, "width": 450.0,
                     "layers": [
-                        {"material": "MAT_FHA", "thickness": 30.0, "face_hardened": True, "case_depth": 0.3},
-                        {"material": "MAT_CERAMIC", "thickness": 70.0},
-                        {"material": "MAT_RUBBER", "thickness": 15.0},
-                        {"material": "MAT_RHA", "thickness": 60.0}
+                        {"material": "MAT_RHA", "thickness": 100.0, "face_hardened": False, "case_depth": 0.25}
                     ],
                     "is_fixed": True,
                     "anchor_mode": "both_edges"
@@ -990,18 +996,40 @@ class ArmorBuilder3DApp:
             ],
             "projectiles": [
                 {
-                    "name": "120mm DM53 APFSDS",
-                    "type": "APFSDS",
-                    "x": -550.0, "y": 0.0, "z": 0.0,
-                    "speed": 1750.0,
+                    "name": "75mm Solid AP",
+                    "type": "AP",
+                    "x": -120.0, "y": 0.0, "z": 0.0,
+                    "speed": 800.0,
                     "pitch": 0.0, "yaw": 0.0,
-                    "calibre": 120.0,
+                    "calibre": 75.0,
                     "fuze_delay": 0.0,
                     "enabled": True
                 }
             ],
             "resolution_preset": "hd"
         }
+
+    def reset_to_simple_default(self):
+        if hasattr(self, "_commit_history_snapshot"):
+            self._commit_history_snapshot()
+        self.config = self._get_simple_default_config()
+        self.selected_plate_idx = 0
+        self.selected_proj_idx = 0
+        self.resolution_preset = str(self.config.get("resolution_preset", "hd")).lower()
+        if hasattr(self, "refresh_ui"):
+            self.refresh_ui()
+        if hasattr(self, "_commit_history_snapshot"):
+            self._commit_history_snapshot()
+        self.save_config()
+
+    def _load_default_config(self):
+        if os.path.exists(self.config_file):
+            try:
+                with open(self.config_file, "r") as f:
+                    return json.load(f)
+            except Exception:
+                pass
+        return self._get_simple_default_config()
 
     def _setup_styles(self):
         style = ttk.Style()
@@ -1134,6 +1162,9 @@ class ArmorBuilder3DApp:
         btn_import = ttk.Button(top_bar, text="📥 CAD", command=self.import_3d_model)
         btn_import.pack(side=tk.LEFT, padx=2, pady=6)
 
+        btn_reset_def = ttk.Button(top_bar, text="🔄 Reset Default", command=self.reset_to_simple_default)
+        btn_reset_def.pack(side=tk.LEFT, padx=2, pady=6)
+
         self.light_theme = False
         self.btn_theme = ttk.Button(top_bar, text="☀️ Sky", command=self._toggle_light_theme)
         self.btn_theme.pack(side=tk.RIGHT, padx=4, pady=6)
@@ -1224,6 +1255,12 @@ class ArmorBuilder3DApp:
         ttk.Button(btn_row3b, text="🧱 + Chobham", command=lambda: self.add_plate_preset("screen_chobham")).pack(side=tk.LEFT, padx=2)
         ttk.Button(btn_row3b, text="🪶 + MEXAS", command=lambda: self.add_plate_preset("screen_mexas")).pack(side=tk.LEFT, padx=2)
         ttk.Button(btn_row3b, text="💥 + Damped ERA", command=lambda: self.add_plate_preset("era_damped")).pack(side=tk.LEFT, padx=2)
+
+        btn_row3c = ttk.Frame(card_list, style="CardInner.TFrame")
+        btn_row3c.pack(fill=tk.X, pady=(3, 0))
+        ttk.Label(btn_row3c, text="Special:", font=("Segoe UI", 8), foreground="#90A4AE").pack(side=tk.LEFT, padx=(2, 4))
+        ttk.Button(btn_row3c, text="🧱 + Sandbag", command=lambda: self.add_plate_preset("sandbag")).pack(side=tk.LEFT, padx=2)
+        ttk.Button(btn_row3c, text="💧 + Water Tank", command=lambda: self.add_plate_preset("water_tank")).pack(side=tk.LEFT, padx=2)
 
         btn_row4 = ttk.Frame(card_list, style="CardInner.TFrame")
         btn_row4.pack(fill=tk.X, pady=(4, 0))
@@ -1430,6 +1467,13 @@ class ArmorBuilder3DApp:
                                ("MAT_RUBBER", "🛞 Rubber"), ("MAT_AL_FOAM", "🧽 Foam"), ("MAT_TEXTOLITE", "🟫 Textolite"),
                                ("MAT_KEVLAR", "🦺 Kevlar"), ("MAT_EXPLOSIVE", "💥 ERA"), ("MAT_TITANIUM", "⚡ Ti")]:
             ttk.Button(btn_mat_presets, text=label, command=lambda m=mat_key: self._set_layer_mat_quick(m)).pack(side=tk.LEFT, padx=1)
+
+        btn_mat_presets2 = ttk.Frame(card_layer_edit, style="CardInner.TFrame")
+        btn_mat_presets2.pack(fill=tk.X, pady=(0, 2))
+        ttk.Label(btn_mat_presets2, text="          ", font=("Segoe UI", 8), foreground="#90A4AE").pack(side=tk.LEFT, padx=(2, 4))
+        for mat_key, label in [("MAT_CONCRETE", "🏛️ Concrete"), ("MAT_GOLD", "🪙 Gold"),
+                               ("MAT_SAND", "🧱 Sand"), ("MAT_WATER", "💧 Water")]:
+            ttk.Button(btn_mat_presets2, text=label, command=lambda m=mat_key: self._set_layer_mat_quick(m)).pack(side=tk.LEFT, padx=1)
 
         # Face-Hardened (FHA) options
         fha_row = ttk.Frame(card_layer_edit, style="CardInner.TFrame")
@@ -1712,6 +1756,10 @@ class ArmorBuilder3DApp:
             "MAT_DU": DENSITY_MAP.get(MAT_DU, 18600.0),
             "MAT_COPPER": DENSITY_MAP.get(MAT_COPPER, 8960.0),
             "MAT_EXPLOSIVE": DENSITY_MAP.get(MAT_EXPLOSIVE, 1700.0),
+            "MAT_CONCRETE": DENSITY_MAP.get(MAT_CONCRETE, 2400.0),
+            "MAT_GOLD": DENSITY_MAP.get(MAT_GOLD, 19300.0),
+            "MAT_SAND": DENSITY_MAP.get(MAT_SAND, 1650.0),
+            "MAT_WATER": DENSITY_MAP.get(MAT_WATER, 1000.0),
         }
         sel_mass_kg = 0.0
         for idx_p, p in enumerate(self.config.get("plates", [])):
@@ -1892,15 +1940,6 @@ class ArmorBuilder3DApp:
         self.canvas = tk.Canvas(parent, bg="#080C14", highlightthickness=0)
         self.canvas.pack(fill=tk.BOTH, expand=True, padx=6, pady=(0, 6))
 
-    def _toggle_light_theme(self):
-        self.light_theme = not self.light_theme
-        if hasattr(self, "btn_theme"):
-            self.btn_theme.config(text=("🌙 Dark" if self.light_theme else "☀️ Sky"))
-        if hasattr(self, "canvas"):
-            self.canvas.configure(bg="#A8D5F7" if self.light_theme else "#080C14")
-        if hasattr(self, "redraw_3d_viewport"):
-            self.redraw_3d_viewport()
-
         self.canvas.bind("<ButtonPress-1>", self._on_canvas_press)
         self.canvas.bind("<B1-Motion>", self._on_canvas_drag)
         self.canvas.bind("<ButtonRelease-1>", self._on_canvas_release)
@@ -1908,6 +1947,15 @@ class ArmorBuilder3DApp:
         self.canvas.bind("<B3-Motion>", self._on_canvas_right_drag)
         self.canvas.bind("<MouseWheel>", self._on_canvas_wheel)
         self.canvas.bind("<Configure>", lambda e: self.draw_viewport())
+
+    def _toggle_light_theme(self):
+        self.light_theme = not self.light_theme
+        if hasattr(self, "btn_theme"):
+            self.btn_theme.config(text=("🌙 Dark" if self.light_theme else "☀️ Sky"))
+        if hasattr(self, "canvas"):
+            self.canvas.configure(bg="#A8D5F7" if self.light_theme else "#080C14")
+        if hasattr(self, "draw_viewport"):
+            self.draw_viewport()
 
     def center_view(self):
         """Resets camera tilt (0°), orbit, pan, and zoom to default center."""
@@ -3014,7 +3062,95 @@ class ArmorBuilder3DApp:
                     {"material": "MAT_AL_FOAM", "thickness": 25.0},
                 ],
             },
+            "concrete_wall": {
+                "name": "Reinforced Concrete Wall (150mm)",
+                "height": 500.0, "width": 500.0, "pitch": 0.0, "gap_mm": 25.0,
+                "layers": [{"material": "MAT_CONCRETE", "thickness": 150.0}],
+            },
+            "gold_block": {
+                "name": "Solid 24k Gold Block (80mm)",
+                "height": 360.0, "width": 360.0, "pitch": 0.0, "gap_mm": 25.0,
+                "layers": [{"material": "MAT_GOLD", "thickness": 80.0}],
+            },
         }
+        if preset_key == "sandbag":
+            sb_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "presets", "sandbag_pillow.stl")
+            x_pos, y_pos, z_pos = 0.0, 0.0, 0.0
+            pitch, yaw, roll = 0.0, 0.0, 0.0
+            plates = self.config.get("plates", [])
+            if 0 <= self.selected_plate_idx < len(plates):
+                ref = plates[self.selected_plate_idx]
+                ref_thick = sum(float(l.get("thickness", 50.0)) for l in ref.get("layers", []))
+                pitch = float(ref.get("pitch", 0.0))
+                yaw = float(ref.get("yaw", 0.0))
+                roll = float(ref.get("roll", 0.0))
+                R_ref = rotation_matrix_3d(pitch, yaw, roll)
+                offset_mm = 0.5 * (ref_thick + 140.0) + 10.0
+                delta_w = R_ref @ np.array([-offset_mm, 0.0, 0.0], dtype=np.float32)
+                x_pos = round(float(ref.get("x", 80.0)) + float(delta_w[0]), 1)
+                y_pos = round(float(ref.get("y", 0.0)) + float(delta_w[1]), 1)
+                z_pos = round(float(ref.get("z", 0.0)) + float(delta_w[2]), 1)
+            new_p = {
+                "name": "Field Sandbag (140mm Silica)",
+                "type": "mesh",
+                "mesh_file": "presets/sandbag_pillow.stl",
+                "x": x_pos, "y": y_pos, "z": z_pos,
+                "pitch": pitch, "yaw": yaw, "roll": roll,
+                "height": 260.0, "width": 418.2,
+                "layers": [{"material": "MAT_SAND", "thickness": 70.0}],
+                "is_fixed": False, "anchor_mode": "free",
+            }
+            if os.path.exists(sb_path):
+                try:
+                    norm_tris, _ = parse_3d_model_file(sb_path)
+                    new_p["_mesh_tris"] = norm_tris
+                except Exception:
+                    pass
+            self.config.setdefault("plates", []).append(new_p)
+            self.selected_plate_idx = len(self.config["plates"]) - 1
+            self.refresh_ui()
+            return
+
+        if preset_key == "water_tank":
+            wt_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "presets", "water_tank_open.stl")
+            x_pos, y_pos, z_pos = 40.0, 0.0, 0.0
+            plates = self.config.get("plates", [])
+            if 0 <= self.selected_plate_idx < len(plates):
+                ref = plates[self.selected_plate_idx]
+                ref_thick = sum(float(l.get("thickness", 50.0)) for l in ref.get("layers", []))
+                x_pos = round(float(ref.get("x", 80.0)) - 0.5 * (ref_thick + 300.0) - 25.0, 1)
+                y_pos = round(float(ref.get("y", 0.0)), 1)
+                z_pos = round(float(ref.get("z", 0.0)), 1)
+            tank_shell = {
+                "name": "Open-Top Water Tank (10mm Al)",
+                "type": "mesh",
+                "mesh_file": "presets/water_tank_open.stl",
+                "x": x_pos, "y": y_pos, "z": z_pos,
+                "pitch": 0.0, "yaw": 0.0, "roll": 0.0,
+                "height": 360.0, "width": 360.0,
+                "layers": [{"material": "MAT_AL", "thickness": 10.0}],
+                "is_fixed": False, "anchor_mode": "free",
+            }
+            if os.path.exists(wt_path):
+                try:
+                    norm_tris, _ = parse_3d_model_file(wt_path)
+                    tank_shell["_mesh_tris"] = norm_tris
+                except Exception:
+                    pass
+            water_fill = {
+                "name": "Water Tank Fluid Fill (276mm H2O)",
+                "type": "box",
+                "x": x_pos, "y": round(y_pos - 6.0, 1), "z": z_pos,
+                "pitch": 0.0, "yaw": 0.0, "roll": 0.0,
+                "height": 330.0, "width": 336.0,
+                "layers": [{"material": "MAT_WATER", "thickness": 276.0}],
+                "is_fixed": False, "anchor_mode": "free",
+            }
+            self.config.setdefault("plates", []).append(tank_shell)
+            self.config["plates"].append(water_fill)
+            self.selected_plate_idx = len(self.config["plates"]) - 1
+            self.refresh_ui()
+            return
         spec = presets.get(preset_key, presets["era_k5"])
         new_thick = sum(float(l["thickness"]) for l in spec["layers"])
         gap_mm = float(spec.get("gap_mm", 20.0))

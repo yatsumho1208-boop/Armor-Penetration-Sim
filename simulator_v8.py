@@ -19,9 +19,11 @@ import numpy as np
 
 from mpm_solver_gpu import MPMSolver3D, is_gpu_available
 from material_models_3d import (
+    MAT_PARAMS, MAT_EOS_PARAMS,
     MAT_RHA, MAT_TUNGSTEN, MAT_AL, MAT_EXPLOSIVE, MAT_SOFT_STEEL, MAT_COPPER,
     MAT_FUZE, MAT_DU, MAT_CERAMIC, MAT_PROJECTILE_STEEL, MAT_RUBBER, MAT_TITANIUM,
-    MAT_FHA, MAT_WC, MAT_KEVLAR, MAT_AL_FOAM, MAT_TEXTOLITE, MAT_CHA, MAT_HHS, MAT_COMPOSITE, DENSITY_MAP,
+    MAT_FHA, MAT_WC, MAT_KEVLAR, MAT_AL_FOAM, MAT_TEXTOLITE, MAT_CHA, MAT_HHS,
+    MAT_CONCRETE, MAT_GOLD, MAT_SAND, MAT_WATER, MAT_COMPOSITE, DENSITY_MAP,
     SHELL_AP, SHELL_HE, SHELL_APHE, SHELL_APC, SHELL_APCBC, SHELL_APCR,
     SHELL_APFSDS, SHELL_HEAT, SHELL_HESH, SHELL_CUSTOM, SHELL_APCR_HOLLOW,
     SHELL_APHECBC, SHELL_HVAP, SHELL_NAME_MAP, get_default_fuze_delay, compute_apfsds_geometry,
@@ -32,7 +34,7 @@ from material_models_3d import (
 )
 from data_logger_3d import DataLogger3D
 
-__version__ = "9.0.1"
+__version__ = "9.1.0"
 
 
 # ---------------------------------------------------------------------------
@@ -87,7 +89,7 @@ def _compute_hull_rim_flags(local_y, local_z, half_h: float, half_w: float, mat_
     w = np.maximum(ey, ez)
     flags = np.rint(w * 100.0).astype(np.int32)
     if mat_arr is not None:
-        flags[mat_arr == MAT_EXPLOSIVE] = 0
+        flags[(mat_arr == MAT_EXPLOSIVE) | (mat_arr == MAT_WATER) | (mat_arr == MAT_SAND)] = 0
     return flags
 
 
@@ -1337,28 +1339,44 @@ def create_3d_shell_projectile(solver, proj_dict, spacing, target_pos=(0.9, 0.5,
                             f_mode = HESH_PLASTIC_HE
 
                 # =========================================================================
-                # 9. HE: High-Explosive Fragmentation Artillery (v7.2.3)
+                # 9. HE: High-Explosive Fragmentation Artillery (v9.1.0 Authentic Anatomy)
+                # Matches real QF HE cutaway: Nose Percussion Fuze -> Exploder/Booster ->
+                # TNT/RDX Main Bursting Charge -> Copper Driving Band -> Solid Steel Base + Inert Tracer
                 # =========================================================================
                 elif shell_type == SHELL_HE:
-                    head_len = length_m * 0.45
+                    head_len = length_m * 0.44
                     body_len = length_m - head_len
-                    if x_axial <= body_len:
+                    bt_len = length_m * 0.10
+                    if x_axial < bt_len:
+                        # Subtle boat-tail taper (0.88R -> 1.0R)
+                        core_r = radius_m * (0.88 + 0.12 * (x_axial / (bt_len + 1e-9)))
+                    elif x_axial <= body_len:
                         core_r = radius_m
                     else:
                         dx = x_axial - body_len
-                        core_r = radius_m * (1.0 - (dx / (head_len + 1e-9))**2)
+                        core_r = radius_m * (1.0 - 0.88 * ((dx / (head_len + 1e-9)) ** 1.85))
 
                     if r <= core_r:
                         in_projectile = True
-                        is_casing = (r > radius_m * 0.70) or (x_axial < spacing * 2.0)
-                        if is_casing:
-                            mat_curr = MAT_PROJECTILE_STEEL  # Fragmentation casing steel
-                        else:
-                            mat_curr = MAT_EXPLOSIVE
-                        if x_axial > length_m - head_len * 0.40:
+                        base_thk = max(spacing * 2.0, length_m * 0.14)
+                        fuze_start = length_m - head_len * 0.44
+                        # 1. Nose Percussion Fuze (point-detonating impact sensor)
+                        if x_axial >= fuze_start:
                             mat_curr = MAT_FUZE
                             f_mode = FUZE_CONTACT
                             curr_delay = default_fuze_delay
+                        # 2. Rear inert tracer plug (visual only, f_mode = 9 inert -> never triggers!)
+                        elif x_axial < length_m * 0.10 and r <= radius_m * 0.30:
+                            mat_curr = MAT_FUZE
+                            f_mode = 9  # Inert pyrotechnic tracer plug
+                        # 3. Authentic copper driving band near rear of body
+                        elif x_axial >= length_m * 0.15 and x_axial <= length_m * 0.24 and r > core_r * 0.84:
+                            mat_curr = MAT_COPPER
+                        # 4. Thick solid steel base & fragmentation wall vs TNT/RDX bursting cavity
+                        elif x_axial < base_thk or r > core_r * 0.72:
+                            mat_curr = MAT_PROJECTILE_STEEL
+                        else:
+                            mat_curr = MAT_EXPLOSIVE
 
                 # =========================================================================
                 # 10. AP: Standard Solid Shot Kinetic Projectile (v7.2.3)
@@ -2000,7 +2018,7 @@ def run_simulation(args, frame_callback=None, cancel_check=None):
     tel_mode = "a" if (args.resume and os.path.exists(tel_csv_path)) else "w"
     tel_fp = open(tel_csv_path, tel_mode, encoding="utf-8")
     if tel_mode == "w":
-        tel_fp.write("frame,time_us,v_pen_ms,v_max_ms,d_max,t_max_k,p_max_gpa,ke_kj,mom_x_ns,substeps,frame_s\n")
+        tel_fp.write("frame,time_us,v_pen_ms,v_max_ms,d_max,t_max_k,p_max_gpa,ke_kj,mom_x_ns,substeps,frame_s,e_th_kj,e_el_kj,mass_kg\n")
 
     live_max_v = 1200.0
     cancelled = False
@@ -2059,7 +2077,29 @@ def run_simulation(args, frame_callback=None, cancel_check=None):
                 solver.save_checkpoint(ckpt_path, frame_idx=f_idx, spacing=effective_spacing)
 
             sim_t_us = f_idx * args.dt * 1e6
-            tel_fp.write(f"{f_idx},{sim_t_us:.2f},{avg_pen_v:.2f},{max_v:.2f},{max_dmg:.4f},{max_temp:.1f},{max_p:.3f},{ke_j/1000.0:.3f},{mom_x:.3f},{frame_substeps},{f_time:.4f}\n")
+            # V9.1.0 Per-Frame Energy & Mass Conservation Ledger (zero substep FPS overhead)
+            e_th_kj, e_el_kj, mass_active_kg = 0.0, 0.0, 0.0
+            try:
+                m_arr = solver.mass if not solver.use_gpu else solver.gpu_core.mass.to_numpy()
+                active_m = m_arr > 0.0
+                mass_active_kg = float(np.sum(m_arr[active_m]))
+                if mass_active_kg > 0.0:
+                    mids_a = np.clip(p_data["mat_id"][active_m], 0, len(MAT_PARAMS) - 1)
+                    cp_a = MAT_PARAMS[mids_a, 7]
+                    dT_a = np.maximum(0.0, p_data["temperature"][active_m] - 298.0)
+                    e_th_kj = float(np.sum(m_arr[active_m] * cp_a * dT_a)) / 1000.0
+                    # Elastic strain energy: V * (P^2 / 2K + sigma_eff^2 / 6G)
+                    rho_a = np.maximum(100.0, MAT_PARAMS[mids_a, 8])
+                    vol_a = m_arr[active_m] / rho_a
+                    c0_a = np.maximum(500.0, MAT_EOS_PARAMS[mids_a, 0])
+                    K_a = rho_a * (c0_a * c0_a)
+                    G_a = np.maximum(1e8, MAT_PARAMS[mids_a, 9])
+                    p_pa = p_data["pressure"][active_m].astype(np.float64)
+                    s_pa = p_data["stress_eff"][active_m].astype(np.float64)
+                    e_el_kj = float(np.sum(vol_a * ((p_pa * p_pa) / (2.0 * K_a) + (s_pa * s_pa) / (6.0 * G_a)))) / 1000.0
+            except Exception:
+                pass
+            tel_fp.write(f"{f_idx},{sim_t_us:.2f},{avg_pen_v:.2f},{max_v:.2f},{max_dmg:.4f},{max_temp:.1f},{max_p:.3f},{ke_j/1000.0:.3f},{mom_x:.3f},{frame_substeps},{f_time:.4f},{e_th_kj:.3f},{e_el_kj:.3f},{mass_active_kg:.4f}\n")
             tel_fp.flush()
 
             print(f"Frame {f_idx:04d}/{end_frame_idx:04d} | Sim T = {sim_t_us:6.1f} µs | V_pen = {avg_pen_v:6.1f} m/s | V_max = {max_v:6.1f} m/s | D_max = {max_dmg:.2f} | T_max = {max_temp:6.0f} K | P_max = {max_p:5.1f} GPa | {f_time:.2f}s ({f_time/frame_substeps*1000:.1f}ms/substep) | {eta_str}")

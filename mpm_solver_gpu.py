@@ -37,7 +37,8 @@ from material_models_3d import (
     MAT_RUBBLE_FRICTION, MAT_PYRO_PARAMS, MAT_WEIBULL_PARAMS,
     MAT_RHA, MAT_TUNGSTEN, MAT_AL, MAT_EXPLOSIVE, MAT_SOFT_STEEL, MAT_COPPER,
     MAT_FUZE, MAT_DU, MAT_CERAMIC, MAT_PROJECTILE_STEEL, MAT_RUBBER, MAT_TITANIUM,
-    MAT_FHA, MAT_WC, MAT_KEVLAR, MAT_AL_FOAM, MAT_TEXTOLITE, DENSITY_MAP,
+    MAT_FHA, MAT_WC, MAT_KEVLAR, MAT_AL_FOAM, MAT_TEXTOLITE,
+    MAT_CONCRETE, MAT_GOLD, MAT_SAND, MAT_WATER, DENSITY_MAP,
     FUZE_CONTACT, FUZE_INERTIAL_DECEL, FUZE_CRUSH, FUZE_TIME_DELAY,
     LINER_CONE, HESH_PLASTIC_HE, SUBCALIBRE_CORE, SACRIFICIAL_JACKET, THIN_WINDSCREEN
 )
@@ -646,6 +647,8 @@ def handle_explosives_kernel_3d(
         if mat_id[i] != MAT_FUZE or is_triggered[i] != 0 or mass[i] <= 0.0:
             continue
         fmode = fuze_mode[i]
+        if fmode == 9:  # Inert rear pyrotechnic tracer plug (visual only, never triggers)
+            continue
         p_val = pressure[i]
         dmg = damage[i]
         eps = ep_pl[i]
@@ -683,28 +686,33 @@ def handle_explosives_kernel_3d(
             continue
         mid = mat_id[i]
         if mid == MAT_FUZE:
+            fmode = fuze_mode[i]
+            # V9.1.0 Modular Fuze Failure (APHE base fuze shattered before delay expires -> DUD_SHATTERED)
+            if fmode == 3 and detonation_timer[i] > dt and damage[i] > 0.92:
+                is_triggered[i] = -1
+                continue
             detonation_timer[i] -= dt
             if detonation_timer[i] <= 0.0:
                 is_detonated[i] = 1
                 pid_i = is_proj[i]
-                fmode = fuze_mode[i]
 
-                # Special exception for HESH:
+                # Special exception for HESH (strictly preserved v9.0.2 calibration):
                 if fmode == 1 or fmode == 5:
                     for j in range(proj_start, n_particles):
                         if mat_id[j] == MAT_EXPLOSIVE and is_proj[j] == pid_i and is_triggered[j] == 0 and mass[j] > 0.0:
                             is_triggered[j] = 1
                             detonation_timer[j] = 0.0
                 else:
-                    # Standard Fuze: ignite contiguous explosive particles in direct contact
+                    # Standard Percussion/Base Fuze -> Exploder/Booster: ignite contiguous HE at true D_CJ (7,400 m/s)
                     for j in range(proj_start, n_particles):
                         if mat_id[j] == MAT_EXPLOSIVE and is_proj[j] == pid_i and is_triggered[j] == 0 and mass[j] > 0.0:
                             dx_p = pos[j, 0] - pos[i, 0]
                             dy_p = pos[j, 1] - pos[i, 1]
                             dz_p = pos[j, 2] - pos[i, 2]
-                            if dx_p*dx_p + dy_p*dy_p + dz_p*dz_p <= h2:
+                            d2 = dx_p*dx_p + dy_p*dy_p + dz_p*dz_p
+                            if d2 <= h2:
                                 is_triggered[j] = 1
-                                detonation_timer[j] = 0.0
+                                detonation_timer[j] = math.sqrt(d2) / 7400.0
 
         elif mid == MAT_EXPLOSIVE:
             detonation_timer[i] -= dt
@@ -721,16 +729,17 @@ def handle_explosives_kernel_3d(
                 cy = proj_axes[pid_i, 4]
                 cz = proj_axes[pid_i, 5]
 
-                # Propagate detonation to adjacent HE particles & shaped charge liner
+                # Propagate Chapman-Jouguet detonation wave front-to-back at true D_CJ = 7,400 m/s
                 for j in range(proj_start, n_particles):
                     if is_proj[j] == pid_i and mass[j] > 0.0:
                         if mat_id[j] == MAT_EXPLOSIVE and is_triggered[j] == 0:
                             dx_p = pos[j, 0] - pos[i, 0]
                             dy_p = pos[j, 1] - pos[i, 1]
                             dz_p = pos[j, 2] - pos[i, 2]
-                            if dx_p*dx_p + dy_p*dy_p + dz_p*dz_p <= h2:
+                            d2 = dx_p*dx_p + dy_p*dy_p + dz_p*dz_p
+                            if d2 <= h2:
                                 is_triggered[j] = 1
-                                detonation_timer[j] = 0.0
+                                detonation_timer[j] = math.sqrt(d2) / 7400.0
                         elif fuze_mode[j] == 4 and is_triggered[j] == 0:  # LINER_CONE shocked once by detonation front
                             dx_p = pos[j, 0] - pos[i, 0]
                             dy_p = pos[j, 1] - pos[i, 1]
@@ -767,7 +776,7 @@ def handle_explosives_kernel_3d(
                                     vel[j, 2] += (v_collapse + v_axial_tay) * az
 
     # 3. Birkhoff-MacDougall-Pugh-Taylor (BMPT) 3D Axisymmetric Stagnation & Jet Formation
-    r_stag = 1.55 * dx
+    r_stag = 2.20 * dx
     for i in range(proj_start, n_particles):
         if fuze_mode[i] == 4 and is_triggered[i] >= 1 and mass[i] > 0.0:
             pid_i = is_proj[i]
@@ -789,31 +798,37 @@ def handle_explosives_kernel_3d(
 
             if is_detonated[i] == 0:
                 # Liner element is collapsing radially inward toward the central stagnation axis:
-                # Do NOT damp transverse velocity until it physically reaches the axis (r_perp <= r_stag)!
                 if r_perp <= r_stag:
                     is_detonated[i] = 1  # Reached stagnation axis -> forms hypervelocity Munroe jet!
                     cone_prog = max(0.0, min(1.0, fuze_delay[i]))
-                    # BMPT axial velocity gradient: apex forms 7,600 m/s jet tip, base forms 2,100 m/s trailing slug
-                    v_jet = 7600.0 - 5500.0 * (cone_prog ** 0.80)
+                    # Authentic BMPT tip-to-slug velocity gradient (~8.0 km/s tip -> ~2.0 km/s slug)
+                    v_jet = 8000.0 - 6000.0 * (cone_prog ** 0.78)
                     vel[i, 0] = v_jet * ax
                     vel[i, 1] = v_jet * ay
                     vel[i, 2] = v_jet * az
-                    # Snap radial position tightly onto stagnation core so jet is a needle-sharp beam
-                    pos[i, 0] -= 0.65 * r_perp_x
-                    pos[i, 1] -= 0.65 * r_perp_y
-                    pos[i, 2] -= 0.65 * r_perp_z
                     temp[i] = min(1320.0, max(temp[i], 1220.0))
                     damage[i] = 0.22
+                elif r_perp > 1e-6:
+                    # Continuous inward Taylor-angle collapse acceleration until reaching stagnation axis
+                    inv_r = 1.0 / r_perp
+                    v_rad = vel[i, 0] * (r_perp_x * inv_r) + vel[i, 1] * (r_perp_y * inv_r) + vel[i, 2] * (r_perp_z * inv_r)
+                    if v_rad > -2200.0:
+                        dv_in = min(450.0, -2200.0 - v_rad)
+                        vel[i, 0] += dv_in * (r_perp_x * inv_r)
+                        vel[i, 1] += dv_in * (r_perp_y * inv_r)
+                        vel[i, 2] += dv_in * (r_perp_z * inv_r)
             else:
-                # Already in the formed jet stream: collimate radial dispersion from MPM grid crossings
-                v_ax = vel[i, 0] * ax + vel[i, 1] * ay + vel[i, 2] * az
-                v_tx = vel[i, 0] - v_ax * ax
-                v_ty = vel[i, 1] - v_ax * ay
-                v_tz = vel[i, 2] - v_ax * az
-                vel[i, 0] = v_ax * ax + 0.15 * v_tx
-                vel[i, 1] = v_ax * ay + 0.15 * v_ty
-                vel[i, 2] = v_ax * az + 0.15 * v_tz
-                damage[i] = min(0.35, damage[i])
+                # V9.1.2 Free-flight collimation ONLY (released on armor/ERA contact so ERA disrupts the jet!):
+                # Use higher pressure gate (2.5 GPa) so the jet stays focused inside its own standoff air/gas
+                # but immediately releases upon striking solid armor or ERA (> 4-20 GPa)!
+                if pressure[i] < 2.5e9 and damage[i] < 0.45:
+                    v_ax = vel[i, 0] * ax + vel[i, 1] * ay + vel[i, 2] * az
+                    v_tx = vel[i, 0] - v_ax * ax
+                    v_ty = vel[i, 1] - v_ax * ay
+                    v_tz = vel[i, 2] - v_ax * az
+                    vel[i, 0] = v_ax * ax + 0.15 * v_tx
+                    vel[i, 1] = v_ax * ay + 0.15 * v_ty
+                    vel[i, 2] = v_ax * az + 0.15 * v_tz
 
 
 @nb.njit(parallel=True, fastmath=True, cache=True)
@@ -1056,53 +1071,67 @@ def g2p_and_constitutive_kernel_cpu(
 
         pressure[p] = p_val
 
-        # Explosive Reactive Armor (ERA) Shock Initiation & Chapman-Jouguet Detonation Wave Propagation
-        # Isolated per-plate via plate_id bitmask stored in fuze_mode[p] (is_proj == 0), AND requires
-        # direct projectile contact (grid_m_c + grid_m_s > 0) or extreme >14 GPa shock so adjacent ERA
-        # bricks NEVER sympathetically chain-detonate from a neighbor's side-blast!
-        if mid == MAT_EXPLOSIVE and is_proj[p] == 0 and is_detonated[p] == 0:
-            cx = min(nx - 1, max(0, b_x + 1))
-            cy = min(ny - 1, max(0, b_y + 1))
-            cz = min(nz - 1, max(0, b_z + 1))
-            proj_m_near = 0.0
-            proj_v_max = 0.0
-            for di in range(-1, 2):
-                gi = min(nx - 1, max(0, cx + di))
-                for dj in range(-1, 2):
-                    gj = min(ny - 1, max(0, cy + dj))
-                    for dk in range(-1, 2):
-                        gk = min(nz - 1, max(0, cz + dk))
-                        mc = grid_m_c[gi, gj, gk]
-                        ms = grid_m_s[gi, gj, gk]
-                        proj_m_near += mc + ms
-                        if mc > 1e-12:
-                            vc = math.sqrt(grid_v_c[gi, gj, gk, 0]**2 + grid_v_c[gi, gj, gk, 1]**2 + grid_v_c[gi, gj, gk, 2]**2)
-                            if vc > proj_v_max:
-                                proj_v_max = vc
-                        if ms > 1e-12:
-                            vs = math.sqrt(grid_v_s[gi, gj, gk, 0]**2 + grid_v_s[gi, gj, gk, 1]**2 + grid_v_s[gi, gj, gk, 2]**2)
-                            if vs > proj_v_max:
-                                proj_v_max = vs
-            # Shock-insensitive ERA (Held v^2*d criterion): requires hypervelocity threat (>850 m/s HEAT jet / APFSDS),
-            # never prematurely triggered by slow (<500 m/s) piezo nose tips or small-arms bumps!
-            direct_hit = (proj_m_near > 1e-12) and (proj_v_max > 850.0) and (p_val > 0.5e9 or ep_pl[p] > 0.10 or damage[p] > 0.18)
-            if direct_hit or p_val > 14.0e9:
-                is_triggered[p] = 1
-                is_detonated[p] = 1
-                temp[p] = max(temp[p], 3600.0)
-                damage[p] = 1.0
-            else:
-                if is_triggered[p] == 0:
-                    my_era_bit = 1 << (max(0, (fuze_mode[p] & 255) - 1) & 30)
-                    if (grid_era_det[cx, cy, cz] & my_era_bit) != 0:
+        # V9.1.0 ERA 5-State Machine: INTACT (0) | DEAD_PRESSED (-1) | TRIGGERED (1,0) | DETONATING (1,1) | SPENT (1,2)
+        if mid == MAT_EXPLOSIVE and is_proj[p] == 0:
+            if is_detonated[p] == 1:
+                if j_new > 8.0:
+                    is_detonated[p] = 2  # Fully expanded vented gas -> SPENT ERA
+                    pressure[p] = 0.0
+                    p_val = 0.0
+            elif is_detonated[p] == 2:
+                pressure[p] = 0.0
+                p_val = 0.0
+                temp[p] = max(350.0, temp[p] - 1.5e6 * dt)
+            elif is_detonated[p] == 0:
+                cx = min(nx - 1, max(0, b_x + 1))
+                cy = min(ny - 1, max(0, b_y + 1))
+                cz = min(nz - 1, max(0, b_z + 1))
+                proj_m_near = 0.0
+                proj_v_max = 0.0
+                for di in range(-1, 2):
+                    gi = min(nx - 1, max(0, cx + di))
+                    for dj in range(-1, 2):
+                        gj = min(ny - 1, max(0, cy + dj))
+                        for dk in range(-1, 2):
+                            gk = min(nz - 1, max(0, cz + dk))
+                            mc = grid_m_c[gi, gj, gk]
+                            ms = grid_m_s[gi, gj, gk]
+                            proj_m_near += mc + ms
+                            if mc > 1e-12:
+                                vc = math.sqrt(grid_v_c[gi, gj, gk, 0]**2 + grid_v_c[gi, gj, gk, 1]**2 + grid_v_c[gi, gj, gk, 2]**2)
+                                if vc > proj_v_max:
+                                    proj_v_max = vc
+                            if ms > 1e-12:
+                                vs = math.sqrt(grid_v_s[gi, gj, gk, 0]**2 + grid_v_s[gi, gj, gk, 1]**2 + grid_v_s[gi, gj, gk, 2]**2)
+                                if vs > proj_v_max:
+                                    proj_v_max = vs
+                # Dead-pressing check: low-velocity crush/shear desensitizes ERA brick unless shocked >16 GPa
+                if is_triggered[p] == 0 and proj_v_max < 650.0 and p_val < 4.0e9 and (damage[p] > 0.55 or ep_pl[p] > 0.45):
+                    is_triggered[p] = -1  # DEAD_PRESSED (inert)
+                if is_triggered[p] == -1:
+                    if p_val > 16.0e9:
                         is_triggered[p] = 1
-                        detonation_timer[p] = dx / 7800.0  # D_CJ = 7,800 m/s Comp B / PVV-5A
-                else:
-                    detonation_timer[p] -= dt
-                    if detonation_timer[p] <= 0.0:
                         is_detonated[p] = 1
                         temp[p] = max(temp[p], 3600.0)
                         damage[p] = 1.0
+                else:
+                    direct_hit = (proj_m_near > 1e-12) and (proj_v_max > 850.0) and (p_val > 0.5e9 or ep_pl[p] > 0.10 or damage[p] > 0.18)
+                    if direct_hit or p_val > 14.0e9:
+                        is_triggered[p] = 1
+                        is_detonated[p] = 1
+                        temp[p] = max(temp[p], 3600.0)
+                        damage[p] = 1.0
+                    elif is_triggered[p] == 0:
+                        my_era_bit = 1 << (max(0, (fuze_mode[p] & 255) - 1) & 30)
+                        if (grid_era_det[cx, cy, cz] & my_era_bit) != 0:
+                            is_triggered[p] = 1
+                            detonation_timer[p] = dx / 7800.0  # D_CJ = 7,800 m/s
+                    else:
+                        detonation_timer[p] -= dt
+                        if detonation_timer[p] <= 0.0:
+                            is_detonated[p] = 1
+                            temp[p] = max(temp[p], 3600.0)
+                            damage[p] = 1.0
 
         # JH-2 Ceramic Confined Dilatational Bulking Pressure
         # Pulverized SiC expands volumetrically under compression, pushing back on crater walls
@@ -1208,6 +1237,12 @@ def g2p_and_constitutive_kernel_cpu(
                 flow_stress = min(flow_stress, 180.0e6)
             else:
                 flow_stress = max(flow_stress, 1.20e9 * (1.0 - 0.5 * damage[p]))
+        elif mid == MAT_CONCRETE and p_val > 0.0:
+            # Drucker-Prager confined concrete hardening (40 MPa unconfined -> up to 240 MPa confined)
+            flow_stress = min(240.0e6, flow_stress + 0.45 * p_val * (1.0 - 0.65 * damage[p]))
+        elif mid == MAT_SAND and p_val > 0.0:
+            # Granular silica sand Mohr-Coulomb confinement resistance (caps ~45 MPa, hydrodynamic drag dominates)
+            flow_stress = min(45.0e6, flow_stress + 0.35 * p_val)
 
         # Grid-convergent Sub-Grid Adiabatic Shear-Band (ASB) & Cavity-Expansion Localization:
         # On desktop MPM grids (dx ~ 5-11 mm), a slender hypervelocity rod (D ~ 30 mm) pushes a
@@ -1243,6 +1278,12 @@ def g2p_and_constitutive_kernel_cpu(
         mu_f = rubble_friction[mid]
         if mid == MAT_CERAMIC:
             rubble_cap = 0.32 * flow_stress  # Ceramic comminution cap (JH-2 fractured curve)
+        elif mid == MAT_CONCRETE:
+            rubble_cap = 95.0e6   # Crushed concrete aggregate internal friction
+        elif mid == MAT_SAND:
+            rubble_cap = 35.0e6   # Loose granular silica sand friction
+        elif mid == MAT_WATER:
+            rubble_cap = 0.0  # Inviscid fluid
         elif mid == MAT_EXPLOSIVE or mid == MAT_FUZE or mid == MAT_RUBBER:
             rubble_cap = 0.02 * flow_stress  # Fluidized or soft filler
         else:
@@ -1326,6 +1367,12 @@ def g2p_and_constitutive_kernel_cpu(
             eps_f_max = 0.22   # Sintered WC-Co cermet: near-zero ductility, brittle under bending
         elif mid == MAT_PROJECTILE_STEEL:
             eps_f_max = 0.45   # Hardened martensitic AP steel (~55 HRC): limited ductility
+        elif mid == MAT_CONCRETE:
+            eps_f_max = 0.04   # Brittle concrete fracture & rear scabbing
+        elif mid == MAT_SAND:
+            eps_f_max = 0.06   # Fast sandbag rupture into cohesionless granular flow
+        elif mid == MAT_GOLD:
+            eps_f_max = 1.60   # Ultra-ductile FCC pure gold
         else:
             eps_f_max = 1.25   # Standard ductile metals (RHA, Steel, Al, Cu)
 
@@ -1389,7 +1436,7 @@ def g2p_and_constitutive_kernel_cpu(
                 pressure[p] = p_pyro
 
         # V8.16 True Hypervelocity Metal Vaporisation (strictly gated at T > T_vapor, smooth ramp)
-        if temp[p] >= T_vapor:
+        if temp[p] >= T_vapor and mid != MAT_WATER:
             damage[p] = 1.0
             p_vap = min(4.0e9, 0.15 * rho_p * Cp * max(0.0, temp[p] - T_vapor) / max(1.0, j_new))
             if p_vap > pressure[p]:
@@ -1412,6 +1459,16 @@ def g2p_and_constitutive_kernel_cpu(
                 s00_new = 0.0; s11_new = 0.0; s22_new = 0.0
                 s01_new = 0.0; s02_new = 0.0; s12_new = 0.0
                 stress_eff[p] = 0.0
+
+        # V9.1.1 Inviscid Cavitation Fluid Branch (MAT_WATER):
+        # Zero deviatoric shear stress, instant tensile cavitation (p >= 0), no solid damage.
+        if mid == MAT_WATER:
+            if pressure[p] < 0.0:
+                pressure[p] = 0.0
+            s00_new = 0.0; s11_new = 0.0; s22_new = 0.0
+            s01_new = 0.0; s02_new = 0.0; s12_new = 0.0
+            stress_eff[p] = 0.0
+            damage[p] = 0.0
 
         # -----------------------------------------------------------------------
         # Phase 6: Optional Gradual Hull-Impedance Rim (active only when is_fixed > 0)
@@ -1571,6 +1628,7 @@ if TAICHI_CUDA_AVAILABLE:
             self.grid_m_c = ti.field(dtype=ti.f32, shape=(self.nx, self.ny, self.nz))
             self.grid_m_s = ti.field(dtype=ti.f32, shape=(self.nx, self.ny, self.nz))
             self.grid_m_e = ti.field(dtype=ti.f32, shape=(self.nx, self.ny, self.nz))  # V8.24 Field 3: ERA / Reactive Flyer
+            self.grid_m_f = ti.field(dtype=ti.f32, shape=(self.nx, self.ny, self.nz))  # V9.1.2 Field 4: Fractured Debris / Crack Decoupling
             self.grid_psi_t = ti.field(dtype=ti.f32, shape=(self.nx, self.ny, self.nz))
             self.grid_rho_c = ti.field(dtype=ti.f32, shape=(self.nx, self.ny, self.nz))
             self.grid_era_det = ti.field(dtype=ti.i32, shape=(self.nx, self.ny, self.nz))
@@ -1579,6 +1637,7 @@ if TAICHI_CUDA_AVAILABLE:
             self.grid_v_c = ti.field(dtype=ti.f32, shape=(self.nx, self.ny, self.nz, 3))
             self.grid_v_s = ti.field(dtype=ti.f32, shape=(self.nx, self.ny, self.nz, 3))
             self.grid_v_e = ti.field(dtype=ti.f32, shape=(self.nx, self.ny, self.nz, 3))  # V8.24 Field 3 velocity
+            self.grid_v_f = ti.field(dtype=ti.f32, shape=(self.nx, self.ny, self.nz, 3))  # V9.1.2 Field 4 velocity
             # V8.19 Active 4x4x4 Block Bitmask (skips 90%+ empty air cells in reset_grid & grid_op!)
             self.bx = (self.nx + 3) // 4
             self.by = (self.ny + 3) // 4
@@ -1621,6 +1680,7 @@ if TAICHI_CUDA_AVAILABLE:
                                             self.grid_m_c[i, j, k] = 0.0
                                             self.grid_m_s[i, j, k] = 0.0
                                             self.grid_m_e[i, j, k] = 0.0
+                                            self.grid_m_f[i, j, k] = 0.0
                                             self.grid_psi_t[i, j, k] = 0.0
                                             self.grid_rho_c[i, j, k] = 0.0
                                             self.grid_era_det[i, j, k] = 0
@@ -1640,6 +1700,9 @@ if TAICHI_CUDA_AVAILABLE:
                                             self.grid_v_e[i, j, k, 0] = 0.0
                                             self.grid_v_e[i, j, k, 1] = 0.0
                                             self.grid_v_e[i, j, k, 2] = 0.0
+                                            self.grid_v_f[i, j, k, 0] = 0.0
+                                            self.grid_v_f[i, j, k, 1] = 0.0
+                                            self.grid_v_f[i, j, k, 2] = 0.0
 
         @ti.kernel
         def p2g(self, dt: ti.f32):
@@ -1658,8 +1721,11 @@ if TAICHI_CUDA_AVAILABLE:
                     is_p = self.is_proj[p]
                     f_m = self.fuze_mode[p]
                     m_grid_mul = 1.0
-                    # V8.24 4-Field Contact: 0=Main Armor, 1=Core, 2=Sacrificial Cap, 3=ERA Reactive Flyer (bit 256)
-                    field_id = (3 if (f_m & 256) != 0 else 0) if is_p == 0 else (2 if (f_m == 7 or f_m == 8) else 1)
+                    # V9.1.2 5-Field Contact: 0=Intact Armor, 1=Core/Jet, 2=Sacrificial Cap & Detonated Non-HESH Gas, 3=ERA Flyer, 4=Fractured Armor Debris
+                    mid_p = self.mat_id[p]
+                    is_frac_f = (is_p == 0 and (f_m & 256) == 0 and mid_p != MAT_EXPLOSIVE and mid_p != MAT_WATER and self.damage[p] >= 0.92)
+                    is_det_gas_s = (is_p > 0 and mid_p == MAT_EXPLOSIVE and self.is_detonated[p] == 1 and f_m != HESH_PLASTIC_HE)
+                    field_id = (4 if is_frac_f else (3 if (f_m & 256) != 0 else 0)) if is_p == 0 else (2 if (f_m == 7 or f_m == 8 or is_det_gas_s) else 1)
                     psi_p = ti.min(1.0, self.damage[p] + 0.8 * self.ep_pl[p]) if (field_id == 0 or field_id == 3) else 0.0
                     rho_c_p = (m_p / ti.max(1e-12, vol_p)) if field_id == 1 else 0.0
                     # Per-plate bitmask (low 8 bits = plate_id) so detonation wave stays isolated inside struck ERA brick!
@@ -1775,6 +1841,11 @@ if TAICHI_CUDA_AVAILABLE:
                                                 ti.atomic_add(self.grid_v_e[gx, gy, gz, 0], mom_x)
                                                 ti.atomic_add(self.grid_v_e[gx, gy, gz, 1], mom_y)
                                                 ti.atomic_add(self.grid_v_e[gx, gy, gz, 2], mom_z)
+                                            elif field_id == 4:
+                                                ti.atomic_add(self.grid_m_f[gx, gy, gz], inc_m_grid)
+                                                ti.atomic_add(self.grid_v_f[gx, gy, gz, 0], mom_x)
+                                                ti.atomic_add(self.grid_v_f[gx, gy, gz, 1], mom_y)
+                                                ti.atomic_add(self.grid_v_f[gx, gy, gz, 2], mom_z)
                                             else:
                                                 ti.atomic_add(self.grid_m_s[gx, gy, gz], inc_m)
                                                 ti.atomic_add(self.grid_v_s[gx, gy, gz, 0], mom_x)
@@ -1843,6 +1914,7 @@ if TAICHI_CUDA_AVAILABLE:
                     mc = self.grid_m_c[i, j, k]
                     ms = self.grid_m_s[i, j, k]
                     me = self.grid_m_e[i, j, k]
+                    mf = self.grid_m_f[i, j, k]
 
                     psi_t = ti.min(1.0, self.grid_psi_t[i, j, k] / mt) if mt > 1e-12 else 0.0
                     rho_c = (self.grid_rho_c[i, j, k] / mc) if mc > 1e-12 else 7850.0
@@ -1894,6 +1966,15 @@ if TAICHI_CUDA_AVAILABLE:
                             self.grid_v_e[i, j, k, 0] * inv_me,
                             self.grid_v_e[i, j, k, 1] * inv_me,
                             self.grid_v_e[i, j, k, 2] * inv_me
+                        ])
+
+                    vf = v_cm
+                    if mf > 1e-12:
+                        inv_mf = 1.0 / mf
+                        vf = ti.Vector([
+                            self.grid_v_f[i, j, k, 0] * inv_mf,
+                            self.grid_v_f[i, j, k, 1] * inv_mf,
+                            self.grid_v_f[i, j, k, 2] * inv_mf
                         ])
 
                     if 1 <= i < self.nx - 1 and 1 <= j < self.ny - 1 and 1 <= k < self.nz - 1:
@@ -1953,6 +2034,38 @@ if TAICHI_CUDA_AVAILABLE:
                                 ])
                                 ve, vs = self._resolve_pair_contact(me, ms, ve, vs, g_es, 0.18, 2700.0, 0.0)
 
+                        # V9.1.2 Field 4 (Fractured Debris / Crack Decoupling):
+                        # Free tensile separation across cracks (v_rel_n >= 0), exact compressive momentum transfer!
+                        if mf > 1e-12:
+                            if mt > 1e-12:
+                                g_tf = ti.Vector([
+                                    (self.grid_m_f[i + 1, j, k] - self.grid_m_f[i - 1, j, k]) - (self.grid_m_t[i + 1, j, k] - self.grid_m_t[i - 1, j, k]),
+                                    (self.grid_m_f[i, j + 1, k] - self.grid_m_f[i, j - 1, k]) - (self.grid_m_t[i, j + 1, k] - self.grid_m_t[i, j - 1, k]),
+                                    (self.grid_m_f[i, j, k + 1] - self.grid_m_f[i, j, k - 1]) - (self.grid_m_t[i, j, k + 1] - self.grid_m_t[i, j, k - 1])
+                                ])
+                                vt, vf = self._resolve_pair_contact(mt, mf, vt, vf, g_tf, 0.20, 7850.0, 0.0)
+                            if mc > 1e-12:
+                                g_fc = ti.Vector([
+                                    (self.grid_m_c[i + 1, j, k] - self.grid_m_c[i - 1, j, k]) - (self.grid_m_f[i + 1, j, k] - self.grid_m_f[i - 1, j, k]),
+                                    (self.grid_m_c[i, j + 1, k] - self.grid_m_c[i, j - 1, k]) - (self.grid_m_f[i, j + 1, k] - self.grid_m_f[i, j - 1, k]),
+                                    (self.grid_m_c[i, j, k + 1] - self.grid_m_c[i, j, k - 1]) - (self.grid_m_f[i, j, k + 1] - self.grid_m_f[i, j, k - 1])
+                                ])
+                                vf, vc = self._resolve_pair_contact(mf, mc, vf, vc, g_fc, 0.08, rho_c, 0.0)
+                            if ms > 1e-12:
+                                g_fs = ti.Vector([
+                                    (self.grid_m_s[i + 1, j, k] - self.grid_m_s[i - 1, j, k]) - (self.grid_m_f[i + 1, j, k] - self.grid_m_f[i - 1, j, k]),
+                                    (self.grid_m_s[i, j + 1, k] - self.grid_m_s[i, j - 1, k]) - (self.grid_m_f[i, j + 1, k] - self.grid_m_f[i, j - 1, k]),
+                                    (self.grid_m_s[i, j, k + 1] - self.grid_m_s[i, j, k - 1]) - (self.grid_m_f[i, j, k + 1] - self.grid_m_f[i, j, k - 1])
+                                ])
+                                vf, vs = self._resolve_pair_contact(mf, ms, vf, vs, g_fs, 0.15, 2700.0, 0.0)
+                            if me > 1e-12:
+                                g_fe = ti.Vector([
+                                    (self.grid_m_e[i + 1, j, k] - self.grid_m_e[i - 1, j, k]) - (self.grid_m_f[i + 1, j, k] - self.grid_m_f[i - 1, j, k]),
+                                    (self.grid_m_e[i, j + 1, k] - self.grid_m_e[i, j - 1, k]) - (self.grid_m_f[i, j + 1, k] - self.grid_m_f[i, j - 1, k]),
+                                    (self.grid_m_e[i, j, k + 1] - self.grid_m_e[i, j, k - 1]) - (self.grid_m_f[i, j, k + 1] - self.grid_m_f[i, j, k - 1])
+                                ])
+                                vf, ve = self._resolve_pair_contact(mf, me, vf, ve, g_fe, 0.15, 7850.0, 0.0)
+
                     self.grid_v_t[i, j, k, 0] = vt[0]
                     self.grid_v_t[i, j, k, 1] = vt[1]
                     self.grid_v_t[i, j, k, 2] = vt[2]
@@ -1965,6 +2078,9 @@ if TAICHI_CUDA_AVAILABLE:
                     self.grid_v_e[i, j, k, 0] = ve[0]
                     self.grid_v_e[i, j, k, 1] = ve[1]
                     self.grid_v_e[i, j, k, 2] = ve[2]
+                    self.grid_v_f[i, j, k, 0] = vf[0]
+                    self.grid_v_f[i, j, k, 1] = vf[1]
+                    self.grid_v_f[i, j, k, 2] = vf[2]
 
         @ti.kernel
         def compute_telemetry(self):
@@ -2008,6 +2124,8 @@ if TAICHI_CUDA_AVAILABLE:
             for i in range(self.proj_start, self.n_particles):
                 if self.mat_id[i] == MAT_FUZE and self.is_triggered[i] == 0 and self.mass[i] > 0.0:
                     fmode = self.fuze_mode[i]
+                    if fmode == 9:  # Inert rear pyrotechnic tracer plug (visual only)
+                        continue
                     p_val = self.pressure[i]
                     dmg = self.damage[i]
                     eps = self.ep_pl[i]
@@ -2044,11 +2162,15 @@ if TAICHI_CUDA_AVAILABLE:
                 if self.is_triggered[i] == 1 and self.is_detonated[i] == 0 and self.mass[i] > 0.0:
                     mid = self.mat_id[i]
                     if mid == MAT_FUZE:
+                        fmode = self.fuze_mode[i]
+                        # V9.1.0 Modular Fuze Failure (APHE base fuze shattered before delay expires -> DUD_SHATTERED)
+                        if fmode == 3 and self.detonation_timer[i] > dt and self.damage[i] > 0.92:
+                            self.is_triggered[i] = -1
+                            continue
                         self.detonation_timer[i] -= dt
                         if self.detonation_timer[i] <= 0.0:
                             self.is_detonated[i] = 1
                             pid_i = self.is_proj[i]
-                            fmode = self.fuze_mode[i]
                             if fmode == 1 or fmode == 5:
                                 for j in range(self.proj_start, self.n_particles):
                                     if self.mat_id[j] == MAT_EXPLOSIVE and self.is_proj[j] == pid_i and self.is_triggered[j] == 0 and self.mass[j] > 0.0:
@@ -2060,9 +2182,10 @@ if TAICHI_CUDA_AVAILABLE:
                                         dx_p = self.pos[j, 0] - self.pos[i, 0]
                                         dy_p = self.pos[j, 1] - self.pos[i, 1]
                                         dz_p = self.pos[j, 2] - self.pos[i, 2]
-                                        if dx_p * dx_p + dy_p * dy_p + dz_p * dz_p <= h2:
+                                        d2 = dx_p * dx_p + dy_p * dy_p + dz_p * dz_p
+                                        if d2 <= h2:
                                             self.is_triggered[j] = 1
-                                            self.detonation_timer[j] = 0.0
+                                            self.detonation_timer[j] = ti.sqrt(d2) / 7400.0
 
                     elif mid == MAT_EXPLOSIVE:
                         self.detonation_timer[i] -= dt
@@ -2085,9 +2208,10 @@ if TAICHI_CUDA_AVAILABLE:
                                         dx_p = self.pos[j, 0] - self.pos[i, 0]
                                         dy_p = self.pos[j, 1] - self.pos[i, 1]
                                         dz_p = self.pos[j, 2] - self.pos[i, 2]
-                                        if dx_p * dx_p + dy_p * dy_p + dz_p * dz_p <= h2:
+                                        d2 = dx_p * dx_p + dy_p * dy_p + dz_p * dz_p
+                                        if d2 <= h2:
                                             self.is_triggered[j] = 1
-                                            self.detonation_timer[j] = 0.0
+                                            self.detonation_timer[j] = ti.sqrt(d2) / 7400.0
                                     elif self.fuze_mode[j] == 4 and self.is_triggered[j] == 0:  # LINER_CONE shocked once
                                         dx_p = self.pos[j, 0] - self.pos[i, 0]
                                         dy_p = self.pos[j, 1] - self.pos[i, 1]
@@ -2122,7 +2246,7 @@ if TAICHI_CUDA_AVAILABLE:
                                                     ti.atomic_add(self.vel[j, 2], (v_collapse + v_axial_tay) * az)
 
             # 3. Birkhoff-MacDougall-Pugh-Taylor (BMPT) 3D Axisymmetric Stagnation & Jet Formation
-            r_stag = 1.55 * self.dx
+            r_stag = 2.20 * self.dx
             for i in range(self.proj_start, self.n_particles):
                 if self.fuze_mode[i] == 4 and self.is_triggered[i] >= 1 and self.mass[i] > 0.0:
                     pid_i = self.is_proj[i]
@@ -2146,24 +2270,36 @@ if TAICHI_CUDA_AVAILABLE:
                         if r_perp <= r_stag:
                             self.is_detonated[i] = 1
                             cone_prog = ti.min(1.0, ti.max(0.0, self.fuze_delay[i]))
-                            v_jet = 7600.0 - 5500.0 * (cone_prog ** 0.80)
+                            # Authentic BMPT tip-to-slug velocity gradient (~8.0 km/s tip -> ~2.0 km/s slug)
+                            v_jet = 8000.0 - 6000.0 * (cone_prog ** 0.78)
                             self.vel[i, 0] = v_jet * ax
                             self.vel[i, 1] = v_jet * ay
                             self.vel[i, 2] = v_jet * az
-                            self.pos[i, 0] -= 0.65 * r_perp_x
-                            self.pos[i, 1] -= 0.65 * r_perp_y
-                            self.pos[i, 2] -= 0.65 * r_perp_z
                             self.temp[i] = ti.min(1320.0, ti.max(self.temp[i], 1220.0))
                             self.damage[i] = 0.22
+                        elif r_perp > 1e-6:
+                            inv_r = 1.0 / r_perp
+                            v_rad = self.vel[i, 0] * (r_perp_x * inv_r) + self.vel[i, 1] * (r_perp_y * inv_r) + self.vel[i, 2] * (r_perp_z * inv_r)
+                            if v_rad > -2200.0:
+                                dv_in = ti.min(450.0, -2200.0 - v_rad)
+                                self.vel[i, 0] += dv_in * (r_perp_x * inv_r)
+                                self.vel[i, 1] += dv_in * (r_perp_y * inv_r)
+                                self.vel[i, 2] += dv_in * (r_perp_z * inv_r)
                     else:
-                        v_ax = self.vel[i, 0] * ax + self.vel[i, 1] * ay + self.vel[i, 2] * az
-                        v_tx = self.vel[i, 0] - v_ax * ax
-                        v_ty = self.vel[i, 1] - v_ax * ay
-                        v_tz = self.vel[i, 2] - v_ax * az
-                        self.vel[i, 0] = v_ax * ax + 0.15 * v_tx
-                        self.vel[i, 1] = v_ax * ay + 0.15 * v_ty
-                        self.vel[i, 2] = v_ax * az + 0.15 * v_tz
-                        self.damage[i] = ti.min(0.35, self.damage[i])
+                        # V9.1.2 Free-flight collimation ONLY: check grid_m_t & grid_m_e so jet stays razor-focused
+                        # in standoff air/gas, then immediately releases on armor or ERA contact!
+                        gx_j = ti.min(self.nx - 1, ti.max(0, int(self.pos[i, 0] * self.inv_dx + 3.0)))
+                        gy_j = ti.min(self.ny - 1, ti.max(0, int(self.pos[i, 1] * self.inv_dx + 3.0)))
+                        gz_j = ti.min(self.nz - 1, ti.max(0, int(self.pos[i, 2] * self.inv_dx + 3.0)))
+                        in_free_air = (self.grid_m_t[gx_j, gy_j, gz_j] <= 1e-12 and self.grid_m_e[gx_j, gy_j, gz_j] <= 1e-12)
+                        if in_free_air and self.pressure[i] < 2.5e9:
+                            v_ax = self.vel[i, 0] * ax + self.vel[i, 1] * ay + self.vel[i, 2] * az
+                            v_tx = self.vel[i, 0] - v_ax * ax
+                            v_ty = self.vel[i, 1] - v_ax * ay
+                            v_tz = self.vel[i, 2] - v_ax * az
+                            self.vel[i, 0] = v_ax * ax + 0.15 * v_tx
+                            self.vel[i, 1] = v_ax * ay + 0.15 * v_ty
+                            self.vel[i, 2] = v_ax * az + 0.15 * v_tz
 
         @ti.kernel
         def g2p_and_constitutive(self, dt: ti.f32):
@@ -2177,7 +2313,10 @@ if TAICHI_CUDA_AVAILABLE:
                 if self.mass[p] > 0.0:
                     is_p = self.is_proj[p]
                     f_m_p = self.fuze_mode[p]
-                    field_id = (3 if (f_m_p & 256) != 0 else 0) if is_p == 0 else (2 if (f_m_p == 7 or f_m_p == 8) else 1)
+                    mid_p0 = self.mat_id[p]
+                    is_frac_f = (is_p == 0 and (f_m_p & 256) == 0 and mid_p0 != MAT_EXPLOSIVE and mid_p0 != MAT_WATER and self.damage[p] >= 0.92)
+                    is_det_gas_s = (is_p > 0 and mid_p0 == MAT_EXPLOSIVE and self.is_detonated[p] == 1 and f_m_p != HESH_PLASTIC_HE)
+                    field_id = (4 if is_frac_f else (3 if (f_m_p & 256) != 0 else 0)) if is_p == 0 else (2 if (f_m_p == 7 or f_m_p == 8 or is_det_gas_s) else 1)
                     px_n = self.pos[p, 0] * inv_dx + 3.0
                     py_n = self.pos[p, 1] * inv_dx + 3.0
                     pz_n = self.pos[p, 2] * inv_dx + 3.0
@@ -2248,6 +2387,10 @@ if TAICHI_CUDA_AVAILABLE:
                                                 gv_x = self.grid_v_e[gx, gy, gz, 0]
                                                 gv_y = self.grid_v_e[gx, gy, gz, 1]
                                                 gv_z = self.grid_v_e[gx, gy, gz, 2]
+                                            elif field_id == 4:
+                                                gv_x = self.grid_v_f[gx, gy, gz, 0]
+                                                gv_y = self.grid_v_f[gx, gy, gz, 1]
+                                                gv_z = self.grid_v_f[gx, gy, gz, 2]
 
                                             new_vx += w_tot * gv_x
                                             new_vy += w_tot * gv_y
@@ -2366,53 +2509,67 @@ if TAICHI_CUDA_AVAILABLE:
 
                     self.pressure[p] = p_val
 
-                    # Explosive Reactive Armor (ERA) Shock Initiation & Chapman-Jouguet Wave Propagation
-                    # Isolated per-plate via plate_id bitmask in fuze_mode[p], AND requires direct
-                    # projectile contact (grid_m_c + grid_m_s > 0) or extreme >14 GPa shock so adjacent
-                    # ERA bricks only explode when actually struck!
-                    if mid == MAT_EXPLOSIVE and self.is_proj[p] == 0 and self.is_detonated[p] == 0:
-                        cx = ti.min(self.nx - 1, ti.max(0, b_x + 1))
-                        cy = ti.min(self.ny - 1, ti.max(0, b_y + 1))
-                        cz = ti.min(self.nz - 1, ti.max(0, b_z + 1))
-                        proj_m_near = 0.0
-                        proj_v_max = 0.0
-                        for di in ti.static(range(-1, 2)):
-                            gi = ti.min(self.nx - 1, ti.max(0, cx + di))
-                            for dj in ti.static(range(-1, 2)):
-                                gj = ti.min(self.ny - 1, ti.max(0, cy + dj))
-                                for dk in ti.static(range(-1, 2)):
-                                    gk = ti.min(self.nz - 1, ti.max(0, cz + dk))
-                                    mc = self.grid_m_c[gi, gj, gk]
-                                    ms = self.grid_m_s[gi, gj, gk]
-                                    proj_m_near += mc + ms
-                                    if mc > 1e-12:
-                                        vc = ti.sqrt(self.grid_v_c[gi, gj, gk, 0]**2 + self.grid_v_c[gi, gj, gk, 1]**2 + self.grid_v_c[gi, gj, gk, 2]**2)
-                                        if vc > proj_v_max:
-                                            proj_v_max = vc
-                                    if ms > 1e-12:
-                                        vs = ti.sqrt(self.grid_v_s[gi, gj, gk, 0]**2 + self.grid_v_s[gi, gj, gk, 1]**2 + self.grid_v_s[gi, gj, gk, 2]**2)
-                                        if vs > proj_v_max:
-                                            proj_v_max = vs
-                        # Shock-insensitive ERA (Held v^2*d criterion): requires hypervelocity threat (>850 m/s HEAT jet / APFSDS),
-                        # never prematurely triggered by slow (<500 m/s) piezo nose tips or small-arms bumps!
-                        direct_hit = (proj_m_near > 1e-12) and (proj_v_max > 850.0) and (p_val > 0.5e9 or self.ep_pl[p] > 0.10 or self.damage[p] > 0.18)
-                        if direct_hit or p_val > 14.0e9:
-                            self.is_triggered[p] = 1
-                            self.is_detonated[p] = 1
-                            self.temp[p] = ti.max(self.temp[p], 3600.0)
-                            self.damage[p] = 1.0
-                        else:
-                            if self.is_triggered[p] == 0:
-                                my_era_bit = 1 << (ti.max(0, (self.fuze_mode[p] & 255) - 1) & 30)
-                                if (self.grid_era_det[cx, cy, cz] & my_era_bit) != 0:
+                    # V9.1.0 ERA 5-State Machine: INTACT (0) | DEAD_PRESSED (-1) | TRIGGERED (1,0) | DETONATING (1,1) | SPENT (1,2)
+                    if mid == MAT_EXPLOSIVE and self.is_proj[p] == 0:
+                        if self.is_detonated[p] == 1:
+                            if j_new > 8.0:
+                                self.is_detonated[p] = 2  # SPENT vented gas
+                                self.pressure[p] = 0.0
+                                p_val = 0.0
+                        elif self.is_detonated[p] == 2:
+                            self.pressure[p] = 0.0
+                            p_val = 0.0
+                            self.temp[p] = ti.max(350.0, self.temp[p] - 1.5e6 * dt)
+                        elif self.is_detonated[p] == 0:
+                            cx = ti.min(self.nx - 1, ti.max(0, b_x + 1))
+                            cy = ti.min(self.ny - 1, ti.max(0, b_y + 1))
+                            cz = ti.min(self.nz - 1, ti.max(0, b_z + 1))
+                            proj_m_near = 0.0
+                            proj_v_max = 0.0
+                            for di in ti.static(range(-1, 2)):
+                                gi = ti.min(self.nx - 1, ti.max(0, cx + di))
+                                for dj in ti.static(range(-1, 2)):
+                                    gj = ti.min(self.ny - 1, ti.max(0, cy + dj))
+                                    for dk in ti.static(range(-1, 2)):
+                                        gk = ti.min(self.nz - 1, ti.max(0, cz + dk))
+                                        mc = self.grid_m_c[gi, gj, gk]
+                                        ms = self.grid_m_s[gi, gj, gk]
+                                        proj_m_near += mc + ms
+                                        if mc > 1e-12:
+                                            vc = ti.sqrt(self.grid_v_c[gi, gj, gk, 0]**2 + self.grid_v_c[gi, gj, gk, 1]**2 + self.grid_v_c[gi, gj, gk, 2]**2)
+                                            if vc > proj_v_max:
+                                                proj_v_max = vc
+                                        if ms > 1e-12:
+                                            vs = ti.sqrt(self.grid_v_s[gi, gj, gk, 0]**2 + self.grid_v_s[gi, gj, gk, 1]**2 + self.grid_v_s[gi, gj, gk, 2]**2)
+                                            if vs > proj_v_max:
+                                                proj_v_max = vs
+                            # Dead-pressing: low-velocity crush desensitizes ERA unless shocked >16 GPa
+                            if self.is_triggered[p] == 0 and proj_v_max < 650.0 and p_val < 4.0e9 and (self.damage[p] > 0.55 or self.ep_pl[p] > 0.45):
+                                self.is_triggered[p] = -1  # DEAD_PRESSED
+                            if self.is_triggered[p] == -1:
+                                if p_val > 16.0e9:
                                     self.is_triggered[p] = 1
-                                    self.detonation_timer[p] = dx / 7800.0  # D_CJ = 7,800 m/s
-                            else:
-                                self.detonation_timer[p] -= dt
-                                if self.detonation_timer[p] <= 0.0:
                                     self.is_detonated[p] = 1
                                     self.temp[p] = ti.max(self.temp[p], 3600.0)
                                     self.damage[p] = 1.0
+                            else:
+                                direct_hit = (proj_m_near > 1e-12) and (proj_v_max > 850.0) and (p_val > 0.5e9 or self.ep_pl[p] > 0.10 or self.damage[p] > 0.18)
+                                if direct_hit or p_val > 14.0e9:
+                                    self.is_triggered[p] = 1
+                                    self.is_detonated[p] = 1
+                                    self.temp[p] = ti.max(self.temp[p], 3600.0)
+                                    self.damage[p] = 1.0
+                                elif self.is_triggered[p] == 0:
+                                    my_era_bit = 1 << (ti.max(0, (self.fuze_mode[p] & 255) - 1) & 30)
+                                    if (self.grid_era_det[cx, cy, cz] & my_era_bit) != 0:
+                                        self.is_triggered[p] = 1
+                                        self.detonation_timer[p] = dx / 7800.0  # D_CJ = 7,800 m/s
+                                else:
+                                    self.detonation_timer[p] -= dt
+                                    if self.detonation_timer[p] <= 0.0:
+                                        self.is_detonated[p] = 1
+                                        self.temp[p] = ti.max(self.temp[p], 3600.0)
+                                        self.damage[p] = 1.0
 
                     # JH-2 Ceramic Confined Dilatational Bulking Pressure
                     if mid == MAT_CERAMIC and eta > -0.02 and self.damage[p] > 0.05:
@@ -2500,6 +2657,10 @@ if TAICHI_CUDA_AVAILABLE:
                             flow_stress = ti.min(flow_stress, 180.0e6)
                         else:
                             flow_stress = ti.max(flow_stress, 1.20e9 * (1.0 - 0.5 * self.damage[p]))
+                    elif mid == MAT_CONCRETE and p_val > 0.0:
+                        flow_stress = ti.min(240.0e6, flow_stress + 0.45 * p_val * (1.0 - 0.65 * self.damage[p]))
+                    elif mid == MAT_SAND and p_val > 0.0:
+                        flow_stress = ti.min(45.0e6, flow_stress + 0.35 * p_val)
 
                     # V8.20 1-Pass Eulerian Grid Thermal Diffusion (smooths crater-rim thermal gradients)
                     if mid != MAT_EXPLOSIVE:
@@ -2533,6 +2694,12 @@ if TAICHI_CUDA_AVAILABLE:
                     rubble_cap = 0.12 * flow_stress
                     if mid == MAT_CERAMIC:
                         rubble_cap = 0.32 * flow_stress
+                    elif mid == MAT_CONCRETE:
+                        rubble_cap = 95.0e6
+                    elif mid == MAT_SAND:
+                        rubble_cap = 35.0e6
+                    elif mid == MAT_WATER:
+                        rubble_cap = 0.0
                     elif mid == MAT_EXPLOSIVE or mid == MAT_FUZE or mid == MAT_RUBBER:
                         rubble_cap = 0.02 * flow_stress
 
@@ -2603,6 +2770,12 @@ if TAICHI_CUDA_AVAILABLE:
                         eps_f_max = 0.22
                     elif mid == MAT_PROJECTILE_STEEL:
                         eps_f_max = 0.45
+                    elif mid == MAT_CONCRETE:
+                        eps_f_max = 0.04
+                    elif mid == MAT_SAND:
+                        eps_f_max = 0.06
+                    elif mid == MAT_GOLD:
+                        eps_f_max = 1.60
 
                     eps_f = ti.min(eps_f_max, ti.max(0.005, eps_f))
                     if f_m_p == 8:
@@ -2651,7 +2824,7 @@ if TAICHI_CUDA_AVAILABLE:
                             self.pressure[p] = p_pyro
 
                     # V8.16 True Hypervelocity Metal Vaporisation (strictly gated at T > T_vapor, smooth ramp)
-                    if self.temp[p] >= T_vapor:
+                    if self.temp[p] >= T_vapor and mid != MAT_WATER:
                         self.damage[p] = 1.0
                         p_vap = ti.min(4.0e9, 0.15 * rho_p * Cp * ti.max(0.0, self.temp[p] - T_vapor) / ti.max(1.0, j_new))
                         if p_vap > self.pressure[p]:
@@ -2673,6 +2846,16 @@ if TAICHI_CUDA_AVAILABLE:
                             s00_new = 0.0; s11_new = 0.0; s22_new = 0.0
                             s01_new = 0.0; s02_new = 0.0; s12_new = 0.0
                             self.stress_eff[p] = 0.0
+
+                    # V9.1.1 Inviscid Cavitation Fluid Branch (MAT_WATER):
+                    # Zero deviatoric shear stress, instant tensile cavitation (p >= 0), no solid damage.
+                    if mid == MAT_WATER:
+                        if self.pressure[p] < 0.0:
+                            self.pressure[p] = 0.0
+                        s00_new = 0.0; s11_new = 0.0; s22_new = 0.0
+                        s01_new = 0.0; s02_new = 0.0; s12_new = 0.0
+                        self.stress_eff[p] = 0.0
+                        self.damage[p] = 0.0
 
                     # Phase 6: Optional Gradual Hull-Impedance Rim (active only when is_fixed > 0)
                     if self.is_fixed[p] > 0:

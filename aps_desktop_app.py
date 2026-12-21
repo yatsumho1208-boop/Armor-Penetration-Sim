@@ -828,8 +828,27 @@ class APSDesktopApp(QMainWindow):
         self.worker_proc.finished.connect(self._on_worker_finished)
 
         worker_script = os.path.join(BASE_DIR, "cuda_worker_service.py")
-        self.worker_proc.start(sys.executable, ["-u", worker_script])
-        self._append_log("[DESKTOP] Starting persistent warm CUDA worker service...")
+        worker_py = self._resolve_worker_python()
+        self.worker_proc.start(worker_py, ["-u", worker_script])
+        self._append_log(f"[DESKTOP] Starting persistent warm worker ({worker_py})...")
+
+    def _resolve_worker_python(self) -> str:
+        """Auto-selects a Taichi-CUDA-capable Python venv if current sys.executable lacks Taichi,
+        and cleanly falls back to sys.executable (Numba CPU) on systems without CUDA/GPU."""
+        import importlib.util
+        if importlib.util.find_spec("taichi") is not None:
+            return sys.executable
+        home = os.path.expanduser("~")
+        cands = [
+            os.path.join(BASE_DIR, ".venv", "Scripts", "python.exe"),
+            os.path.join(os.path.dirname(BASE_DIR), ".venv", "Scripts", "python.exe"),
+            os.path.join(BASE_DIR, "aps_cuda_venv", "Scripts", "python.exe"),
+            os.path.join(home, ".gemini", "antigravity", "aps_cuda_venv", "Scripts", "python.exe"),
+        ]
+        for cand in cands:
+            if os.path.isfile(cand):
+                return cand
+        return sys.executable
 
     def _send_worker_cmd(self, payload: dict):
         if self.worker_proc and self.worker_proc.state() == QProcess.Running:

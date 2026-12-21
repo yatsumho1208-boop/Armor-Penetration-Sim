@@ -246,12 +246,52 @@
     <h2>Version History</h2>
     <p class="sub">Tracked in <code>v8_simulator/CHANGELOG.md</code> following Semantic Versioning.</p>
     <div class="era-note">
-      <strong>Version Naming Note:</strong> <strong>v8.0 – v9.0.1</strong> are the full <strong>3D GPU MLS-MPM</strong> simulator (<a href="https://github.com/yatsumho1208-boop/Armor-Penetration-Sim" target="_blank">Armor-Penetration-Sim</a>). <strong>Everything below v8 (v4.x – v7.2.4)</strong> is the legacy <strong>2D SPH</strong> simulator (<a href="https://github.com/yatsumho1208-boop/Armor-Penetration-Sim-2D" target="_blank">Armor-Penetration-Sim-2D</a>).
+      <strong>Version Naming Note:</strong> <strong>v8.0 – v9.1.2</strong> are the full <strong>3D GPU MLS-MPM</strong> simulator (<a href="https://github.com/yatsumho1208-boop/Armor-Penetration-Sim" target="_blank">Armor-Penetration-Sim</a>). <strong>Everything below v8 (v4.x – v7.2.4)</strong> is the legacy <strong>2D SPH</strong> simulator (<a href="https://github.com/yatsumho1208-boop/Armor-Penetration-Sim-2D" target="_blank">Armor-Penetration-Sim-2D</a>).
     </div>
 
     <div class="release latest">
       <div class="rel-top">
-        <div class="rel-ver">v9.0.1 <span class="pill-new" style="margin-left:8px;vertical-align:middle;">Current</span></div>
+        <div class="rel-ver">v9.1.2 <span class="pill-new" style="margin-left:8px;vertical-align:middle;">Current</span></div>
+        <div class="rel-date">Dec 21, 2026</div>
+      </div>
+      <ul class="rel-list">
+        <li><strong>✨ ANSYS-Style Sharp Solid Surface PBR Rendering:</strong> Fracture-lip &amp; material-seam bilateral preservation, CAD crease/bevel accent shading, matte mineral Concrete/Sand, 90% mirror-luster 24k Gold, and glossy Fresnel Liquid Water finishes in <code>render_3d_batch.py</code>.</li>
+        <li><strong>💥 5-Field Bardenhagen Crack Decoupling (Field 4):</strong> Fractured armor particles (<code>damage &ge; 0.92</code>) transition into a dedicated momentum-conserving debris field so cracks, shear plugs, and spall flakes snap open cleanly without tensile grid-bridging.</li>
+        <li><strong>🔥 HEAT Shaped-Charge Jetting Fixed &amp; Recalibrated:</strong> Decoupled detonated non-HESH blast gas from the copper liner field and gated standoff collimation on free air (<code>grid_m_t == 0 &amp; grid_m_e == 0</code>), restoring razor-thin hypervelocity copper jets capable of clean 250 mm+ RHA penetration while keeping HESH 100% isolated.</li>
+        <li><strong>🧱 Sandbag Slope Alignment:</strong> <code>🧱 + Sandbag</code> automatically matches the selected plate's 3D slope &amp; normal in Armor Builder.</li>
+      </ul>
+    </div>
+
+    <div class="release">
+      <div class="rel-top">
+        <div class="rel-ver">v9.1.1</div>
+        <div class="rel-date">Dec 21, 2026</div>
+      </div>
+      <ul class="rel-list">
+        <li><strong>🧪 4 New Exotic Materials (Full CUDA GPU + Numba CPU Parity):</strong> Added <strong>Reinforced Concrete</strong> (<code>MAT_CONCRETE</code>, 40 MPa brittle Drucker-Prager w/ 5 MPa rear spall), <strong>Pure 24k Solid Gold</strong> (<code>MAT_GOLD</code>, 19.3 g/cm³ ultra-ductile FCC metal w/ LASL Hugoniot), <strong>Silica Sand</strong> (<code>MAT_SAND</code>, granular Mohr-Coulomb flow), and <strong>Liquid Water</strong> (<code>MAT_WATER</code>, dedicated inviscid cavitation fluid branch with <code>s = 0</code> and <code>p &ge; 0</code>).</li>
+        <li><strong>🧱 Custom Sandbag &amp; Open-Top Water Tank Meshes + 1-Click Builder Buttons:</strong> Added pinched-pillow <code>presets/sandbag_pillow.stl</code> and open-top <code>presets/water_tank_open.stl</code> with 1-click <code>🧱 + Sandbag</code>, <code>💧 + Water Tank</code> (spawns tank shell + fitted water fill), <code>🏛️ + Concrete</code>, and <code>🪙 + Gold</code> buttons in Armor Builder.</li>
+        <li><strong>🛠️ Elastic Strain Energy Ledger Fix:</strong> Fixed a Pascal-to-GPa unit overflow in <code>simulator_v8.py</code>'s per-frame <code>e_el_kj</code> calculation.</li>
+      </ul>
+    </div>
+
+    <div class="release">
+      <div class="rel-top">
+        <div class="rel-ver">v9.1.0</div>
+        <div class="rel-date">Dec 21, 2026</div>
+      </div>
+      <ul class="rel-list">
+        <li><strong>Authentic HE Shell Anatomy &amp; Real Percussion Fuze:</strong> Rebuilt <code>SHELL_HE</code> with a nose percussion fuze, steel fragmentation casing, copper driving band, solid boat-tail base, and inert rear tracer plug, plus a true <strong>7,400 m/s front-to-back Chapman-Jouguet detonation wave</strong> and APHE fuze shatter/dud failure handling.</li>
+        <li><strong>5-State Explosive Reactive Armor (ERA):</strong> Distinguishes <code>INTACT</code>, <code>DEAD_PRESSED</code> (low-velocity crushed inert), <code>TRIGGERED</code>, <code>DETONATING</code>, and <code>SPENT</code> (vented gas past <code>J &gt; 8</code>) across both CUDA GPU and Numba CPU solvers.</li>
+        <li><strong>Physical HEAT Jetting &amp; ERA Disruption:</strong> Removed radial teleportation and released jet collimation &amp; damage clamping upon armor/ERA contact so ERA flyer plates genuinely deflect and break up shaped-charge copper jets — while locking HESH spallation via automated regression tests.</li>
+        <li><strong>Per-Frame Energy &amp; Mass Ledger:</strong> Appends thermal energy (<code>e_th_kj</code>), elastic strain energy (<code>e_el_kj</code>), and active mass (<code>mass_kg</code>) to <code>telemetry.csv</code> with zero GPU substep overhead.</li>
+        <li><strong>☀️ Global Light / Daylight Sky Theme &amp; Armor Builder <code>🔄 Reset Default</code>:</strong> Added one-click Daylight Sky theme toggles across the Desktop App, OpenGL 3D Viewport, Frame Viewer, and Armor Builder, plus a GPU/CPU Compute selector and simple 100mm RHA vs 75mm AP reset button.</li>
+        <li><strong>⚠️ Known Issue — HEAT Shaped-Charge Jetting:</strong> HEAT warheads are currently experimental and have known jet-formation/penetration issues; a dedicated HEAT recalibration is planned for an upcoming patch.</li>
+      </ul>
+    </div>
+
+    <div class="release">
+      <div class="rel-top">
+        <div class="rel-ver">v9.0.1</div>
         <div class="rel-date">Dec 16, 2026</div>
       </div>
       <ul class="rel-list">

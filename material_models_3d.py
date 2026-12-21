@@ -34,10 +34,14 @@ MAT_AL_FOAM = 15          # Crushable Aluminum Foam / Honeycomb Blast Attenuator
 MAT_TEXTOLITE = 16        # Soviet STEF Fiberglass-Resin Composite (T-64/T-72/T-80 glacis interlayer)
 MAT_CHA = 17              # Cast Homogeneous Armor Steel (260 HB WWII/Cold War cast turrets: IS-3, T-34-85, Sherman)
 MAT_HHS = 18              # High-Hardness Armor Steel (500 HB Armox 500T / MIL-A-46100 modern appliqué)
+MAT_CONCRETE = 19         # Structural / Bunker Concrete (f'c = 40 MPa brittle Drucker-Prager)
+MAT_GOLD = 20             # Pure FCC Solid Gold (99.9% Au, 19,300 kg/m^3 ultra-ductile heavy metal)
+MAT_SAND = 21             # Compacted Silica Sand / Sandbag Fill (granular Mohr-Coulomb friction)
+MAT_WATER = 22            # Liquid Water (Inviscid cavitation fluid, C0 = 1480 m/s, p >= 0)
 
 MAT_COMPOSITE = MAT_CERAMIC  # Backward-compatible alias
 
-NUM_MATERIALS = 19
+NUM_MATERIALS = 23
 
 # Brinell Hardness (HB) lookup table
 MAT_HARDNESS_HB = {
@@ -60,6 +64,10 @@ MAT_HARDNESS_HB = {
     MAT_TEXTOLITE: 65,
     MAT_CHA: 260,
     MAT_HHS: 500,
+    MAT_CONCRETE: 35,
+    MAT_GOLD: 25,
+    MAT_SAND: 0,
+    MAT_WATER: 0,
     "MAT_RHA": 300,
     "MAT_TUNGSTEN": 420,
     "MAT_AL": 150,
@@ -79,6 +87,10 @@ MAT_HARDNESS_HB = {
     "MAT_TEXTOLITE": 65,
     "MAT_CHA": 260,
     "MAT_HHS": 500,
+    "MAT_CONCRETE": 35,
+    "MAT_GOLD": 25,
+    "MAT_SAND": 0,
+    "MAT_WATER": 0,
 }
 
 # ---------------------------------------------------------------------------
@@ -104,6 +116,10 @@ MATERIAL_NAMES = {
     MAT_TEXTOLITE: "Textolite Fiberglass Composite",
     MAT_CHA: "Cast Homogeneous Armor (260 HB)",
     MAT_HHS: "High-Hardness Armor (500 HB)",
+    MAT_CONCRETE: "Reinforced Concrete (40 MPa)",
+    MAT_GOLD: "Pure Solid Gold (Au)",
+    MAT_SAND: "Silica Sand / Sandbag",
+    MAT_WATER: "Liquid Water (Cavitation Fluid)",
 }
 
 MATERIAL_PALETTE = [
@@ -126,6 +142,10 @@ MATERIAL_PALETTE = [
     [0.62, 0.48, 0.28],  # 16: MAT_TEXTOLITE (Amber-Tan Soviet Fiberglass Resin)
     [0.42, 0.45, 0.47],  # 17: MAT_CHA (Matte Cast Turret Steel)
     [0.24, 0.34, 0.44],  # 18: MAT_HHS (Blue-Tempered 500 HB Armox Steel)
+    [0.66, 0.65, 0.62],  # 19: MAT_CONCRETE (Matte Bunker Concrete Grey)
+    [0.96, 0.78, 0.20],  # 20: MAT_GOLD (Rich Metallic 24k Gold)
+    [0.82, 0.72, 0.50],  # 21: MAT_SAND (Warm Silica Sand / Burlap Tan)
+    [0.18, 0.62, 0.92],  # 22: MAT_WATER (Clear Ballistic Water Cyan-Blue)
 ]
 
 # ---------------------------------------------------------------------------
@@ -513,6 +533,10 @@ DENSITY_MAP = {
     MAT_TEXTOLITE: 1850.0,
     MAT_CHA: 7800.0,
     MAT_HHS: 7850.0,
+    MAT_CONCRETE: 2400.0,
+    MAT_GOLD: 19300.0,
+    MAT_SAND: 1650.0,
+    MAT_WATER: 1000.0,
 }
 
 # ---------------------------------------------------------------------------
@@ -566,6 +590,10 @@ MAT_RUBBLE_FRICTION = np.array([
     0.26,  # 16: Textolite Fiberglass Composite (delaminated glass-epoxy friction)
     0.19,  # 17: Cast Homogeneous Armor (260 HB)
     0.23,  # 18: High-Hardness Armor (500 HB Armox)
+    0.65,  # 19: Concrete (crushed aggregate granular friction under confinement)
+    0.08,  # 20: Pure Solid Gold (soft ductile FCC metal)
+    0.65,  # 21: Silica Sand (granular Mohr-Coulomb friction, phi ~ 33 deg)
+    0.00,  # 22: Liquid Water (inviscid fluid, zero shear friction)
 ], dtype=np.float32)
 
 # ---------------------------------------------------------------------------
@@ -593,6 +621,10 @@ MAT_PARAMS = np.array([
     [240e6,  310e6, 0.35, 0.025, 1.00, 298.0,  680.0, 1150.0, 1850.0, 8.5e9],  # 16: Textolite STEF Fiberglass Composite
     [740e6,  470e6, 0.28, 0.013, 1.02, 298.0, 1760.0,  452.0, 7800.0, 77e9],   # 17: Cast Homogeneous Armor (260 HB, ~0.92x RHA)
     [1450e6, 620e6, 0.20, 0.012, 1.03, 298.0, 1780.0,  452.0, 7850.0, 81e9],   # 18: High-Hardness Armor (500 HB Armox 500T)
+    [  40e6,  20e6, 0.20, 0.015, 1.00, 298.0, 1650.0,  880.0, 2400.0, 14e9],   # 19: Structural Concrete (f'c = 40 MPa, Drucker-Prager)
+    [ 120e6, 180e6, 0.38, 0.020, 1.05, 298.0, 1337.0,  129.0, 19300.0, 27e9],  # 20: Pure Solid Gold (FCC ductile heavy metal)
+    [ 2.5e6,   0.0, 1.00, 0.010, 1.00, 298.0, 1980.0,  830.0, 1650.0, 0.85e9], # 21: Silica Sand / Sandbag (low bag cohesion -> granular)
+    [   0.0,   0.0, 1.00, 0.000, 1.00, 298.0,  373.2, 4184.0, 1000.0, 1.0e6],  # 22: Liquid Water (inviscid cavitation fluid branch)
 ], dtype=np.float32)
 
 # ---------------------------------------------------------------------------
@@ -618,6 +650,10 @@ MAT_EOS_PARAMS = np.array([
     [2950.0, 1.50, 0.85, 1200.0],  # 16: Textolite STEF Fiberglass Composite
     [4520.0, 1.49, 1.93, 3130.0],  # 17: Cast Homogeneous Armor (260 HB)
     [4580.0, 1.49, 1.93, 3130.0],  # 18: High-Hardness Armor (500 HB)
+    [3200.0, 1.40, 0.65, 2500.0],  # 19: Structural Concrete
+    [3056.0, 1.57, 2.97, 3129.0],  # 20: Pure Solid Gold (Marsh/LASL Hugoniot)
+    [1550.0, 1.60, 0.50, 2500.0],  # 21: Compacted Silica Sand
+    [1480.0, 1.98, 0.28,  373.2],  # 22: Liquid Water (Hugoniot)
 ], dtype=np.float32)
 
 # Dynamic Spall / Tensile Failure Strength (Pa)
@@ -641,6 +677,10 @@ MAT_SPALL_STRENGTH = np.array([
     0.65e9,  # 16: Textolite STEF Fiberglass Composite (delaminates to disperse shock)
     1.05e9,  # 17: Cast Homogeneous Armor (260 HB: slightly more prone to rear spall than rolled RHA)
     1.35e9,  # 18: High-Hardness Armor (500 HB Armox)
+    0.005e9, # 19: Structural Concrete (~5 MPa brittle tensile scabbing)
+    1.20e9,  # 20: Pure Solid Gold (ductile metallic cohesion)
+    0.0005e9,# 21: Silica Sand / Sandbag (~0.5 MPa bag skin rupture -> granular)
+    0.0,     # 22: Liquid Water (instant tensile cavitation, p >= 0)
 ], dtype=np.float32)
 
 # Johnson-Cook Damage Parameters: [D1, D2, D3, D4, D5]
@@ -665,6 +705,10 @@ MAT_DAMAGE_PARAMS = np.array([
     [0.12,  0.85, -0.90, 0.010, 0.60],  # 16: Textolite STEF Fiberglass Composite
     [0.05,  1.05, -1.55, 0.002, 0.55],  # 17: Cast Homogeneous Armor (260 HB)
     [0.02,  0.80, -1.35, 0.001, 0.45],  # 18: High-Hardness Armor (500 HB: brittle under overmatch)
+    [0.00,  0.025,-0.35, 0.000, 0.00],  # 19: Structural Concrete (brittle crushing & rear spall)
+    [0.45,  2.20, -1.80, 0.012, 1.00],  # 20: Pure Solid Gold (ultra-ductile FCC splash/crater)
+    [0.00,  0.04, -0.25, 0.000, 0.00],  # 21: Silica Sand / Sandbag (instant bag rupture -> granular flow)
+    [0.00,  1.00,  0.00, 0.000, 0.00],  # 22: Liquid Water (fluid cavitation branch, no solid damage)
 ], dtype=np.float32)
 
 # ---------------------------------------------------------------------------
@@ -696,6 +740,10 @@ MAT_PYRO_PARAMS = np.array([
     [   0.0,    0.0,    0.0,   0.0],  # 16: Textolite STEF Fiberglass Composite
     [   0.0,    0.0,    0.0,   0.0],  # 17: Cast Homogeneous Armor (260 HB)
     [   0.0,    0.0,    0.0,   0.0],  # 18: High-Hardness Armor (500 HB)
+    [   0.0,    0.0,    0.0,   0.0],  # 19: Structural Concrete
+    [   0.0,    0.0,    0.0,   0.0],  # 20: Pure Solid Gold
+    [   0.0,    0.0,    0.0,   0.0],  # 21: Silica Sand
+    [   0.0,    0.0,    0.0,   0.0],  # 22: Liquid Water
 ], dtype=np.float32)
 
 # ---------------------------------------------------------------------------
@@ -724,6 +772,10 @@ MAT_WEIBULL_PARAMS = np.array([
     [0.20, 0.032],  # 16: Textolite STEF Fiberglass Composite (delaminating resin sheets)
     [0.27, 0.028],  # 17: Cast Homogeneous Armor (cast grain spall chunks)
     [0.30, 0.024],  # 18: High-Hardness Armor (500 HB sharp shear shards)
+    [0.35, 0.035],  # 19: Structural Concrete (large brittle spall slabs & chunks)
+    [0.12, 0.030],  # 20: Pure Solid Gold (ductile coherent petals)
+    [0.08, 0.012],  # 21: Silica Sand (fine granular plume)
+    [0.00, 0.015],  # 22: Liquid Water (smooth hydrodynamic splash)
 ], dtype=np.float32)
 
 

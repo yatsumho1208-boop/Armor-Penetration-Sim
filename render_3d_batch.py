@@ -575,7 +575,7 @@ def _hash3_grain(wx, wy, wz):
 def render_screen_space_smooth_surface_numba(
     img_arr, sx, sy, d_val, colors_rgb, mat_ids, dmg_vals, temp_vals,
     world_pos, vx_screen, vy_screen, speed_vals, is_proj_arr,
-    radius, radius_proj, depth_scale_world, width, height, smooth_iters, apply_phys_fx, cinema_fx, spall_scale
+    radius, radius_proj, depth_scale_world, width, height, smooth_iters, apply_phys_fx, cinema_fx, spall_scale, light_mode=0
 ):
     """
     V8.14 Cinema PBR Multi-Core Parallel Screen-Space Surface Reconstruction:
@@ -935,6 +935,7 @@ def render_screen_space_smooth_surface_numba(
                     continue
                 z0 = z_buf[py, px]
                 m0 = mat_buf[py, px]
+                d0 = dmg_buf[py, px]
                 wz_sum = 1.0
                 z_acc = z0
                 wc_sum = 1.0
@@ -946,9 +947,14 @@ def render_screen_space_smooth_surface_numba(
                         continue
                     nx_p = px + kx * step
                     if mask_buf[py, nx_p] == 1:
+                        # Preserve razor-sharp fracture lips & material seams (ANSYS-style crisp edges)
+                        if abs(dmg_buf[py, nx_p] - d0) > 0.38:
+                            continue
                         dz = z_buf[py, nx_p] - z0
                         if abs(dz) < sigma_cut:
                             w = w_spat[kx + k_rad] * math.exp(-(dz * dz) * inv_2sigma_d2)
+                            if mat_buf[py, nx_p] != m0:
+                                w *= 0.20
                             wz_sum += w
                             z_acc += z_buf[py, nx_p] * w
                             # Keep albedo razor-sharp (only blend immediate +/-1 px same-material neighbors)
@@ -971,6 +977,7 @@ def render_screen_space_smooth_surface_numba(
                     continue
                 z0 = z_temp[py, px]
                 m0 = mat_buf[py, px]
+                d0 = dmg_buf[py, px]
                 wz_sum = 1.0
                 z_acc = z0
                 wc_sum = 1.0
@@ -982,9 +989,13 @@ def render_screen_space_smooth_surface_numba(
                         continue
                     ny_p = py + ky * step
                     if mask_buf[ny_p, px] == 1:
+                        if abs(dmg_buf[ny_p, px] - d0) > 0.38:
+                            continue
                         dz = z_temp[ny_p, px] - z0
                         if abs(dz) < sigma_cut:
                             w = w_spat[ky + k_rad] * math.exp(-(dz * dz) * inv_2sigma_d2)
+                            if mat_buf[ny_p, px] != m0:
+                                w *= 0.20
                             wz_sum += w
                             z_acc += z_temp[ny_p, px] * w
                             if abs(ky) == 1 and mat_buf[ny_p, px] == m0:
@@ -1166,12 +1177,25 @@ def render_screen_space_smooth_surface_numba(
                 (mask_buf[py + 1, px] == 1 and mat_buf[py + 1, px] != m_c and abs(z_buf[py + 1, px] - z_c) > depth_scale_world * 0.35)
             )
 
-            # Material metallic/roughness properties
+            # Material metallic/roughness properties (V9.1.2 ANSYS-grade PBR material finishes)
             dmg_c = min(1.0, max(0.0, dmg_buf[py, px])) if apply_phys_fx == 1 else 0.0
-            is_matte = (m_c == 8 or m_c == 10 or m_c == 3 or m_c == 6)
-            metallic = 0.12 if is_matte else (0.72 if (m_c == 2 or m_c == 5 or m_c == 9) else 0.52)
-            metallic *= (1.0 - 0.50 * dmg_c)
-            spec_gain = (0.08 if is_matte else (0.36 if (m_c == 2 or m_c == 5 or m_c == 9) else 0.25)) * (1.0 - 0.45 * dmg_c)
+            is_water = (m_c == 22)
+            is_gold = (m_c == 20)
+            is_mineral = (m_c == 19 or m_c == 21)
+            is_matte = (m_c == 8 or m_c == 10 or m_c == 3 or m_c == 6 or is_mineral)
+            if is_water:
+                metallic = 0.14
+                spec_gain = 0.68
+            elif is_gold:
+                metallic = 0.90 * (1.0 - 0.35 * dmg_c)
+                spec_gain = 0.56 * (1.0 - 0.30 * dmg_c)
+            elif is_mineral:
+                metallic = 0.03
+                spec_gain = 0.04
+            else:
+                metallic = 0.12 if is_matte else (0.72 if (m_c == 2 or m_c == 5 or m_c == 9) else 0.52)
+                metallic *= (1.0 - 0.50 * dmg_c)
+                spec_gain = (0.08 if is_matte else (0.36 if (m_c == 2 or m_c == 5 or m_c == 9) else 0.25)) * (1.0 - 0.45 * dmg_c)
 
             # Linearized base albedo
             ar = (r_buf[py, px] / 255.0)
@@ -1180,27 +1204,49 @@ def render_screen_space_smooth_surface_numba(
             ar *= ar; ag *= ag; ab *= ab
 
             # Phase 3: World-Locked Procedural Rolled-Steel Micro-Grain & Exposed Raw Fractured Metal
-            if cinema_fx == 1 and apply_phys_fx == 1:
+            if cinema_fx == 1 and apply_phys_fx == 1 and not is_water:
                 g_val = _hash3_grain(wx_buf[py, px], wy_buf[py, px], wz_buf[py, px])
-                grain_amp = 0.045 if is_matte else 0.065
+                grain_amp = 0.095 if is_mineral else (0.045 if is_matte else 0.065)
                 g_mul = 1.0 + grain_amp * g_val
                 ar *= g_mul; ag *= g_mul; ab *= g_mul
                 if not is_matte:
                     if dmg_c > 0.30 and dmg_c < 0.78:
-                        # Freshly torn bright raw silver-steel fracture lip
+                        # Freshly torn bright raw silver-steel fracture lip (or bright gold lip for Au)
                         tear = 1.0 - abs((dmg_c - 0.54) / 0.24)
                         tear = max(0.0, tear) * 0.42
-                        ar = ar * (1.0 - tear) + 0.55 * tear
-                        ag = ag * (1.0 - tear) + 0.58 * tear
-                        ab = ab * (1.0 - tear) + 0.62 * tear
-                        spec_gain += 0.14 * tear
+                        if is_gold:
+                            ar = ar * (1.0 - tear) + 0.92 * tear
+                            ag = ag * (1.0 - tear) + 0.70 * tear
+                            ab = ab * (1.0 - tear) + 0.16 * tear
+                        else:
+                            ar = ar * (1.0 - tear) + 0.55 * tear
+                            ag = ag * (1.0 - tear) + 0.58 * tear
+                            ab = ab * (1.0 - tear) + 0.62 * tear
+                        spec_gain += 0.16 * tear
                     elif dmg_c >= 0.78:
                         # Dark scorched sheared crater interior
                         scorch = 1.0 - 0.40 * ((dmg_c - 0.78) / 0.22)
                         ar *= scorch; ag *= scorch; ab *= scorch
-            elif apply_phys_fx == 1 and dmg_c > 0.30:
+            elif apply_phys_fx == 1 and dmg_c > 0.30 and not is_water:
                 scorch = 1.0 - 0.32 * ((dmg_c - 0.30) / 0.70)
                 ar *= scorch; ag *= scorch; ab *= scorch
+
+            # Crisp CAD/ANSYS-style crease & fracture-bevel accent along steep normal jumps
+            if cinema_fx == 1 and not is_water and spall_buf[py, px] == 0:
+                ndot_min = 1.0
+                if mask_buf[py, px + 1] == 1:
+                    d_n = nx * nx_buf[py, px + 1] + ny * ny_buf[py, px + 1] + nz * nz_buf[py, px + 1]
+                    if d_n < ndot_min:
+                        ndot_min = d_n
+                if mask_buf[py + 1, px] == 1:
+                    d_n = nx * nx_buf[py + 1, px] + ny * ny_buf[py + 1, px] + nz * nz_buf[py + 1, px]
+                    if d_n < ndot_min:
+                        ndot_min = d_n
+                if ndot_min < 0.88:
+                    crease = min(1.0, (0.88 - ndot_min) / 0.38)
+                    ao *= (1.0 - 0.22 * crease)
+                    if not is_matte:
+                        spec_gain += 0.12 * crease
 
             # Procedural Studio HDRI Environment Reflection
             ry = 2.0 * nz * ny
@@ -1334,22 +1380,54 @@ def render_screen_space_smooth_surface_numba(
                     bloom_g[by, bx] = 0.06 * (bg_t[by - 2, bx] + bg_t[by + 2, bx]) + 0.24 * (bg_t[by - 1, bx] + bg_t[by + 1, bx]) + 0.40 * bg_t[by, bx]
                     bloom_b[by, bx] = 0.06 * (bb_t[by - 2, bx] + bb_t[by + 2, bx]) + 0.24 * (bb_t[by - 1, bx] + bb_t[by + 1, bx]) + 0.40 * bb_t[by, bx]
 
-        # Additive bloom halo composite onto full-res framebuffer
+        # Bilinear-upsampled bloom halo composite onto full-res framebuffer (zero 4x4 blockiness!)
         for py in nb.prange(height):
-            by_i = int(py) // 4
-            if by_i >= bh:
-                by_i = bh - 1
+            fy = (float(py) + 0.5) * 0.25 - 0.5
+            if fy < 0.0:
+                fy = 0.0
+            y0 = int(fy)
+            if y0 >= bh - 1:
+                y0 = bh - 2
+            y1 = y0 + 1
+            ty = fy - float(y0)
+            if ty < 0.0:
+                ty = 0.0
+            elif ty > 1.0:
+                ty = 1.0
+            iy = 1.0 - ty
             for px in range(width):
-                bx_i = int(px) // 4
-                if bx_i >= bw:
-                    bx_i = bw - 1
-                br = bloom_r[by_i, bx_i]
+                fx = (float(px) + 0.5) * 0.25 - 0.5
+                if fx < 0.0:
+                    fx = 0.0
+                x0 = int(fx)
+                if x0 >= bw - 1:
+                    x0 = bw - 2
+                x1 = x0 + 1
+                tx = fx - float(x0)
+                if tx < 0.0:
+                    tx = 0.0
+                elif tx > 1.0:
+                    tx = 1.0
+                ix = 1.0 - tx
+                w00 = ix * iy
+                w10 = tx * iy
+                w01 = ix * ty
+                w11 = tx * ty
+                br = bloom_r[y0, x0] * w00 + bloom_r[y0, x1] * w10 + bloom_r[y1, x0] * w01 + bloom_r[y1, x1] * w11
                 if br > 0.015:
-                    bg = bloom_g[by_i, bx_i]
-                    bb = bloom_b[by_i, bx_i]
-                    img_arr[py, px, 0] = min(255, int(img_arr[py, px, 0]) + int(min(130.0, br * 68.0)))
-                    img_arr[py, px, 1] = min(255, int(img_arr[py, px, 1]) + int(min(115.0, bg * 62.0)))
-                    img_arr[py, px, 2] = min(255, int(img_arr[py, px, 2]) + int(min(100.0, bb * 56.0)))
+                    bg = bloom_g[y0, x0] * w00 + bloom_g[y0, x1] * w10 + bloom_g[y1, x0] * w01 + bloom_g[y1, x1] * w11
+                    bb = bloom_b[y0, x0] * w00 + bloom_b[y0, x1] * w10 + bloom_b[y1, x0] * w01 + bloom_b[y1, x1] * w11
+                    if light_mode == 1:
+                        # Daylight sky: warm orange-amber fire blend (prevents white blowout against bright blue sky)
+                        alpha_b = min(0.62, br * 0.26)
+                        inv_a = 1.0 - alpha_b
+                        img_arr[py, px, 0] = min(255, int(img_arr[py, px, 0] * inv_a + 255.0 * alpha_b))
+                        img_arr[py, px, 1] = min(255, int(img_arr[py, px, 1] * inv_a + 142.0 * alpha_b))
+                        img_arr[py, px, 2] = min(255, int(img_arr[py, px, 2] * inv_a + 32.0 * alpha_b))
+                    else:
+                        img_arr[py, px, 0] = min(255, int(img_arr[py, px, 0]) + int(min(130.0, br * 68.0)))
+                        img_arr[py, px, 1] = min(255, int(img_arr[py, px, 1]) + int(min(115.0, bg * 62.0)))
+                        img_arr[py, px, 2] = min(255, int(img_arr[py, px, 2]) + int(min(100.0, bb * 56.0)))
 
     # Pass 6b: Velocity-Stretched Incandescent Spall Spark Streaks (high-speed fractured fragments)
     if cinema_fx == 1 and apply_phys_fx == 1 and speed_vals.shape[0] == n:
@@ -1761,7 +1839,7 @@ def fast_render_3d_viewport(pos, data_dict, visual_mode="mat_id", azimuth=45.0, 
                     img_arr, sx, sy, d_val, colors_rgb, surv_mats, surv_dmg, surv_tmp,
                     surv_wpos, vx_scr, vy_scr, spd_arr, surv_is_proj,
                     int(radius), int(radius_proj), np.float32(depth_scale_world), int(width), int(height),
-                    int(iters), int(phys_fx), int(use_cin), np.float32(spall_scale)
+                    int(iters), int(phys_fx), int(use_cin), np.float32(spall_scale), int(1 if light_theme else 0)
                 )
             else:
                 z_buf = np.full((height, width), -1e9, dtype=np.float32)
@@ -1906,7 +1984,8 @@ def fast_render_3d_viewport(pos, data_dict, visual_mode="mat_id", azimuth=45.0, 
 def render_3d_frame(pos, data_dict, visual_mode="mat_id", azimuth=45.0, elevation=0.0,
                     slice_mode="none", plane_pos=0.0, invert_slice=False,
                     domain_size=(1.8, 1.0, 0.8), figsize=(12, 7), dpi=100,
-                    frame_idx=0, sim_time_us=0.0, visible_materials=None):
+                    frame_idx=0, sim_time_us=0.0, visible_materials=None,
+                    spall_scale=0.38):
     """
     Renders an HD 3D perspective visualization of the particle field with camera orientation,
     active cross-section slicing, and physical scalar colormap. Returns a PIL Image.
