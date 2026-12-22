@@ -20,7 +20,7 @@ from material_models_3d import (
     MAT_RHA, MAT_TUNGSTEN, MAT_AL, MAT_EXPLOSIVE, MAT_SOFT_STEEL, MAT_COPPER,
     MAT_FUZE, MAT_DU, MAT_CERAMIC, MAT_PROJECTILE_STEEL, MAT_RUBBER, MAT_TITANIUM,
     MAT_FHA, MAT_WC, MAT_KEVLAR, MAT_AL_FOAM, MAT_TEXTOLITE, MAT_CHA, MAT_HHS,
-    MAT_CONCRETE, MAT_GOLD, MAT_SAND, MAT_WATER, DENSITY_MAP,
+    MAT_CONCRETE, MAT_GOLD, MAT_SAND, MAT_WATER, MAT_FABRIC, DENSITY_MAP,
     SHELL_NAME_MAP, get_default_fuze_delay, compute_apfsds_geometry,
     EXPLOSIVE_TYPES, DEFAULT_EXPLOSIVE_BY_SHELL, compute_aphe_cavity_geometry,
     estimate_analytical_penetration_mm,
@@ -115,6 +115,7 @@ MAT_FACE_COLORS = {
     "MAT_GOLD": {"base": "#F5C733", "hi": "#FFE169", "shadow": "#B88A14"},
     "MAT_SAND": {"base": "#D1B880", "hi": "#E6D2A3", "shadow": "#9C8454"},
     "MAT_WATER": {"base": "#2E9EEB", "hi": "#69C2FF", "shadow": "#1565A6"},
+    "MAT_FABRIC": {"base": "#947045", "hi": "#B58E5E", "shadow": "#63492B"},
 }
 
 AVAILABLE_ARMOR_MATERIALS = [
@@ -140,6 +141,7 @@ AVAILABLE_ARMOR_MATERIALS = [
     "MAT_GOLD",
     "MAT_SAND",
     "MAT_WATER",
+    "MAT_FABRIC",
 ]
 
 
@@ -1472,7 +1474,7 @@ class ArmorBuilder3DApp:
         btn_mat_presets2.pack(fill=tk.X, pady=(0, 2))
         ttk.Label(btn_mat_presets2, text="          ", font=("Segoe UI", 8), foreground="#90A4AE").pack(side=tk.LEFT, padx=(2, 4))
         for mat_key, label in [("MAT_CONCRETE", "🏛️ Concrete"), ("MAT_GOLD", "🪙 Gold"),
-                               ("MAT_SAND", "🧱 Sand"), ("MAT_WATER", "💧 Water")]:
+                               ("MAT_SAND", "🧱 Sand"), ("MAT_WATER", "💧 Water"), ("MAT_FABRIC", "🧵 Fabric")]:
             ttk.Button(btn_mat_presets2, text=label, command=lambda m=mat_key: self._set_layer_mat_quick(m)).pack(side=tk.LEFT, padx=1)
 
         # Face-Hardened (FHA) options
@@ -1703,9 +1705,17 @@ class ArmorBuilder3DApp:
                                    variable=self.var_preset, value="ultra", command=self._on_preset_change)
         rb_ultra.pack(anchor="w", pady=4)
 
-        rb_extreme = ttk.Radiobutton(f_opt, text="🌟 Extreme Fidelity (2.5 mm spacing) — ~1M+ particles (Research Hydrocode)",
+        rb_extreme = ttk.Radiobutton(f_opt, text="🌟 Extreme Fidelity (2.5 mm spacing) — ~1M–8M pts (Tank Hydrocode)",
                                      variable=self.var_preset, value="extreme", command=self._on_preset_change)
         rb_extreme.pack(anchor="w", pady=4)
+
+        rb_micro = ttk.Radiobutton(f_opt, text="🔬 Micro Fidelity (2.0 mm spacing) — ~2× Extreme (ERA, HEAT, Sandbags)",
+                                   variable=self.var_preset, value="micro", command=self._on_preset_change)
+        rb_micro.pack(anchor="w", pady=4)
+
+        rb_prec = ttk.Radiobutton(f_opt, text="🎯 Precision Body-Armor (1.5 mm spacing) — Sub-2mm (Compact ≤1.0m Arena!)",
+                                  variable=self.var_preset, value="precision", command=self._on_preset_change)
+        rb_prec.pack(anchor="w", pady=4)
 
         # Budget telemetry box
         card_bud = ttk.Frame(card, style="CardInner.TFrame", padding=10)
@@ -1730,7 +1740,9 @@ class ArmorBuilder3DApp:
             "balanced": 0.008,
             "hd": 0.005,
             "ultra": 0.0035,
-            "extreme": 0.0025
+            "extreme": 0.0025,
+            "micro": 0.0020,
+            "precision": 0.0015
         }
         sp = spacing_map.get(self.resolution_preset, 0.005)
 
@@ -1760,6 +1772,7 @@ class ArmorBuilder3DApp:
             "MAT_GOLD": DENSITY_MAP.get(MAT_GOLD, 19300.0),
             "MAT_SAND": DENSITY_MAP.get(MAT_SAND, 1650.0),
             "MAT_WATER": DENSITY_MAP.get(MAT_WATER, 1000.0),
+            "MAT_FABRIC": DENSITY_MAP.get(MAT_FABRIC, 650.0),
         }
         sel_mass_kg = 0.0
         for idx_p, p in enumerate(self.config.get("plates", [])):
