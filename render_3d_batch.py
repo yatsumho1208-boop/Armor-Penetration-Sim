@@ -654,7 +654,7 @@ def _hash3_grain(wx, wy, wz):
 def render_screen_space_smooth_surface_numba(
     img_arr, sx, sy, d_val, colors_rgb, mat_ids, dmg_vals, temp_vals,
     world_pos, vx_screen, vy_screen, speed_vals, is_proj_arr,
-    radius, radius_proj, depth_scale_world, width, height, smooth_iters, apply_phys_fx, cinema_fx, spall_scale, light_mode=0
+    radius, radius_proj, depth_scale_world, width, height, smooth_iters, apply_phys_fx, cinema_fx, spall_scale, light_mode=0, hide_dust=0
 ):
     """
     V8.14 Cinema PBR Multi-Core Parallel Screen-Space Surface Reconstruction:
@@ -726,19 +726,41 @@ def render_screen_space_smooth_surface_numba(
         gny = min(100, int(span_y * inv_cell) + 3)
         gnz = min(100, int(span_z * inv_cell) + 3)
         intact_grid = np.zeros((gnx, gny, gnz), dtype=np.uint16)
+        broken_grid = np.zeros((gnx, gny, gnz), dtype=np.uint16)
+        hide_spall_pre = 1 if float(spall_scale) <= 0.005 else 0
 
         n_spd0 = speed_vals.shape[0]
         for p in range(n):
             sp_p = speed_vals[p] if p < n_spd0 else 0.0
             is_pr_p = 1 if (p < n_proj and is_proj_arr[p] > 0) else 0
-            # Any intact solid ARMOR counts as solid plate/scab (including shock-compressed zones & solid flying HESH scabs)
-            if is_pr_p == 0 and dmg_vals[p] < 0.78:
-                gx = int((world_pos[p, 0] - xmin) * inv_cell) + 1
-                gy = int((world_pos[p, 1] - ymin) * inv_cell) + 1
-                gz = int((world_pos[p, 2] - zmin) * inv_cell) + 1
-                if 0 <= gx < gnx and 0 <= gy < gny and 0 <= gz < gnz:
+            gx = int((world_pos[p, 0] - xmin) * inv_cell) + 1
+            gy = int((world_pos[p, 1] - ymin) * inv_cell) + 1
+            gz = int((world_pos[p, 2] - zmin) * inv_cell) + 1
+            if 0 <= gx < gnx and 0 <= gy < gny and 0 <= gz < gnz:
+                # Any intact solid ARMOR counts as solid plate/scab (including shock-compressed zones & solid flying HESH scabs)
+                if is_pr_p == 0 and dmg_vals[p] < 0.78:
                     if intact_grid[gx, gy, gz] < 65000:
                         intact_grid[gx, gy, gz] += 1
+                elif mat_ids[p] != 3 and ((is_pr_p == 0 and dmg_vals[p] >= 0.78) or (is_pr_p == 1 and dmg_vals[p] >= 0.92 and sp_p >= 180.0)):
+                    if broken_grid[gx, gy, gz] < 65000:
+                        broken_grid[gx, gy, gz] += 1
+
+        # V9.2.2 Resolution-Independent Density Scaling: measure average particles per occupied intact voxel
+        # so chunk fusion behaves identically across balanced (8 mm), ultra (3.5 mm), and precision (1.5 mm)!
+        occ_cells = 0
+        tot_intact = 0
+        for gx_i in range(gnx):
+            for gy_i in range(gny):
+                for gz_i in range(gnz):
+                    c_v = int(intact_grid[gx_i, gy_i, gz_i])
+                    if c_v > 0:
+                        occ_cells += 1
+                        tot_intact += c_v
+        avg_per_cell = float(tot_intact) / float(max(1, occ_cells))
+        intact_thresh = max(4, int(avg_per_cell * 0.40))
+        # When hide_dust == 1, keep medium-to-large coherent torn steel chunks/petals (4.2x voxel density)
+        # while stripping out sparse 1-2 px pulverized TV-static mist!
+        chunk_thresh = max(14, int(avg_per_cell * (4.2 if hide_dust == 1 else 7.5)))
 
         for p in nb.prange(n):
             dp = dmg_vals[p]
@@ -750,6 +772,7 @@ def render_screen_space_smooth_surface_numba(
                 gy = int((world_pos[p, 1] - ymin) * inv_cell) + 1
                 gz = int((world_pos[p, 2] - zmin) * inv_cell) + 1
                 intact_nb = 0
+                broken_nb = 0
                 for dz in range(-1, 2):
                     zz = gz + dz
                     if 0 <= zz < gnz:
@@ -760,8 +783,11 @@ def render_screen_space_smooth_surface_numba(
                                     xx = gx + dx
                                     if 0 <= xx < gnx:
                                         intact_nb += int(intact_grid[xx, yy, zz])
-                # Detached from intact solid plate => true spall (hide/shrink cleanly!)
-                if intact_nb < 4:
+                                        broken_nb += int(broken_grid[xx, yy, zz])
+                # Detached from intact solid plate => true spall!
+                # V9.2.2 Density-Scaled Chunk Fusion: only genuinely dense torn metal slabs fuse,
+                # while loose spraying ejecta render as sharp faceted metallic shards across all presets!
+                if intact_nb < intact_thresh and (hide_spall_pre == 1 or broken_nb < chunk_thresh):
                     is_broken_arr[p] = 1
 
     # Pass 1: Multi-Core Band-Parallel Adaptive Splatting into G-buffer
@@ -771,7 +797,7 @@ def render_screen_space_smooth_surface_numba(
     num_bands = 16
     band_h = (height + num_bands - 1) // num_bands
     inv_r_sq = 1.0 / max(1.0, float(r_sq))
-    hide_spall = 1 if float(spall_scale) <= 0.005 else 0
+    hide_spall = 1 if (float(spall_scale) <= 0.005 or hide_dust == 1) else 0
     sp_sc = max(0.01, min(1.0, float(spall_scale)))
     if sp_sc <= 0.25:
         # Ultra-fine 1x1 px pinpoint fragments (5x less visual clutter than 3x3 cross!)
@@ -810,9 +836,86 @@ def render_screen_space_smooth_surface_numba(
             if is_broken == 1:
                 if hide_spall == 1:
                     continue
-                rad_p = r_small
-                r_sq_use = r_sq_small
-                inv_r_use = inv_r_sq_small
+                # V9.2.2 Temporally Coherent Faceted Metallic Shards (zero index-hash shimmer!)
+                # Orientation, size & facet tilt derive smoothly from physical 3D velocity & damage
+                # so shards NEVER flip, jump, or shimmer when other particles are culled or exit the arena.
+                vxs = vx_screen[p] if p < n_spd else 0.0
+                vys = vy_screen[p] if p < n_spd else 0.0
+                vlen = math.sqrt(vxs * vxs + vys * vys)
+                if vlen > 1.0:
+                    inv_vl = 1.0 / vlen
+                    cos_t = vxs * inv_vl
+                    sin_t = vys * inv_vl
+                else:
+                    # Slow/stationary debris: deterministic orientation from material ID (stable across frames)
+                    ang_s = float(mp % 7) * 0.4488
+                    cos_t = math.cos(ang_s)
+                    sin_t = math.sin(ang_s)
+
+                # Smooth physical size & aspect variation driven by damage + speed (no random frame pops!)
+                dmg_f = min(1.0, max(0.0, (dp - 0.78) / 0.22))
+                spd_f = min(1.0, sp / 1200.0)
+                base_sh = max(1.30, float(r_small)) * (1.12 - 0.30 * dmg_f)
+                rad_long = max(1.0, base_sh * (1.35 + 0.55 * spd_f))
+                rad_short = max(0.65, base_sh * (0.62 - 0.18 * spd_f))
+                rad_p = max(1, int(math.ceil(rad_long)) + 1)
+
+                cx = sx[p]
+                cy = sy[p]
+                if cy + rad_p < b_y0 or cy - rad_p >= b_y1:
+                    continue
+
+                cz = d_val[p]
+                if b_y0 <= cy < b_y1 and cz + d_reject <= z_buf[cy, cx]:
+                    continue
+
+                rc = float(colors_rgb[p, 0])
+                gc = float(colors_rgb[p, 1])
+                bc = float(colors_rgb[p, 2])
+                tp = temp_vals[p]
+                wxp = world_pos[p, 0]
+                wyp = world_pos[p, 1]
+                wzp = world_pos[p, 2]
+
+                inv_rl = 1.0 / (rad_long + 0.35)
+                inv_rs_s = 1.0 / (rad_short + 0.35)
+                # Smooth flat-faceted metallic tilt aligned with flight vector (steady specular glint)
+                u_tx = 0.55 * cos_t - 0.35 * sin_t
+                u_ty = 0.55 * sin_t + 0.35 * cos_t
+
+                y_min = max(b_y0, cy - rad_p)
+                y_max = min(b_y1 - 1, cy + rad_p)
+                x_min = max(0, cx - rad_p)
+                x_max = min(width - 1, cx + rad_p)
+
+                for py in range(y_min, y_max + 1):
+                    dy_f = float(py - cy)
+                    for px in range(x_min, x_max + 1):
+                        dx_f = float(px - cx)
+                        lx_s = dx_f * cos_t + dy_f * sin_t
+                        ly_s = -dx_f * sin_t + dy_f * cos_t
+                        ax = abs(lx_s) * inv_rl
+                        # Asymmetric wedge taper: pointed leading edge, jagged torn trailing base
+                        taper = max(0.38, 1.0 - 0.32 * (lx_s * inv_rl))
+                        ay = abs(ly_s) * inv_rs_s / taper
+                        # Angular diamond/faceted shard silhouette (never circular!)
+                        m_edge = ax + ay * 0.90 + 0.32 * max(ax, ay)
+                        if m_edge <= 1.24:
+                            z_surf = cz + (lx_s * u_tx + ly_s * u_ty) * inv_rl * d_cap_spall * 0.42 + (0.14 - 0.10 * m_edge) * d_cap_spall
+                            if z_surf > z_buf[py, px]:
+                                z_buf[py, px] = z_surf
+                                r_buf[py, px] = rc
+                                g_buf[py, px] = gc
+                                b_buf[py, px] = bc
+                                dmg_buf[py, px] = dp
+                                tmp_buf[py, px] = tp
+                                wx_buf[py, px] = wxp
+                                wy_buf[py, px] = wyp
+                                wz_buf[py, px] = wzp
+                                mat_buf[py, px] = mp
+                                mask_buf[py, px] = 1
+                                spall_buf[py, px] = 1
+                continue
             elif is_pr == 1:
                 rad_p = r_proj
                 r_sq_use = 1.05 if r_proj == 1 else r_sq_proj
@@ -1111,13 +1214,15 @@ def render_screen_space_smooth_surface_numba(
                 continue
             z_c = z_buf[py, px]
             if spall_buf[py, px] == 1:
-                # Crisp 3x3 gradient for small 3D broken-out spall splinters
-                z_r = z_buf[py, px + 1] if mask_buf[py, px + 1] == 1 else z_c
-                z_l = z_buf[py, px - 1] if mask_buf[py, px - 1] == 1 else z_c
-                z_u = z_buf[py - 1, px] if mask_buf[py - 1, px] == 1 else z_c
-                z_d = z_buf[py + 1, px] if mask_buf[py + 1, px] == 1 else z_c
-                dz_dx = (z_r - z_l) * 0.5 * normal_gain
-                dz_dy = (z_u - z_d) * 0.5 * normal_gain
+                # V9.2.3 Depth-Gated Facet Gradient for Spall Shards:
+                # Ignore depth-cliff neighbors (>= edge_cut) from overlapping shards behind/in front
+                # so dz_dx/dz_dy never explode and crush flying steel shrapnel into black static noise!
+                z_r = z_buf[py, px + 1] if (mask_buf[py, px + 1] == 1 and abs(z_buf[py, px + 1] - z_c) < edge_cut) else z_c
+                z_l = z_buf[py, px - 1] if (mask_buf[py, px - 1] == 1 and abs(z_buf[py, px - 1] - z_c) < edge_cut) else z_c
+                z_u = z_buf[py - 1, px] if (mask_buf[py - 1, px] == 1 and abs(z_buf[py - 1, px] - z_c) < edge_cut) else z_c
+                z_d = z_buf[py + 1, px] if (mask_buf[py + 1, px] == 1 and abs(z_buf[py + 1, px] - z_c) < edge_cut) else z_c
+                dz_dx = max(-1.35, min(1.35, (z_r - z_l) * 0.5 * normal_gain))
+                dz_dy = max(-1.35, min(1.35, (z_u - z_d) * 0.5 * normal_gain))
             else:
                 # Zoom-adaptive weighted least-squares plane fit for smoothly blended solid metal
                 s_xx = 0.0
@@ -1232,6 +1337,9 @@ def render_screen_space_smooth_surface_numba(
                     if dz_ao > ao_min * 1.5 and dz_ao < ao_max * 1.5:
                         ao_occ += 0.55 * min(1.0, dz_ao * inv_ao_scale)
             ao = max(0.38, 1.0 - ao_occ * 0.048)
+            if spall_buf[py, px] == 1:
+                # Keep detached flying steel shards bright & metallic instead of black SSAO-crushed soot
+                ao = max(0.72, 0.45 + 0.55 * ao)
 
             # Phase 1: 10-Step Screen-Space Directional Cast Shadows along key light (lx, -ly, lz)
             shadow = 1.0
@@ -1307,9 +1415,16 @@ def render_screen_space_smooth_surface_numba(
                             ab = ab * (1.0 - tear) + 0.62 * tear
                         spec_gain += 0.16 * tear
                     elif dmg_c >= 0.78:
-                        # Dark scorched sheared crater interior
-                        scorch = 1.0 - 0.40 * ((dmg_c - 0.78) / 0.22)
-                        ar *= scorch; ag *= scorch; ab *= scorch
+                        if spall_buf[py, px] == 1:
+                            # Freshly torn flying metal shrapnel: keep bright raw steel sheen instead of pitch-black soot
+                            ar = ar * 0.78 + 0.42 * 0.22
+                            ag = ag * 0.78 + 0.45 * 0.22
+                            ab = ab * 0.78 + 0.49 * 0.22
+                            spec_gain += 0.14
+                        else:
+                            # Dark scorched sheared crater interior
+                            scorch = 1.0 - 0.36 * ((dmg_c - 0.78) / 0.22)
+                            ar *= scorch; ag *= scorch; ab *= scorch
             elif apply_phys_fx == 1 and dmg_c > 0.30 and not is_water:
                 scorch = 1.0 - 0.32 * ((dmg_c - 0.30) / 0.70)
                 ar *= scorch; ag *= scorch; ab *= scorch
@@ -1722,12 +1837,20 @@ def _get_studio_bg(width, height, light_theme=False):
         xx = np.linspace(-1.0, 1.0, width, dtype=np.float32)[None, :]
         bg = np.empty((height, width, 4), dtype=np.uint8)
         if light_theme:
-            # Crisp daylight sky gradient: rich sky blue at top -> bright atmospheric horizon at bottom
+            # Crisp daylight proving-ground sky: rich sky blue -> bright atmospheric horizon -> subtle ground mist
             t = np.linspace(0.0, 1.0, height, dtype=np.float32)[:, None]
-            sun_lift = np.clip(1.0 - 0.14 * (xx * xx + (yy + 0.35) ** 2), 0.88, 1.04)
-            r = (118.0 + 104.0 * (t ** 0.82)) * sun_lift
-            g = (176.0 + 62.0 * (t ** 0.85)) * sun_lift
-            b = (232.0 + 18.0 * (t ** 0.90)) * sun_lift
+            sun_lift = np.clip(1.0 - 0.12 * (xx * xx + (yy + 0.40) ** 2), 0.90, 1.04)
+            # Upper sky (t: 0.0 -> 0.78) brightens smoothly toward atmospheric horizon
+            t_sky = np.clip(t / 0.78, 0.0, 1.0)
+            r = (112.0 + 114.0 * (t_sky ** 0.85)) * sun_lift
+            g = (172.0 + 66.0 * (t_sky ** 0.88)) * sun_lift
+            b = (232.0 + 18.0 * (t_sky ** 0.92)) * sun_lift
+            # Subtle proving-ground horizon mist below t = 0.78 (neutral cool-stone fade)
+            gnd = np.clip((t - 0.78) / 0.22, 0.0, 1.0)
+            gnd_s = gnd * gnd * (3.0 - 2.0 * gnd)
+            r = r * (1.0 - 0.18 * gnd_s) + 178.0 * (0.18 * gnd_s)
+            g = g * (1.0 - 0.20 * gnd_s) + 184.0 * (0.20 * gnd_s)
+            b = b * (1.0 - 0.26 * gnd_s) + 188.0 * (0.26 * gnd_s)
             bg[:, :, 0] = np.clip(r, 0, 255).astype(np.uint8)
             bg[:, :, 1] = np.clip(g, 0, 255).astype(np.uint8)
             bg[:, :, 2] = np.clip(b, 0, 255).astype(np.uint8)
@@ -1840,7 +1963,7 @@ def fast_render_3d_viewport(pos, data_dict, visual_mode="mat_id", azimuth=45.0, 
                             smooth_surface=False, smooth_iters=3, radius_scale=1.0,
                             cinema_fx=True, ref_num_pts=None, spall_scale=0.38,
                             proj_radius_scale=0.0, material_color_overrides=None,
-                            light_theme=False):
+                            light_theme=False, hide_spall_dust=False):
     """
     High-end 3D terminal ballistics viewport renderer.
     Supports both multi-core parallel 3D Blinn-Phong sphere splatting and parallel
@@ -1875,6 +1998,21 @@ def fast_render_3d_viewport(pos, data_dict, visual_mode="mat_id", azimuth=45.0, 
     )
 
     num_pts = len(pos_cut)
+    # V9.2.3 Pre-projection pulverized-dust filter (matches OpenGL viewport clean solid chunks!):
+    # Strips completely failed crack-seam dust (damage > 0.72), exempting HE fire/smoke (3),
+    # flowing sand (21), water (22), and the X-Ray Damage colormap itself!
+    if num_pts > 0 and hide_spall_dust and visual_mode != "damage" and "damage" in data_cut:
+        d_pre = data_cut["damage"]
+        m_pre = data_cut.get("mat_id")
+        if m_pre is None:
+            keep_b = d_pre <= 0.72
+        else:
+            keep_b = (d_pre <= 0.72) | (m_pre == 3) | (m_pre == 21) | (m_pre == 22)
+        if not np.all(keep_b):
+            pos_cut = pos_cut[keep_b]
+            data_cut = {k: (v[keep_b] if hasattr(v, "__len__") and len(v) == num_pts else v) for k, v in data_cut.items()}
+            num_pts = len(pos_cut)
+
     # Pre-projection detached-spall hiding when spall_scale == 0:
     # Works identically across ALL colormaps (mat_id, velocity, damage, pressure, temp)
     # and prevents hidden flying spall from Early-Z culling intact armor/shell behind it!
@@ -2049,7 +2187,8 @@ def fast_render_3d_viewport(pos, data_dict, visual_mode="mat_id", azimuth=45.0, 
                     img_arr, sx, sy, d_val, colors_rgb, surv_mats, surv_dmg, surv_tmp,
                     surv_wpos, vx_scr, vy_scr, spd_arr, surv_is_proj,
                     int(radius), int(radius_proj), np.float32(depth_scale_world), int(width), int(height),
-                    int(iters), int(phys_fx), int(use_cin), np.float32(spall_scale), int(1 if light_theme else 0)
+                    int(iters), int(phys_fx), int(use_cin), np.float32(spall_scale), int(1 if light_theme else 0),
+                    int(1 if hide_spall_dust else 0)
                 )
             else:
                 z_buf = np.full((height, width), -1e9, dtype=np.float32)
@@ -2195,7 +2334,7 @@ def render_3d_frame(pos, data_dict, visual_mode="mat_id", azimuth=45.0, elevatio
                     slice_mode="none", plane_pos=0.0, invert_slice=False,
                     domain_size=(1.8, 1.0, 0.8), figsize=(12, 7), dpi=100,
                     frame_idx=0, sim_time_us=0.0, visible_materials=None,
-                    spall_scale=0.38):
+                    spall_scale=0.38, hide_spall_dust=False):
     """
     Renders an HD 3D perspective visualization of the particle field with camera orientation,
     active cross-section slicing, and physical scalar colormap. Returns a PIL Image.
@@ -2211,6 +2350,21 @@ def render_3d_frame(pos, data_dict, visual_mode="mat_id", azimuth=45.0, elevatio
     )
 
     num_pts = len(pos_cut)
+    # V9.2.3 Pre-projection pulverized-dust filter (matches OpenGL viewport clean solid chunks!):
+    # Strips completely failed crack-seam dust (damage > 0.72), exempting HE fire/smoke (3),
+    # flowing sand (21), water (22), and the X-Ray Damage colormap itself!
+    if num_pts > 0 and hide_spall_dust and visual_mode != "damage" and "damage" in data_cut:
+        d_pre = data_cut["damage"]
+        m_pre = data_cut.get("mat_id")
+        if m_pre is None:
+            keep_b = d_pre <= 0.72
+        else:
+            keep_b = (d_pre <= 0.72) | (m_pre == 3) | (m_pre == 21) | (m_pre == 22)
+        if not np.all(keep_b):
+            pos_cut = pos_cut[keep_b]
+            data_cut = {k: (v[keep_b] if hasattr(v, "__len__") and len(v) == num_pts else v) for k, v in data_cut.items()}
+            num_pts = len(pos_cut)
+
     # Pre-projection detached-spall hiding when spall_scale == 0:
     # Works identically across ALL colormaps (mat_id, velocity, damage, pressure, temp)
     # and prevents hidden flying spall from Early-Z culling intact armor/shell behind it!

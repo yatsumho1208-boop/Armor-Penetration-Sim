@@ -537,6 +537,9 @@ class GPUViewport3D(QOpenGLWidget):
         self._vram_cache.clear()
         self._vram_cache_bytes = 0
         self._active_vao = self._p_vao
+        # Reset particle count so paintGL never draws from an empty/unallocated fallback VBO!
+        self._num_particles = 0
+        self._dirty_gpu = bool(self._pos is not None and len(self._pos) > 0)
 
     def _upload_particles_to_gpu(self):
         if not self._gl_ready or self._pos is None:
@@ -684,8 +687,9 @@ class GPUViewport3D(QOpenGLWidget):
             GL.glDrawArrays(GL.GL_LINES, 0, self._l_count)
             GL.glBindVertexArray(0)
 
-        # 2. Draw particles via GPU VBO
-        if self._num_particles > 0:
+        # 2. Draw particles via GPU VBO (guard against unbound/empty VAO)
+        draw_vao = self._active_vao if self._active_vao else self._p_vao
+        if self._num_particles > 0 and draw_vao:
             GL.glUseProgram(self._p_prog)
             GL.glUniformMatrix4fv(GL.glGetUniformLocation(self._p_prog, "uMVP"), 1, GL.GL_TRUE, mvp)
             GL.glUniformMatrix4fv(GL.glGetUniformLocation(self._p_prog, "uMV"), 1, GL.GL_TRUE, mv)
@@ -700,7 +704,7 @@ class GPUViewport3D(QOpenGLWidget):
             GL.glUniform3f(GL.glGetUniformLocation(self._p_prog, "uSliceMin"), float(smin[0]), float(smin[1]), float(smin[2]))
             GL.glUniform3f(GL.glGetUniformLocation(self._p_prog, "uSliceMax"), float(smax[0]), float(smax[1]), float(smax[2]))
 
-            GL.glBindVertexArray(self._active_vao if self._active_vao else self._p_vao)
+            GL.glBindVertexArray(draw_vao)
             GL.glDrawArrays(GL.GL_POINTS, 0, self._num_particles)
             GL.glBindVertexArray(0)
 

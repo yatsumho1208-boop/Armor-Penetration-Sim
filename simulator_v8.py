@@ -96,7 +96,7 @@ def _compute_hull_rim_flags(local_y, local_z, half_h: float, half_w: float, mat_
 # ---------------------------------------------------------------------------
 # 3D Plate Generator
 # ---------------------------------------------------------------------------
-def create_3d_armor_plate(solver, plate_dict, spacing, target_pos=(0.9, 0.5, 0.4), plate_id=1, hull_mounted=False):
+def create_3d_armor_plate(solver, plate_dict, spacing, target_pos=(0.9, 0.5, 0.4), plate_id=1, hull_mounted=False, microstructure=False):
     """Spawns a 3D multi-layer angled armor plate into the MPM simulation."""
     base_x = target_pos[0] + plate_dict.get("x", 0.0) / 1000.0
     base_y = target_pos[1] + plate_dict.get("y", 0.0) / 1000.0
@@ -497,10 +497,23 @@ def create_3d_armor_plate(solver, plate_dict, spacing, target_pos=(0.9, 0.5, 0.4
 
         gx, gy, gz = np.meshgrid(x_vals, y_vals, z_vals, indexing="ij")
         local_pts = np.stack((gx, gy, gz), axis=-1).reshape(-1, 3)
-        world_pts = local_pts @ rot_mat.T + np.array([base_x, base_y, base_z], dtype=np.float32)
-
         mat_all = np.broadcast_to(mat_x[:, None, None], (nx, ny, nz)).reshape(-1)
         mass_all = np.broadcast_to(mass_x[:, None, None], (nx, ny, nz)).reshape(-1)
+
+        # V9.2.3 Optional Material Microstructure: ±12% interior-only sub-cell jitter
+        # Keeps all 6 outer skin faces dead-flat & machined while breaking Cartesian lattice rows on shatter!
+        if microstructure and nx >= 3 and ny >= 3 and nz >= 3:
+            int_mask_3d = np.zeros((nx, ny, nz), dtype=bool)
+            int_mask_3d[1:-1, 1:-1, 1:-1] = True
+            int_mask = int_mask_3d.reshape(-1)
+            # Exclude fluids & explosives from position jitter
+            int_mask &= (mat_all != MAT_WATER) & (mat_all != MAT_EXPLOSIVE)
+            n_int = int(np.sum(int_mask))
+            if n_int > 0:
+                rng = np.random.default_rng(seed=92301 + int(plate_id))
+                local_pts[int_mask] += rng.uniform(-0.12 * spacing, 0.12 * spacing, size=(n_int, 3)).astype(np.float32)
+
+        world_pts = local_pts @ rot_mat.T + np.array([base_x, base_y, base_z], dtype=np.float32)
         if hull_mounted and len(world_pts) > 0:
             fix_all = _compute_hull_rim_flags(local_pts[:, 1], local_pts[:, 2], height * 0.5, width * 0.5, mat_all)
         else:
@@ -1566,6 +1579,8 @@ def main():
                         help="Enable gradual hull-impedance rim anchoring on outer plate edges (prevents free-floating drift under HESH/HE blast without faking mass)")
     parser.add_argument("--he-smoke", action="store_true",
                         help="Enable late-stage HE smoke plume physics (atmospheric drag, fireball-to-smoke cooling, gentle buoyancy on expanded <50 MPa gas)")
+    parser.add_argument("--microstructure", action="store_true",
+                        help="Enable optional material microstructure (±12% interior-only sub-cell jitter + 3D grain-boundary fracture toughness contrast; keeps outer plate faces flat)")
     parser.add_argument("--resume-frame", type=int, default=None,
                         help="Optional specific frame number in --log-dir to resume from")
 
@@ -1749,8 +1764,11 @@ def run_simulation(args, frame_callback=None, cancel_check=None):
 
     solver = MPMSolver3D(domain_size=(lx, ly, lz), grid_res=grid_dx, device=args.device)
     solver.he_smoke_mode = bool(getattr(args, "he_smoke", False))
+    solver.microstructure_mode = bool(getattr(args, "microstructure", False))
     if solver.he_smoke_mode:
         print("[HE SMOKE] Late-stage atmospheric gas drag, cooling (3500 K -> 420 K) & thermal buoyancy ENABLED.")
+    if solver.microstructure_mode:
+        print("[MICROSTRUCTURE] ±12% interior-only sub-cell jitter + 3D grain-boundary flaw contrast ENABLED.")
 
     # Initialize data logger
     logger = DataLogger3D(log_dir=args.log_dir)
@@ -1872,14 +1890,15 @@ def run_simulation(args, frame_callback=None, cancel_check=None):
             # Spawn 3D armor plates (each plate gets a unique 1-based plate_id; ERA plates set bit 256 for Field 3 Reactive Contact)
             plates = cfg.get("plates", [])
             use_hull_rim = bool(getattr(args, "hull_mounted", False))
+            use_micro = bool(getattr(args, "microstructure", False))
             total_plate_pts = 0
             for p_idx, p in enumerate(plates):
                 has_era_lyr = any(str(l.get("material", "")).upper() == "MAT_EXPLOSIVE" for l in p.get("layers", []))
                 pid_tag = (p_idx + 1) | (256 if has_era_lyr else 0)
                 mount_this = use_hull_rim and (not has_era_lyr)
-                n_p = create_3d_armor_plate(solver, p, effective_spacing, target_pos, plate_id=pid_tag, hull_mounted=mount_this)
+                n_p = create_3d_armor_plate(solver, p, effective_spacing, target_pos, plate_id=pid_tag, hull_mounted=mount_this, microstructure=use_micro)
                 total_plate_pts += n_p
-                print(f"[ARMOR] Spawned plate '{p.get('name', 'Plate')}' ({n_p:,} particles){' [Field-3 Reactive ERA]' if has_era_lyr else ''}{' [Hull-Mounted Rim]' if mount_this else ''}")
+                print(f"[ARMOR] Spawned plate '{p.get('name', 'Plate')}' ({n_p:,} particles){' [Field-3 Reactive ERA]' if has_era_lyr else ''}{' [Hull-Mounted Rim]' if mount_this else ''}{' [Microstructure]' if use_micro else ''}")
 
         # Spawn 3D projectiles (Tandem-Charge HEAT auto-splits into coaxial Precursor + delayed Main Charge!)
         projectiles = cfg.get("projectiles", [])

@@ -251,7 +251,30 @@
 
     <div class="release latest">
       <div class="rel-top">
-        <div class="rel-ver">v9.2.1 <span class="pill-new" style="margin-left:8px;vertical-align:middle;">Current</span></div>
+        <div class="rel-ver">v9.2.3 <span class="pill-new" style="margin-left:8px;vertical-align:middle;">Current</span></div>
+        <div class="rel-date">Dec 22, 2026</div>
+      </div>
+      <ul class="rel-list">
+        <li><strong>🪨 Optional <code>🪨 Material Microstructure (Jitter + Grain Flaws)</code> Mode:</strong> Pre-simulation tickbox right below <em>HE Smoke Plume</em> (plus <code>--microstructure</code> CLI flag, default OFF). Adds <code>&plusmn;12%</code> interior-only sub-cell particle jitter (keeping outer armor faces dead-flat) plus a finer 3D grain-boundary fracture toughness octave at spawn time (zero GPU runtime cost) so shattered plates break organically instead of in regular Cartesian grid rows.</li>
+        <li><strong>✨ Ultra Spall Shrapnel Lighting &amp; Density Fix:</strong> Added resolution-independent voxel density scaling for torn-chunk fusion, depth-gated <code>edge_cut</code> facet gradients, and raw-steel spall sheen in <code>render_3d_batch.py</code> so dense 7.8M-particle Ultra spall clouds gleam as crisp metallic steel instead of dark noisy static.</li>
+      </ul>
+    </div>
+
+    <div class="release">
+      <div class="rel-top">
+        <div class="rel-ver">v9.2.2</div>
+        <div class="rel-date">Dec 22, 2026</div>
+      </div>
+      <ul class="rel-list">
+        <li><strong>✨ Jagged Faceted Metallic Spall Shards:</strong> Replaced uniform circular "spall balls" in <code>render_3d_batch.py</code> with angular wedge-tapered metallic splinters, flat-faceted glinting normals, varied fragment sizes, and sub-cell grid-row breakup jitter (zero physics change — improves all existing saved runs immediately).</li>
+        <li><strong>🧱 Coherent Torn-Chunk Fusion:</strong> Dense multi-particle ripped armor slabs &amp; HESH scabs stay fused as solid jagged torn metal chunks while isolated fragments render as crisp splinters.</li>
+        <li><strong>🌤️ Daylight Proving-Ground Horizon Sky:</strong> Added a clean atmospheric horizon mist and subtle cool-stone ground fade on Daylight Sky renders.</li>
+      </ul>
+    </div>
+
+    <div class="release">
+      <div class="rel-top">
+        <div class="rel-ver">v9.2.1</div>
         <div class="rel-date">Dec 22, 2026</div>
       </div>
       <ul class="rel-list">

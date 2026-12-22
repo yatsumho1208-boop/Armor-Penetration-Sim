@@ -10,7 +10,9 @@ Format adheres to [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) and [
 
 | Version | Release Date | Primary Highlights | Status |
 | :--- | :--- | :--- | :--- |
-| **[v9.2.1](#921---2026-12-22)** | Dec 22, 2026 | 💨 **Optional Pre-Simulation `💨 HE Smoke Plume` Mode (`--he-smoke` CLI & Desktop App Tickbox: Late-Stage Atmospheric Gas Drag, Radiative Fireball-to-Smoke Cooling `3,800 K → 420 K` & Gentle Thermal Buoyancy on Expanded Gas `J > 4.5` — Zero Impact on HESH/HE Shockwave or Armor Damage)**, 🔥 **Volumetric Fire → Smoke Rendering Pass (`render_3d_batch.py` + `gl_viewport_3d.py`: Depth-Tested Soft Translucent Radial Puffs Transitioning Bright White-Orange Fireball → Fiery Ember → Dark Charcoal-Grey Smoke with Capped Opacity so Steel & Craters Stay Crisp)**, 📏 **Fixed `frame_viewer_3d.py` 2-Point Caliper Ruler Scale (`2.20×` Factor)** | **Current** |
+| **[v9.2.3](#923---2026-12-22)** | Dec 22, 2026 | 🪨 **Optional `🪨 Material Microstructure (Jitter + Grain Flaws)` Pre-Simulation Mode (`--microstructure` CLI & Desktop App Tickbox: `±12%` Interior-Only Sub-Cell Position Jitter Keeping Outer Plate Faces Flat + 3D Macro-Grain Fracture Toughness Octave — Zero GPU Runtime Cost)**, ✨ **Fixed Depth-Cliff Normal Explosion & Black SSAO/Scorch Crush on Ultra Spall Shards (`render_3d_batch.py`: Depth-Gated `edge_cut` Facet Normals & Gleaming Raw-Steel Shrapnel Shading)** | **Current** |
+| **[v9.2.2](#922---2026-12-22)** | Dec 22, 2026 | ✨ **Jagged Faceted Metallic Spall Shards & Coherent Torn-Chunk Fusion (`render_3d_batch.py`: Replaces Round "Spall Balls" with Varied Angular/Wedge-Tapered Metallic Splinters, Flat-Faceted Glinting Normals, Sub-Cell Grid-Row Breakup Jitter & Dense Broken-Chunk Fusion)**, 🌤️ **Daylight Proving-Ground Horizon Sky Gradient** | Verified |
+| **[v9.2.1](#921---2026-12-22)** | Dec 22, 2026 | 💨 **Optional Pre-Simulation `💨 HE Smoke Plume` Mode (`--he-smoke` CLI & Desktop App Tickbox: Late-Stage Atmospheric Gas Drag, Radiative Fireball-to-Smoke Cooling `3,800 K → 420 K` & Gentle Thermal Buoyancy on Expanded Gas `J > 4.5` — Zero Impact on HESH/HE Shockwave or Armor Damage)**, 🔥 **Volumetric Fire → Smoke Rendering Pass (`render_3d_batch.py` + `gl_viewport_3d.py`: Depth-Tested Soft Translucent Radial Puffs Transitioning Bright White-Orange Fireball → Fiery Ember → Dark Charcoal-Grey Smoke with Capped Opacity so Steel & Craters Stay Crisp)**, 📏 **Fixed `frame_viewer_3d.py` 2-Point Caliper Ruler Scale (`2.20×` Factor)** | Verified |
 | **[v9.2.0](#920---2026-12-22)** | Dec 22, 2026 | 🗜️ **V9.2.0 Next-Gen Frame Compression (−64% Smaller / `2.77×` Over V9.0.1 `.npz`: `static_meta.npz` Deduplication, Lossless `uint16` Modular Delta + Byte-Shuffle Positions, Byte-Shuffled `float16` Velocity/Temp, Sqrt-Quantized `int8`/`uint8` Pressure & Stress) + Safe Verify-Before-Replace Retro-Compressor (`compress_runs_tool.py`)**, ⚡ **GPU & Host-I/O Speedups (On-GPU Energy & Mass Ledger, Lean Pre-Quantized Async Queue `−68%` RAM Copy, Dynamic Unused Bardenhagen Field Skip `use_era`/`use_cap`)**, 🧵 **Woven Burlap / Canvas Fabric (`MAT_FABRIC = 23`) + Automatic 1-Particle Burlap Outer Skin on Sandbags** | Verified |
 | **[v9.1.2](#912---2026-12-21)** | Dec 21, 2026 | ✨ **ANSYS-Style Solid Surface PBR Upgrade (Fracture-Lip & Material-Seam Bilateral Preservation, CAD Crease/Bevel Accent, Dedicated Matte Concrete/Sand, 90% Metallic 24k Gold & Glossy Fresnel Water Finishes)**, 💥 **5th Bardenhagen Contact Field (`Field 4`: Momentum-Conserving Fractured Armor Debris / Crack-Decoupling for Snappy Metal Ripping & Clean Spall Detachment)**, 🔥 **HEAT Shaped-Charge Jetting Fix & Recalibration (Detonated Non-HESH Gas Decoupled to Field 2, Continuous Taylor-Angle Collapse & Free-Air-Only Standoff Collimation — Clean 250 mm+ RHA Penetration while Keeping HESH 100% Isolated)** | Verified |
 | **[v9.1.1](#911---2026-12-21)** | Dec 21, 2026 | 🧪 **4 New Exotic Materials (`MAT_CONCRETE` 40 MPa Brittle Drucker-Prager, `MAT_GOLD` 19.3 g/cm³ Ductile 24k Au, `MAT_SAND` Granular Silica Sand, `MAT_WATER` Inviscid Cavitation Fluid `p >= 0`)**, 🧱 **Custom Pinched-Pillow Sandbag (`presets/sandbag_pillow.stl`) & Open-Top Ballistic Water Tank (`presets/water_tank_open.stl`) with 1-Click Armor Builder Buttons**, 🛠️ **Fixed Elastic Strain Energy Ledger Unit Scaling (`simulator_v8.py`)** | Verified |
@@ -45,6 +47,34 @@ Format adheres to [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) and [
 | **[v8.4.1](#841---2026-10-27)** | Oct 27, 2026 | 🎯 **Terminal Ballistics Physics Recalibration**, 🛡️ **Armor Over-Strength Fixed**, 📉 **Compressive Failure Strain Capped**, ⛰️ **Failed Rubble Shear Limits** | Verified |
 | **[v8.4.0](#840---2026-10-27)** | Oct 27, 2026 | 🔄 **Complete BHN Hardness Removal & Revert**, 🎯 **3D Shell Nose-Tip Coordinate Alignment**, 🌐 **Arena Domain Resizing & Persistence**, 📦 **3D Domain Constraint Wireframe Box**, 📥 **3D CAD Model Importer (.stl/.obj)** | Verified |
 | **[v8.3.0](#830---2026-10-27)** | Oct 27, 2026 | 🎨 **Complete Dark Theme Overhaul** (Zero White Backgrounds), ⏱️ **HESH Fuze Delay Halved** | Verified |
+
+---
+
+## [9.2.3] - 2026-12-22
+
+### Added
+- **🪨 Optional `🪨 Material Microstructure (Jitter + Grain Flaws)` Mode (`simulator_v8.py`, `mpm_solver_gpu.py`, `cuda_worker_service.py`, `aps_desktop_app.py`):**
+  - Added a pre-simulation tickbox right below `💨 HE Smoke Plume` in the Desktop App (plus `--microstructure` CLI flag, default **OFF** for 100% bit-for-bit backwards compatibility).
+  - Applies deterministic **`±12%` interior-only sub-cell position jitter** to solid armor plates (`nx, ny, nz ≥ 3`, excluding all 6 outer skin faces, water, and explosives) so plates stay flat & machined before impact while shattering organically without regular Cartesian grid rows.
+  - Layers a finer **3D grain-boundary fracture toughness octave** (`scale × 0.45`) into `flaw_factor` at compile time (`0.0 ms/substep` runtime GPU overhead).
+
+### Fixed
+- **✨ Ultra Spall Normal Explosion & Black Soot Crush (`render_3d_batch.py`):**
+  - Scaled chunk-fusion & intact-neighbor thresholds dynamically by occupied voxel density (`avg_per_cell`) so `ultra`/`extreme` runs don't over-fuse spall into smooth blobs.
+  - Depth-gated `spall_buf == 1` facet gradients against `edge_cut` and clamped `dz_dx/dz_dy` to `[-1.35, 1.35]`, preventing overlapping shrapnel depth cliffs from turning into pitch-black static noise; tuned detached spall SSAO & raw-metal sheen so flying steel shards gleam cleanly.
+
+---
+
+## [9.2.2] - 2026-12-22
+
+### Improved
+- **✨ Jagged Faceted Metallic Spall Shards (`render_3d_batch.py`):**
+  - Replaced uniform round spherical spall splats with **deterministic angular/wedge-tapered metallic shards** (`1.28–2.10×` elongated aspect ratio, `0.68–1.36×` size variation, flat-faceted tilted planes that catch sharp metallic specular glints instead of smooth round domes).
+  - Added subtle deterministic sub-cell visual jitter to isolated detached fragments, eliminating artificial "marching grid rows" on shattered plates without altering physics.
+- **🧱 Coherent Torn-Chunk Fusion (`render_3d_batch.py`):**
+  - Added a 3D `broken_grid` neighbor-density check so dense multi-particle ripped armor slabs and HESH scabs (`broken_nb ≥ 18`) fuse into solid jagged torn metal chunks while lone ejecta render as sharp metallic splinters (still 100% hidden when `Spall Size = 0%`).
+- **🌤️ Daylight Proving-Ground Horizon Sky (`render_3d_batch.py`):**
+  - Upgraded the Light/Daylight Sky background with a clean atmospheric horizon mist and subtle cool-stone proving-ground fade along the lower edge.
 
 ---
 

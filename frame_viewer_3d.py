@@ -79,6 +79,7 @@ class FrameViewer3DApp:
         self.radius_scale = 0.80
         self.proj_radius_scale = 0.20
         self.spall_scale = 0.38
+        self.hide_spall_dust = True
         self.cinema_fx = True
         self.light_theme = False
         self.temporal_interp = bool(smooth_surface_default)
@@ -508,6 +509,15 @@ class FrameViewer3DApp:
         self.scale_spall_scale = ttk.Scale(smooth_card, from_=0, to=100, orient=tk.HORIZONTAL, command=self._on_smooth_settings_changed)
         self.scale_spall_scale.set(int(self.spall_scale * 100))
         self.scale_spall_scale.pack(fill=tk.X, pady=2)
+
+        self.var_hide_spall_dust = tk.BooleanVar(value=self.hide_spall_dust)
+        chk_hide_dust = ttk.Checkbutton(
+            smooth_card,
+            text="Hide Pulverized Spall Dust (Keep Solid Chunks)",
+            variable=self.var_hide_spall_dust,
+            command=self._on_smooth_settings_changed
+        )
+        chk_hide_dust.pack(anchor="w", pady=(2, 2))
 
         self.var_temporal_interp = tk.BooleanVar(value=self.temporal_interp)
         chk_interp = ttk.Checkbutton(
@@ -984,6 +994,8 @@ class FrameViewer3DApp:
             self.spall_scale = float(self.scale_spall_scale.get()) / 100.0
             sp_pct = int(round(self.spall_scale * 100))
             self.lbl_spall_scale.config(text=f"Broken Spall Size: {sp_pct}%" + (" (Hidden)" if sp_pct == 0 else ""))
+        if hasattr(self, "var_hide_spall_dust"):
+            self.hide_spall_dust = bool(self.var_hide_spall_dust.get())
         if hasattr(self, "var_temporal_interp"):
             self.temporal_interp = bool(self.var_temporal_interp.get())
         self.load_frame(self.current_frame_idx)
@@ -1113,7 +1125,8 @@ class FrameViewer3DApp:
             self.invert_slice, self.visible_materials,
             round(self.zoom, 2), round(self.pan_x, 1), round(self.pan_y, 1), subsample,
             self.smooth_surface, self.smooth_iters, round(self.radius_scale, 2),
-            round(self.proj_radius_scale, 2), round(self.spall_scale, 2), self.cinema_fx,
+            round(self.proj_radius_scale, 2), round(self.spall_scale, 2), bool(self.hide_spall_dust),
+            self.cinema_fx, bool(self.light_theme),
             bool(self.follow_shell), bool(self.follow_armor), tuple(sorted(self.material_color_overrides.items())), vp_w, vp_h
         )
 
@@ -1206,6 +1219,7 @@ class FrameViewer3DApp:
             radius_scale=self.radius_scale,
             proj_radius_scale=self.proj_radius_scale,
             spall_scale=self.spall_scale,
+            hide_spall_dust=self.hide_spall_dust,
             cinema_fx=(self.cinema_fx and subsample == 1),
             ref_num_pts=self._seq_ref_pts,
             material_color_overrides=self.material_color_overrides or None,
@@ -1837,6 +1851,7 @@ class FrameViewer3DApp:
                     radius_scale=self.radius_scale,
                     proj_radius_scale=self.proj_radius_scale,
                     spall_scale=self.spall_scale,
+                    hide_spall_dust=self.hide_spall_dust,
                     cinema_fx=self.cinema_fx,
                     ref_num_pts=self._seq_ref_pts,
                     material_color_overrides=self.material_color_overrides or None,
@@ -1848,7 +1863,8 @@ class FrameViewer3DApp:
                     self.invert_slice, self.visible_materials,
                     round(self.zoom, 2), round(self.pan_x, 1), round(self.pan_y, 1), 1,
                     self.smooth_surface, self.smooth_iters, round(self.radius_scale, 2),
-                    round(self.proj_radius_scale, 2), round(self.spall_scale, 2), self.cinema_fx,
+                    round(self.proj_radius_scale, 2), round(self.spall_scale, 2), bool(self.hide_spall_dust),
+                    self.cinema_fx, bool(self.light_theme),
                     bool(self.follow_shell), bool(self.follow_armor), tuple(sorted(self.material_color_overrides.items())), vp_w, vp_h
                 )
                 with self._lock:

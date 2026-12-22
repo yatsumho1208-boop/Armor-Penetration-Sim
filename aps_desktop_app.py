@@ -574,6 +574,15 @@ class APSDesktopApp(QMainWindow):
         )
         sim_form.addRow(self.chk_he_smoke)
 
+        self.chk_microstructure = QCheckBox("🪨 Material Microstructure (Jitter + Grain Flaws)")
+        self.chk_microstructure.setChecked(False)
+        self.chk_microstructure.setToolTip(
+            "Adds ±12% interior-only sub-cell particle jitter (keeping outer plate faces flat & machined) "
+            "plus a 3D grain-boundary fracture toughness octave so shattered armor breaks organically "
+            "instead of in regular Cartesian grid rows. Zero runtime GPU overhead."
+        )
+        sim_form.addRow(self.chk_microstructure)
+
         self.pb_sim = QProgressBar()
         self.pb_sim.setValue(0)
         self.pb_sim.setFormat("Idle")
@@ -985,6 +994,7 @@ class APSDesktopApp(QMainWindow):
             "followup": bool(followup),
             "hull_mounted": bool(self.chk_hull_mounted.isChecked()),
             "he_smoke": bool(self.chk_he_smoke.isChecked()),
+            "microstructure": bool(self.chk_microstructure.isChecked()),
             "device": self.cmb_device.currentData() or "auto",
         })
 

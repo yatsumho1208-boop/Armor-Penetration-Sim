@@ -3043,6 +3043,7 @@ class MPMSolver3D:
         self.is_compiled = False
         self.time = 0.0
         self.he_smoke_mode = False
+        self.microstructure_mode = False
 
     def add_particles(self, pos, vel, mass, mat_ids, is_fixed=None, fuze_modes=None, fuze_delays=None, is_proj=None, he_yield_scales=None):
         """Appends a new cluster of particles (plate or projectile) to the solver host buffers."""
@@ -3242,7 +3243,32 @@ class MPMSolver3D:
         c1 = c01 + sy * (c11 - c01)
         # Rescale interpolated variance (~1.7x) so Weibull toughness contrast stays authentic
         u = np.clip((c0 + sz * (c1 - c0)) * 1.7, -1.0, 1.0)
-        self.flaw_factor = np.clip(1.0 + spread * u, 0.55, 1.55).astype(np.float32)
+        if getattr(self, "microstructure_mode", False):
+            # V9.2.3 Optional Material Microstructure: add finer 3D grain-boundary toughness octave
+            # so cracks snake organically along crystal/grain clusters instead of symmetric rings.
+            g2_scale = np.maximum(0.004, scale_m * 0.45)
+            gx2 = self.pos[:, 0] / g2_scale + 17.3
+            gy2 = self.pos[:, 1] / g2_scale + 31.7
+            gz2 = self.pos[:, 2] / g2_scale + 53.1
+            ix2 = np.floor(gx2).astype(np.int64)
+            iy2 = np.floor(gy2).astype(np.int64)
+            iz2 = np.floor(gz2).astype(np.int64)
+            fx2 = (gx2 - ix2).astype(np.float32)
+            fy2 = (gy2 - iy2).astype(np.float32)
+            fz2 = (gz2 - iz2).astype(np.float32)
+            sx2 = fx2 * fx2 * (3.0 - 2.0 * fx2)
+            sy2 = fy2 * fy2 * (3.0 - 2.0 * fy2)
+            sz2 = fz2 * fz2 * (3.0 - 2.0 * fz2)
+            d00 = _hash_3d(ix2, iy2, iz2) + sx2 * (_hash_3d(ix2 + 1, iy2, iz2) - _hash_3d(ix2, iy2, iz2))
+            d10 = _hash_3d(ix2, iy2 + 1, iz2) + sx2 * (_hash_3d(ix2 + 1, iy2 + 1, iz2) - _hash_3d(ix2, iy2 + 1, iz2))
+            d01 = _hash_3d(ix2, iy2, iz2 + 1) + sx2 * (_hash_3d(ix2 + 1, iy2, iz2 + 1) - _hash_3d(ix2, iy2, iz2 + 1))
+            d11 = _hash_3d(ix2, iy2 + 1, iz2 + 1) + sx2 * (_hash_3d(ix2 + 1, iy2 + 1, iz2 + 1) - _hash_3d(ix2, iy2 + 1, iz2 + 1))
+            d0 = d00 + sy2 * (d10 - d00)
+            d1 = d01 + sy2 * (d11 - d01)
+            u_grain = np.clip((d0 + sz2 * (d1 - d0)) * 1.7, -1.0, 1.0)
+            self.flaw_factor = np.clip(1.0 + spread * (u * 0.85 + u_grain * 0.55) + 0.12 * u_grain, 0.48, 1.60).astype(np.float32)
+        else:
+            self.flaw_factor = np.clip(1.0 + spread * u, 0.55, 1.55).astype(np.float32)
 
         # Pyrophoric fuel = 1.0 for DU / Titanium / Aluminum, 0.0 for non-pyrophoric materials
         self.ox_fuel = np.where(self.mat_pyro[m_clipped, 0] > 0.0, 1.0, 0.0).astype(np.float32)
