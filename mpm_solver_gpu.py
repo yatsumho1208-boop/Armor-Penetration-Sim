@@ -38,7 +38,7 @@ from material_models_3d import (
     MAT_RHA, MAT_TUNGSTEN, MAT_AL, MAT_EXPLOSIVE, MAT_SOFT_STEEL, MAT_COPPER,
     MAT_FUZE, MAT_DU, MAT_CERAMIC, MAT_PROJECTILE_STEEL, MAT_RUBBER, MAT_TITANIUM,
     MAT_FHA, MAT_WC, MAT_KEVLAR, MAT_AL_FOAM, MAT_TEXTOLITE,
-    MAT_CONCRETE, MAT_GOLD, MAT_SAND, MAT_WATER, DENSITY_MAP,
+    MAT_CONCRETE, MAT_GOLD, MAT_SAND, MAT_WATER, MAT_FABRIC, DENSITY_MAP,
     FUZE_CONTACT, FUZE_INERTIAL_DECEL, FUZE_CRUSH, FUZE_TIME_DELAY,
     LINER_CONE, HESH_PLASTIC_HE, SUBCALIBRE_CORE, SACRIFICIAL_JACKET, THIN_WINDSCREEN
 )
@@ -839,7 +839,7 @@ def g2p_and_constitutive_kernel_cpu(
     nx, ny, nz, lx, ly, lz, dx, inv_dx, dt,
     grid_v, grid_v_t, grid_v_c, grid_v_s, grid_m_c, grid_m_s, grid_era_det,
     mat_params, mat_eos_params, mat_damage_params, spall_thresholds, jwl_params,
-    rubble_friction, mat_pyro_params
+    rubble_friction, mat_pyro_params, smoke_mode=0
 ):
     """
     Grid-to-Particle gather from Bardenhagen multi-field contact velocity grids
@@ -1243,6 +1243,12 @@ def g2p_and_constitutive_kernel_cpu(
         elif mid == MAT_SAND and p_val > 0.0:
             # Granular silica sand Mohr-Coulomb confinement resistance (caps ~45 MPa, hydrodynamic drag dominates)
             flow_stress = min(45.0e6, flow_stress + 0.35 * p_val)
+        elif mid == MAT_FABRIC:
+            # Woven burlap cloth: ultra-soft in compression (5 MPa, zero fake armor), ~45 MPa tensile tear
+            if p_val > 0.0:
+                flow_stress = min(flow_stress, 5.0e6)
+            else:
+                flow_stress = max(flow_stress, 45.0e6 * (1.0 - 0.6 * damage[p]))
 
         # Grid-convergent Sub-Grid Adiabatic Shear-Band (ASB) & Cavity-Expansion Localization:
         # On desktop MPM grids (dx ~ 5-11 mm), a slender hypervelocity rod (D ~ 30 mm) pushes a
@@ -1373,6 +1379,8 @@ def g2p_and_constitutive_kernel_cpu(
             eps_f_max = 0.06   # Fast sandbag rupture into cohesionless granular flow
         elif mid == MAT_GOLD:
             eps_f_max = 1.60   # Ultra-ductile FCC pure gold
+        elif mid == MAT_FABRIC:
+            eps_f_max = 0.35   # Woven burlap stretches briefly then rips open cleanly
         else:
             eps_f_max = 1.25   # Standard ductile metals (RHA, Steel, Al, Cu)
 
@@ -1488,7 +1496,17 @@ def g2p_and_constitutive_kernel_cpu(
             s00_new = 0.0; s11_new = 0.0; s22_new = 0.0
             s01_new = 0.0; s02_new = 0.0; s12_new = 0.0
             stress_eff[p] = 0.0
-            if j_new > 2.5:
+            if smoke_mode != 0 and j_new > 4.5:
+                # V9.2.1 Optional HE Smoke Plume Mode: late-stage atmospheric air drag,
+                # radiative/convective fireball cooling (3800 K -> 420 K), and gentle thermal buoyancy.
+                # Strictly gated to expanded gas (J > 4.5, well past the 20-45 GPa shockwave) so HESH/HE impact is untouched.
+                gas_drag = math.exp(-6500.0 * dt)
+                new_vx *= gas_drag
+                new_vy = new_vy * gas_drag + 280.0 * dt
+                new_vz *= gas_drag
+                t_cool = temp[p] - 8.5e6 * dt
+                temp[p] = 420.0 if t_cool < 420.0 else t_cool
+            elif j_new > 2.5:
                 gas_drag = math.exp(-600.0 * dt)
                 new_vx *= gas_drag
                 new_vy *= gas_drag
@@ -1643,8 +1661,8 @@ if TAICHI_CUDA_AVAILABLE:
             self.by = (self.ny + 3) // 4
             self.bz = (self.nz + 3) // 4
             self.block_active = ti.field(dtype=ti.i32, shape=(self.bx, self.by, self.bz))
-            # On-GPU Telemetry Reduction Buffers (V_pen_sum, V_pen_cnt, V_max, D_max, T_max, P_max, KE, Mom_X)
-            self.tel_stats = ti.field(dtype=ti.f32, shape=8)
+            # On-GPU Telemetry Reduction Buffers (V_pen_sum, V_pen_cnt, V_max, D_max, T_max, P_max, KE, Mom_X, E_th_kJ, E_el_kJ, Mass_kg)
+            self.tel_stats = ti.field(dtype=ti.f32, shape=11)
 
             # Constitutive lookup tables in GPU VRAM
             self.mat_params = ti.field(dtype=ti.f32, shape=(n_mats, 10))
@@ -1658,8 +1676,8 @@ if TAICHI_CUDA_AVAILABLE:
             self.proj_impacted = ti.field(dtype=ti.i32, shape=(32,))
 
         @ti.kernel
-        def reset_grid(self):
-            # V8.19 Active-Block Sparse Clear: only clears 4x4x4 blocks touched in previous substep!
+        def reset_grid(self, use_era: ti.i32, use_cap: ti.i32):
+            # V9.2.0 Active-Block Sparse Clear + Dynamic Unused-Field Skip
             for bi, bj, bk in self.block_active:
                 if self.block_active[bi, bj, bk] == 1:
                     self.block_active[bi, bj, bk] = 0
@@ -1678,12 +1696,9 @@ if TAICHI_CUDA_AVAILABLE:
                                             self.grid_m[i, j, k] = 0.0
                                             self.grid_m_t[i, j, k] = 0.0
                                             self.grid_m_c[i, j, k] = 0.0
-                                            self.grid_m_s[i, j, k] = 0.0
-                                            self.grid_m_e[i, j, k] = 0.0
                                             self.grid_m_f[i, j, k] = 0.0
                                             self.grid_psi_t[i, j, k] = 0.0
                                             self.grid_rho_c[i, j, k] = 0.0
-                                            self.grid_era_det[i, j, k] = 0
                                             self.grid_T[i, j, k] = 0.0
                                             self.grid_v[i, j, k, 0] = 0.0
                                             self.grid_v[i, j, k, 1] = 0.0
@@ -1694,15 +1709,20 @@ if TAICHI_CUDA_AVAILABLE:
                                             self.grid_v_c[i, j, k, 0] = 0.0
                                             self.grid_v_c[i, j, k, 1] = 0.0
                                             self.grid_v_c[i, j, k, 2] = 0.0
-                                            self.grid_v_s[i, j, k, 0] = 0.0
-                                            self.grid_v_s[i, j, k, 1] = 0.0
-                                            self.grid_v_s[i, j, k, 2] = 0.0
-                                            self.grid_v_e[i, j, k, 0] = 0.0
-                                            self.grid_v_e[i, j, k, 1] = 0.0
-                                            self.grid_v_e[i, j, k, 2] = 0.0
                                             self.grid_v_f[i, j, k, 0] = 0.0
                                             self.grid_v_f[i, j, k, 1] = 0.0
                                             self.grid_v_f[i, j, k, 2] = 0.0
+                                            if use_cap != 0:
+                                                self.grid_m_s[i, j, k] = 0.0
+                                                self.grid_v_s[i, j, k, 0] = 0.0
+                                                self.grid_v_s[i, j, k, 1] = 0.0
+                                                self.grid_v_s[i, j, k, 2] = 0.0
+                                            if use_era != 0:
+                                                self.grid_m_e[i, j, k] = 0.0
+                                                self.grid_era_det[i, j, k] = 0
+                                                self.grid_v_e[i, j, k, 0] = 0.0
+                                                self.grid_v_e[i, j, k, 1] = 0.0
+                                                self.grid_v_e[i, j, k, 2] = 0.0
 
         @ti.kernel
         def p2g(self, dt: ti.f32):
@@ -1901,9 +1921,9 @@ if TAICHI_CUDA_AVAILABLE:
             return vA_out, vB_out
 
         @ti.kernel
-        def grid_op(self):
+        def grid_op(self, use_era: ti.i32, use_cap: ti.i32):
             mu_cs = 0.015
-            # V8.19 Active-Block Sparse Grid Op: skips 90%+ empty air cells!
+            # V9.2.0 Active-Block Sparse Grid Op + Dynamic Unused-Field Skip
             for i, j, k in self.grid_m:
                 if self.block_active[i >> 2, j >> 2, k >> 2] == 0:
                     continue
@@ -1912,8 +1932,8 @@ if TAICHI_CUDA_AVAILABLE:
                     self.grid_T[i, j, k] = self.grid_T[i, j, k] / m_node
                     mt = self.grid_m_t[i, j, k]
                     mc = self.grid_m_c[i, j, k]
-                    ms = self.grid_m_s[i, j, k]
-                    me = self.grid_m_e[i, j, k]
+                    ms = self.grid_m_s[i, j, k] if use_cap != 0 else 0.0
+                    me = self.grid_m_e[i, j, k] if use_era != 0 else 0.0
                     mf = self.grid_m_f[i, j, k]
 
                     psi_t = ti.min(1.0, self.grid_psi_t[i, j, k] / mt) if mt > 1e-12 else 0.0
@@ -2072,20 +2092,22 @@ if TAICHI_CUDA_AVAILABLE:
                     self.grid_v_c[i, j, k, 0] = vc[0]
                     self.grid_v_c[i, j, k, 1] = vc[1]
                     self.grid_v_c[i, j, k, 2] = vc[2]
-                    self.grid_v_s[i, j, k, 0] = vs[0]
-                    self.grid_v_s[i, j, k, 1] = vs[1]
-                    self.grid_v_s[i, j, k, 2] = vs[2]
-                    self.grid_v_e[i, j, k, 0] = ve[0]
-                    self.grid_v_e[i, j, k, 1] = ve[1]
-                    self.grid_v_e[i, j, k, 2] = ve[2]
+                    if use_cap != 0:
+                        self.grid_v_s[i, j, k, 0] = vs[0]
+                        self.grid_v_s[i, j, k, 1] = vs[1]
+                        self.grid_v_s[i, j, k, 2] = vs[2]
+                    if use_era != 0:
+                        self.grid_v_e[i, j, k, 0] = ve[0]
+                        self.grid_v_e[i, j, k, 1] = ve[1]
+                        self.grid_v_e[i, j, k, 2] = ve[2]
                     self.grid_v_f[i, j, k, 0] = vf[0]
                     self.grid_v_f[i, j, k, 1] = vf[1]
                     self.grid_v_f[i, j, k, 2] = vf[2]
 
         @ti.kernel
         def compute_telemetry(self):
-            """On-GPU frame telemetry reduction (V_pen, V_max, D_max, T_max, P_max, KE, Mom_X)."""
-            for idx in range(8):
+            """On-GPU frame telemetry + energy/mass ledger (zero CPU NumPy reduction stall!)."""
+            for idx in range(11):
                 self.tel_stats[idx] = 0.0
             for p in range(self.n_particles):
                 m_p = self.mass[p]
@@ -2104,6 +2126,22 @@ if TAICHI_CUDA_AVAILABLE:
                     ti.atomic_max(self.tel_stats[5], self.pressure[p])
                     ti.atomic_add(self.tel_stats[6], 0.5 * m_p * v2)
                     ti.atomic_add(self.tel_stats[7], m_p * vx)
+                    # V9.2.0 On-GPU thermal energy (kJ), elastic strain energy (kJ) & active mass (kg)
+                    mid = self.mat_id[p]
+                    cp = self.mat_params[mid, 7]
+                    rho0 = ti.max(100.0, self.mat_params[mid, 8])
+                    G_m = ti.max(1e8, self.mat_params[mid, 9])
+                    c0 = ti.max(500.0, self.mat_eos[mid, 0])
+                    K_m = rho0 * c0 * c0
+                    vol_p = m_p / rho0
+                    p_gpa = self.pressure[p] * 1e-9
+                    s_gpa = self.stress_eff[p] * 1e-9
+                    # Compute in GPa^2 * 1e18 / Pa -> 1e15 kJ-safe scaling (no float32 overflow!)
+                    e_el_p = vol_p * ((p_gpa * p_gpa) / (2.0 * (K_m * 1e-9)) + (s_gpa * s_gpa) / (6.0 * (G_m * 1e-9))) * 1e6
+                    e_th_p = m_p * cp * ti.max(0.0, self.temp[p] - 298.0) * 1e-3
+                    ti.atomic_add(self.tel_stats[8], e_th_p)
+                    ti.atomic_add(self.tel_stats[9], e_el_p)
+                    ti.atomic_add(self.tel_stats[10], m_p)
 
         @ti.kernel
         def handle_explosives(self, dt: ti.f32):
@@ -2302,7 +2340,7 @@ if TAICHI_CUDA_AVAILABLE:
                             self.vel[i, 2] = v_ax * az + 0.15 * v_tz
 
         @ti.kernel
-        def g2p_and_constitutive(self, dt: ti.f32):
+        def g2p_and_constitutive(self, dt: ti.f32, smoke_mode: ti.i32):
             inv_dx = self.inv_dx
             dx = self.dx
             inv_dx_sq4 = 4.0 * inv_dx * inv_dx
@@ -2661,6 +2699,11 @@ if TAICHI_CUDA_AVAILABLE:
                         flow_stress = ti.min(240.0e6, flow_stress + 0.45 * p_val * (1.0 - 0.65 * self.damage[p]))
                     elif mid == MAT_SAND and p_val > 0.0:
                         flow_stress = ti.min(45.0e6, flow_stress + 0.35 * p_val)
+                    elif mid == MAT_FABRIC:
+                        if p_val > 0.0:
+                            flow_stress = ti.min(flow_stress, 5.0e6)
+                        else:
+                            flow_stress = ti.max(flow_stress, 45.0e6 * (1.0 - 0.6 * self.damage[p]))
 
                     # V8.20 1-Pass Eulerian Grid Thermal Diffusion (smooths crater-rim thermal gradients)
                     if mid != MAT_EXPLOSIVE:
@@ -2776,6 +2819,8 @@ if TAICHI_CUDA_AVAILABLE:
                         eps_f_max = 0.06
                     elif mid == MAT_GOLD:
                         eps_f_max = 1.60
+                    elif mid == MAT_FABRIC:
+                        eps_f_max = 0.35
 
                     eps_f = ti.min(eps_f_max, ti.max(0.005, eps_f))
                     if f_m_p == 8:
@@ -2870,7 +2915,16 @@ if TAICHI_CUDA_AVAILABLE:
                         s00_new = 0.0; s11_new = 0.0; s22_new = 0.0
                         s01_new = 0.0; s02_new = 0.0; s12_new = 0.0
                         self.stress_eff[p] = 0.0
-                        if j_new > 2.5:
+                        if smoke_mode != 0 and j_new > 4.5:
+                            # V9.2.1 Optional HE Smoke Plume Mode: late-stage atmospheric air drag,
+                            # radiative/convective fireball cooling (3800 K -> 420 K), and gentle thermal buoyancy.
+                            # Strictly gated to expanded gas (J > 4.5, well past the 20-45 GPa shockwave) so HESH/HE impact is untouched.
+                            gas_drag = ti.exp(-6500.0 * dt)
+                            new_vx *= gas_drag
+                            new_vy = new_vy * gas_drag + 280.0 * dt
+                            new_vz *= gas_drag
+                            self.temp[p] = ti.max(420.0, self.temp[p] - 8.5e6 * dt)
+                        elif j_new > 2.5:
                             gas_drag = ti.exp(-600.0 * dt)
                             new_vx *= gas_drag
                             new_vy *= gas_drag
@@ -2988,6 +3042,7 @@ class MPMSolver3D:
         self.num_particles = 0
         self.is_compiled = False
         self.time = 0.0
+        self.he_smoke_mode = False
 
     def add_particles(self, pos, vel, mass, mat_ids, is_fixed=None, fuze_modes=None, fuze_delays=None, is_proj=None, he_yield_scales=None):
         """Appends a new cluster of particles (plate or projectile) to the solver host buffers."""
@@ -3101,6 +3156,10 @@ class MPMSolver3D:
         proj_indices = np.where(self.is_proj > 0)[0]
         self.proj_start = int(proj_indices[0]) if len(proj_indices) > 0 else self.num_particles
         self.has_explosives = bool(np.any(self.mat_id == MAT_EXPLOSIVE) or np.any(self.fuze_mode == 4))
+        self.has_era_field = int(np.any((self.is_proj == 0) & ((self.fuze_mode & 256) != 0)))
+        self.has_cap_field = int(
+            self.has_explosives or np.any((self.is_proj > 0) & ((self.fuze_mode == 7) | (self.fuze_mode == 8)))
+        )
 
         self._compute_proj_axes()
 
@@ -3274,14 +3333,17 @@ class MPMSolver3D:
             return
 
         dt_f = float(dt)
+        smoke_flag = 1 if getattr(self, "he_smoke_mode", False) else 0
         if self.gpu_core is not None:
             # Hardware-accelerated NVIDIA CUDA execution in GPU VRAM
-            self.gpu_core.reset_grid()
+            use_era = getattr(self, "has_era_field", 1)
+            use_cap = getattr(self, "has_cap_field", 1)
+            self.gpu_core.reset_grid(use_era, use_cap)
             self.gpu_core.p2g(dt_f)
-            self.gpu_core.grid_op()
+            self.gpu_core.grid_op(use_era, use_cap)
             if getattr(self, "has_explosives", True):
                 self.gpu_core.handle_explosives(dt_f)
-            self.gpu_core.g2p_and_constitutive(dt_f)
+            self.gpu_core.g2p_and_constitutive(dt_f, smoke_flag)
             ti.sync()
         else:
             # Multi-Core CPU Numba JIT execution (Red-Black Parallel P2G + Active-BBox Grid Ops)
@@ -3327,7 +3389,7 @@ class MPMSolver3D:
                 self.nx, self.ny, self.nz, self.lx, self.ly, self.lz, self.dx, self.inv_dx, dt_f,
                 self.grid_v, self.grid_v_t, self.grid_v_c, self.grid_v_s, self.grid_m_c, self.grid_m_s, self.grid_era_det,
                 self.mat_params, self.mat_eos, self.mat_damage, self.spall, self.jwl_params,
-                self.rubble_friction, self.mat_pyro
+                self.rubble_friction, self.mat_pyro, smoke_flag
             )
 
         self.time += dt_f
@@ -3344,14 +3406,17 @@ class MPMSolver3D:
         dt_f = float(dt)
         if self.gpu_core is not None:
             run_he = getattr(self, "has_explosives", True)
+            use_era = getattr(self, "has_era_field", 1)
+            use_cap = getattr(self, "has_cap_field", 1)
+            smoke_flag = 1 if getattr(self, "he_smoke_mode", False) else 0
             gc = self.gpu_core
             for _ in range(int(n_substeps)):
-                gc.reset_grid()
+                gc.reset_grid(use_era, use_cap)
                 gc.p2g(dt_f)
-                gc.grid_op()
+                gc.grid_op(use_era, use_cap)
                 if run_he:
                     gc.handle_explosives(dt_f)
-                gc.g2p_and_constitutive(dt_f)
+                gc.g2p_and_constitutive(dt_f, smoke_flag)
             ti.sync()
             self.time += dt_f * float(n_substeps)
         else:
@@ -3363,6 +3428,7 @@ class MPMSolver3D:
         if self.gpu_core is not None:
             self.gpu_core.compute_telemetry()
             s = self.gpu_core.tel_stats.to_numpy()
+            self._last_energy_ledger = (float(s[8]), float(s[9]), float(s[10]))
             avg_pen = float(s[0] / s[1]) if s[1] > 0.5 else 0.0
             return avg_pen, float(s[2]), float(s[3]), max(298.0, float(s[4])), float(s[5]) / 1e9, float(s[6]), float(s[7])
         active = self.mass > 0.0

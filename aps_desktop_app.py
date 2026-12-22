@@ -9,12 +9,14 @@ Native dark-mode desktop suite powered by:
     Live Sparkline, VRAM Monitor, GIF/MP4 Export & Snap PNG.
 """
 
+from collections import OrderedDict
 import glob
 import json
 import os
 import re
 import subprocess
 import sys
+import threading
 import time
 from datetime import datetime
 
@@ -532,7 +534,7 @@ class APSDesktopApp(QMainWindow):
         gb_sim = QGroupBox("CUDA Hydrocode Settings")
         sim_form = QFormLayout(gb_sim)
         self.cmb_preset = QComboBox()
-        self.cmb_preset.addItems(["fast", "balanced", "hd", "ultra", "extreme"])
+        self.cmb_preset.addItems(["fast", "balanced", "hd", "ultra", "extreme", "micro", "precision"])
         self.cmb_preset.setCurrentText("balanced")
         sim_form.addRow("Resolution:", self.cmb_preset)
 
@@ -562,6 +564,15 @@ class APSDesktopApp(QMainWindow):
             "blasts don't push the whole plate backward, while keeping center steel density & free-back-face spall 100% real."
         )
         sim_form.addRow(self.chk_hull_mounted)
+
+        self.chk_he_smoke = QCheckBox("💨 HE Smoke Plume (Cooling Gas Drag)")
+        self.chk_he_smoke.setChecked(False)
+        self.chk_he_smoke.setToolTip(
+            "Adds late-stage atmospheric air drag, radiative fireball-to-smoke cooling (3500 K → 420 K), "
+            "and gentle thermal buoyancy to expanded HE gas (< 50 MPa) so smoke lingers around the crater. "
+            "Zero effect on HESH/HE shockwave or armor penetration."
+        )
+        sim_form.addRow(self.chk_he_smoke)
 
         self.pb_sim = QProgressBar()
         self.pb_sim.setValue(0)
@@ -959,6 +970,9 @@ class APSDesktopApp(QMainWindow):
         self.playing = False
         self.play_timer.stop()
         self.btn_play.setText("▶ Play")
+        # Release cached playback VBOs from GPU VRAM so Taichi CUDA gets 100% of VRAM!
+        if hasattr(self.viewport, "clear_vram_cache"):
+            self.viewport.clear_vram_cache()
         self._last_run_was_resume = bool(resume)
         self.log_dir = os.path.join(BASE_DIR, "logs_3d")
         self._send_worker_cmd({
@@ -970,6 +984,7 @@ class APSDesktopApp(QMainWindow):
             "resume": bool(resume),
             "followup": bool(followup),
             "hull_mounted": bool(self.chk_hull_mounted.isChecked()),
+            "he_smoke": bool(self.chk_he_smoke.isChecked()),
             "device": self.cmb_device.currentData() or "auto",
         })
 
@@ -993,13 +1008,80 @@ class APSDesktopApp(QMainWindow):
         else:
             self.lbl_frame_counter.setText("Frame 0000 / 0000")
 
-    def _load_single_npz_into_viewport(self, path: str, domain=None):
+    def _ensure_frame_cache(self):
+        if not hasattr(self, "_frame_cache"):
+            self._frame_cache = OrderedDict()  # path -> (mtime, pos, data, est_bytes)
+            self._frame_cache_lock = threading.Lock()
+            self._frame_cache_bytes = 0
+            self._prefetch_inflight = set()
+
+    def _cache_put_frame(self, path: str, mtime: float, pos, data: dict):
+        self._ensure_frame_cache()
+        est_b = pos.nbytes + sum(v.nbytes for v in data.values() if hasattr(v, "nbytes"))
+        # Adaptive RAM cap: when GPU OpenGL VRAM cache is active, keep system RAM lean (400 MB / 3 frames);
+        # on no-GPU CPU-only devices, allow a larger RAM cache (1.0 GB / 8 frames) for smooth scrubbing.
+        has_gl_vram = bool(getattr(self.viewport, "_gl_ready", False))
+        max_bytes = int((0.40 if has_gl_vram else 1.00) * 1024 * 1024 * 1024)
+        max_items = 3 if has_gl_vram else 8
+        with self._frame_cache_lock:
+            if path in self._frame_cache:
+                _, _, _, old_b = self._frame_cache.pop(path)
+                self._frame_cache_bytes -= old_b
+            self._frame_cache[path] = (mtime, pos, data, est_b)
+            self._frame_cache_bytes += est_b
+            while (len(self._frame_cache) > max_items or self._frame_cache_bytes > max_bytes) and len(self._frame_cache) > 1:
+                _, (_, _, _, ev_b) = self._frame_cache.popitem(last=False)
+                self._frame_cache_bytes -= ev_b
+
+    def _prefetch_path_async(self, path: str):
+        self._ensure_frame_cache()
+        if not path or not os.path.exists(path):
+            return
         try:
-            pos, data = fast_parse_vtk_3d(path)
+            mtime = os.path.getmtime(path)
+        except OSError:
+            return
+        with self._frame_cache_lock:
+            cached = self._frame_cache.get(path)
+            if (cached is not None and cached[0] == mtime) or (path in self._prefetch_inflight):
+                return
+            self._prefetch_inflight.add(path)
+
+        def _bg():
+            try:
+                pos, data = fast_parse_vtk_3d(path)
+                if pos is not None and len(pos) > 0:
+                    self._cache_put_frame(path, mtime, pos, data)
+            except Exception:
+                pass
+            finally:
+                with self._frame_cache_lock:
+                    self._prefetch_inflight.discard(path)
+
+        threading.Thread(target=_bg, daemon=True).start()
+
+    def _load_single_npz_into_viewport(self, path: str, domain=None):
+        self._ensure_frame_cache()
+        try:
+            mtime = os.path.getmtime(path)
+            fkey = f"{path}|{mtime:.3f}"
+            # Fast path 1: 0-ms GPU VRAM VBO cache hit (zero disk, zero CPU, instant 144 FPS!)
+            if hasattr(self.viewport, "try_bind_vram_frame") and self.viewport.try_bind_vram_frame(fkey):
+                return
+            pos, data = None, None
+            with self._frame_cache_lock:
+                cached = self._frame_cache.get(path)
+                if cached is not None and cached[0] == mtime:
+                    pos, data = cached[1], cached[2]
+                    self._frame_cache.move_to_end(path)
+            if pos is None:
+                pos, data = fast_parse_vtk_3d(path)
+                if pos is not None and len(pos) > 0:
+                    self._cache_put_frame(path, mtime, pos, data)
             if pos is not None and len(pos) > 0:
                 if domain is None:
                     domain = self._read_config_domain()
-                self.viewport.set_frame_data(pos, data, domain=domain)
+                self.viewport.set_frame_data(pos, data, domain=domain, frame_key=fkey)
         except Exception:
             pass
 
@@ -1039,6 +1121,9 @@ class APSDesktopApp(QMainWindow):
         self.sld_frame.blockSignals(False)
         self._load_single_npz_into_viewport(self.frame_files[idx])
         self.lbl_frame_counter.setText(f"Frame {idx:04d} / {len(self.frame_files) - 1:04d}")
+        # Silently prefetch next frame on a background thread so Play / Next feels instant!
+        if idx + 1 < len(self.frame_files):
+            self._prefetch_path_async(self.frame_files[idx + 1])
 
     def _on_slider_frame(self, val: int):
         self._load_frame_index(val, from_user=True)

@@ -246,12 +246,38 @@
     <h2>Version History</h2>
     <p class="sub">Tracked in <code>v8_simulator/CHANGELOG.md</code> following Semantic Versioning.</p>
     <div class="era-note">
-      <strong>Version Naming Note:</strong> <strong>v8.0 – v9.1.2</strong> are the full <strong>3D GPU MLS-MPM</strong> simulator (<a href="https://github.com/yatsumho1208-boop/Armor-Penetration-Sim" target="_blank">Armor-Penetration-Sim</a>). <strong>Everything below v8 (v4.x – v7.2.4)</strong> is the legacy <strong>2D SPH</strong> simulator (<a href="https://github.com/yatsumho1208-boop/Armor-Penetration-Sim-2D" target="_blank">Armor-Penetration-Sim-2D</a>).
+      <strong>Version Naming Note:</strong> <strong>v8.0 – v9.2.0</strong> are the full <strong>3D GPU MLS-MPM</strong> simulator (<a href="https://github.com/yatsumho1208-boop/Armor-Penetration-Sim" target="_blank">Armor-Penetration-Sim</a>). <strong>Everything below v8 (v4.x – v7.2.4)</strong> is the legacy <strong>2D SPH</strong> simulator (<a href="https://github.com/yatsumho1208-boop/Armor-Penetration-Sim-2D" target="_blank">Armor-Penetration-Sim-2D</a>).
     </div>
 
     <div class="release latest">
       <div class="rel-top">
-        <div class="rel-ver">v9.1.2 <span class="pill-new" style="margin-left:8px;vertical-align:middle;">Current</span></div>
+        <div class="rel-ver">v9.2.1 <span class="pill-new" style="margin-left:8px;vertical-align:middle;">Current</span></div>
+        <div class="rel-date">Dec 22, 2026</div>
+      </div>
+      <ul class="rel-list">
+        <li><strong>💨 Optional <code>💨 HE Smoke Plume (Cooling Gas Drag)</code> Mode:</strong> Pre-simulation tickbox right below <em>Hull-Mounted Rim</em> (plus <code>--he-smoke</code> CLI flag, default OFF). Strictly gated to expanded detonated gas (<code>J &gt; 4.5</code>, well past the 20–45 GPa shockwave) to add atmospheric air drag, radiative fireball cooling (<code>3,800 K &rarr; 420 K</code>), and gentle upward buoyancy without affecting HESH/HE armor damage or scab velocity.</li>
+        <li><strong>🔥 Volumetric Fire &rarr; Smoke Rendering Pass:</strong> Detonated HE gas in Material Types mode renders as depth-tested translucent radial puffs transitioning from white-orange glowing fireball (feeding HDR bloom) &rarr; fiery orange-red flame &rarr; soft top-lit dark charcoal-grey billowing smoke with capped opacity so solid steel &amp; craters remain crisp (<code>render_3d_batch.py</code> &amp; <code>gl_viewport_3d.py</code>).</li>
+        <li><strong>📏 Caliper Ruler Fix:</strong> Fixed <code>frame_viewer_3d.py</code> 2-point ruler scaling (<code>min(w, h) &times; 0.88 &times; zoom</code>) so measured armor thicknesses match 1:1.</li>
+      </ul>
+    </div>
+
+    <div class="release">
+      <div class="rel-top">
+        <div class="rel-ver">v9.2.0</div>
+        <div class="rel-date">Dec 22, 2026</div>
+      </div>
+      <ul class="rel-list">
+        <li><strong>🗜️ Next-Gen Frame Compression (−64% Disk Usage Over V9.0.1):</strong> Added <code>static_meta.npz</code> deduplication, lossless <code>uint16</code> delta + byte-shuffled positions, byte-shuffled velocity/temperature, and sqrt-quantized pressure/stress — shrinking 7.8M-particle runs by <code>2.77×</code> with 100% backwards compatibility.</li>
+        <li><strong>🧰 Safe Frame Retro-Compressor (<code>compress_runs_tool.py</code>):</strong> GUI + CLI utility to safely shrink older archived <code>runs/</code> folders with per-frame Verify-Before-Replace round-trip checks.</li>
+        <li><strong>⚡ GPU &amp; Host-I/O Speedups:</strong> Moved thermal/elastic energy &amp; mass ledger reductions onto CUDA, added lean pre-quantized async frame queuing (~3× less RAM traffic), and dynamically skip unused ERA/cap contact fields on GPU.</li>
+        <li><strong>🧵 Woven Burlap Fabric (<code>MAT_FABRIC</code>) &amp; Sandbag Outer Skin:</strong> Added tension-compression asymmetric burlap cloth (<code>650 kg/m³</code>, 5 MPa compression / 45 MPa tensile rip) automatically wrapping <code>sandbag_pillow.stl</code> so sacks tear open and spill tan silica sand on impact.</li>
+        <li><strong>🎯 New <code>micro (2.0 mm)</code> &amp; <code>precision (1.5 mm)</code> Presets + VRAM Guard:</strong> Added ultra-dense <code>2.0 mm</code> and body-armor <code>1.5 mm</code> presets with an automatic GPU VRAM pre-flight warning and a 10-frame RAM cache + background next-frame prefetcher in the Desktop App.</li>
+      </ul>
+    </div>
+
+    <div class="release">
+      <div class="rel-top">
+        <div class="rel-ver">v9.1.2</div>
         <div class="rel-date">Dec 21, 2026</div>
       </div>
       <ul class="rel-list">

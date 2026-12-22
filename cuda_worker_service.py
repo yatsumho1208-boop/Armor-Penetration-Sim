@@ -130,6 +130,7 @@ def main():
             resume=bool(item.get("resume", False)),
             followup=bool(item.get("followup", False)),
             hull_mounted=bool(item.get("hull_mounted", False)),
+            he_smoke=bool(item.get("he_smoke", False)),
             resume_frame=item.get("resume_frame", None),
         )
 

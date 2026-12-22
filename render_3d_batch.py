@@ -81,11 +81,57 @@ VISUAL_MODES = {
 }
 
 
+@nb.njit(parallel=True, fastmath=True, cache=True)
+def _decode_pos_dshuf_numba(dshuf, pmin, pscale):
+    """V9.2.1 Fused parallel unshuffle + uint16 modular cumsum + float32 dequantize (zero temp arrays!)."""
+    n = dshuf.shape[2]
+    out = np.empty((n, 3), dtype=np.float32)
+    for ax in nb.prange(3):
+        acc = np.uint16(0)
+        sc = np.float32(pscale[ax] / 65535.0)
+        mn = np.float32(pmin[ax])
+        for i in range(n):
+            lo = np.uint16(dshuf[ax, 0, i])
+            hi = np.uint16(dshuf[ax, 1, i])
+            d = np.uint16(lo | (hi << np.uint16(8)))
+            acc = np.uint16(acc + d)
+            out[i, ax] = np.float32(acc) * sc + mn
+    return out
+
+
+_STATIC_META_CACHE = {}
+
+
+def _load_static_meta_for_frame(filename: str) -> dict:
+    """Loads & caches per-run static_meta.npz (mat_id, is_proj) for V9.2.0 deduplicated frames."""
+    run_dir = os.path.dirname(os.path.abspath(filename))
+    meta_path = os.path.join(run_dir, "static_meta.npz")
+    if not os.path.exists(meta_path):
+        return {}
+    mtime = os.path.getmtime(meta_path)
+    cached = _STATIC_META_CACHE.get(meta_path)
+    if cached is not None and cached[0] == mtime:
+        return cached[1]
+    out = {}
+    try:
+        with np.load(meta_path) as md:
+            if "mat_id" in md.files:
+                out["mat_id"] = np.asarray(md["mat_id"], dtype=np.int32)
+            if "is_proj" in md.files:
+                out["is_proj"] = np.asarray(md["is_proj"], dtype=np.int32)
+        if len(_STATIC_META_CACHE) > 8:
+            _STATIC_META_CACHE.clear()
+        _STATIC_META_CACHE[meta_path] = (mtime, out)
+    except Exception:
+        pass
+    return out
+
+
 def fast_parse_vtk_3d(filename, needed_keys=None):
     """
     Universal multi-format 3D particle state loader.
-    Seamlessly parses ultra-compressed binary archives (.npz / .v8z),
-    gzip-compressed VTK (.vtk.gz), or legacy ASCII PolyData (.vtk).
+    Seamlessly parses V9.2.0 deduplicated static_meta.npz + frame_XXXX.npz archives,
+    legacy .npz / .v8z archives, gzip-compressed VTK (.vtk.gz), or legacy ASCII PolyData (.vtk).
     When `needed_keys` is provided (e.g. {'mat_id'} for GIF export), skips
     decompressing unused 30-100 MB arrays for a 2.5-3x speedup on 2-3M particle frames.
     """
@@ -93,7 +139,13 @@ def fast_parse_vtk_3d(filename, needed_keys=None):
         try:
             with np.load(filename) as data:
                 files_set = set(data.files)
-                if "pos_u16" in files_set and "pos_bounds" in files_set:
+                if "pos_dshuf" in files_set and "pos_bounds" in files_set:
+                    bounds = np.asarray(data["pos_bounds"], dtype=np.float32)
+                    pmin = np.ascontiguousarray(bounds[0], dtype=np.float32)
+                    pscale = np.ascontiguousarray(np.maximum(1e-6, bounds[1] - pmin), dtype=np.float32)
+                    dshuf = np.ascontiguousarray(data["pos_dshuf"], dtype=np.uint8)  # (3, 2, N)
+                    pos_arr = _decode_pos_dshuf_numba(dshuf, pmin, pscale)
+                elif "pos_u16" in files_set and "pos_bounds" in files_set:
                     bounds = np.asarray(data["pos_bounds"], dtype=np.float32)
                     pmin = bounds[0]
                     pscale = np.maximum(1e-6, bounds[1] - pmin)
@@ -103,17 +155,34 @@ def fast_parse_vtk_3d(filename, needed_keys=None):
                 data_dict = {}
                 _key_alias = {
                     "vel": "velocity",
+                    "vel_shuf": "velocity",
                     "damage_u8": "damage",
                     "pressure_gpa": "pressure",
+                    "pressure_sqi8": "pressure",
                     "stress_gpa": "stress_eff",
+                    "stress_squ8": "stress_eff",
+                    "temp_shuf": "temperature",
                 }
                 for key in data.files:
-                    if key in ("pos", "pos_u16", "pos_bounds"):
+                    if key in ("pos", "pos_u16", "pos_dshuf", "pos_bounds"):
                         continue
                     norm_key = _key_alias.get(key, key)
                     if needed_keys is not None and norm_key not in needed_keys:
                         continue
-                    if norm_key == "velocity":
+                    if key == "vel_shuf":
+                        vsh = np.asarray(data[key], dtype=np.uint8)  # (3, 2, N)
+                        v_T = np.ascontiguousarray(vsh.transpose(0, 2, 1)).view(np.float16).reshape(3, -1)
+                        data_dict["velocity"] = v_T.T.astype(np.float32)
+                    elif key == "temp_shuf":
+                        tsh = np.asarray(data[key], dtype=np.uint8)  # (2, N)
+                        data_dict["temperature"] = np.ascontiguousarray(tsh.T).view(np.float16).reshape(-1).astype(np.float32)
+                    elif key == "pressure_sqi8":
+                        pq = np.asarray(data[key], dtype=np.float32) * 0.1
+                        data_dict["pressure"] = (np.sign(pq) * (pq * pq) * 1.0e9).astype(np.float32)
+                    elif key == "stress_squ8":
+                        sq = np.asarray(data[key], dtype=np.float32) * 0.05
+                        data_dict["stress_eff"] = ((sq * sq) * 1.0e9).astype(np.float32)
+                    elif norm_key == "velocity":
                         data_dict["velocity"] = np.asarray(data[key], dtype=np.float32)
                     elif norm_key == "mat_id":
                         data_dict["mat_id"] = np.asarray(data[key], dtype=np.int32)
@@ -125,6 +194,16 @@ def fast_parse_vtk_3d(filename, needed_keys=None):
                         data_dict[norm_key] = np.asarray(data[key], dtype=np.float32) * 1.0e9
                     else:
                         data_dict[norm_key] = np.asarray(data[key], dtype=np.float32)
+                # V9.2.0 Static metadata fallback for deduplicated mat_id / is_proj
+                need_mat = ("mat_id" not in data_dict) and (needed_keys is None or "mat_id" in needed_keys)
+                need_proj = ("is_proj" not in data_dict) and (needed_keys is None or "is_proj" in needed_keys)
+                if need_mat or need_proj:
+                    smeta = _load_static_meta_for_frame(filename)
+                    n_p = len(pos_arr)
+                    if need_mat and "mat_id" in smeta and len(smeta["mat_id"]) == n_p:
+                        data_dict["mat_id"] = smeta["mat_id"]
+                    if need_proj and "is_proj" in smeta and len(smeta["is_proj"]) == n_p:
+                        data_dict["is_proj"] = smeta["is_proj"]
                 return pos_arr, data_dict
         except Exception:
             pass
@@ -720,6 +799,11 @@ def render_screen_space_smooth_surface_numba(
         for p in range(n):
             cy = sy[p]
             dp = dmg_vals[p]
+            mp = mat_ids[p]
+            # V9.2.1: Detonated HE gas (mat_id=3, damage>0.85) is rendered in the volumetric
+            # translucent Fire -> Smoke post-pass (Pass 6a) so it never hides solid steel/craters.
+            if apply_phys_fx == 1 and mp == 3 and dp > 0.85:
+                continue
             sp = speed_vals[p] if p < n_spd else 0.0
             is_pr = 1 if (p < n_proj and is_proj_arr[p] > 0) else 0
             is_broken = int(is_broken_arr[p])
@@ -750,7 +834,6 @@ def render_screen_space_smooth_surface_numba(
             rc = float(colors_rgb[p, 0])
             gc = float(colors_rgb[p, 1])
             bc = float(colors_rgb[p, 2])
-            mp = mat_ids[p]
             tp = temp_vals[p]
             wxp = world_pos[p, 0]
             wyp = world_pos[p, 1]
@@ -1181,7 +1264,7 @@ def render_screen_space_smooth_surface_numba(
             dmg_c = min(1.0, max(0.0, dmg_buf[py, px])) if apply_phys_fx == 1 else 0.0
             is_water = (m_c == 22)
             is_gold = (m_c == 20)
-            is_mineral = (m_c == 19 or m_c == 21)
+            is_mineral = (m_c == 19 or m_c == 21 or m_c == 23)
             is_matte = (m_c == 8 or m_c == 10 or m_c == 3 or m_c == 6 or is_mineral)
             if is_water:
                 metallic = 0.14
@@ -1362,7 +1445,132 @@ def render_screen_space_smooth_surface_numba(
                 img_arr[py, px, 2] = b_avg
                 img_arr[py, px, 3] = 255
 
-    # Pass 6a: Quarter-Res Separable Gaussian Thermal Bloom Halo
+    # Pass 6a: Volumetric Translucent Fire -> Smoke Cloud for Detonated HE Gas (V9.2.1)
+    # Zero overhead when no detonated MAT_EXPLOSIVE particles are present (e.g. AP/APFSDS runs).
+    if apply_phys_fx == 1:
+        has_det_gas = 0
+        for p in range(n):
+            if mat_ids[p] == 3 and dmg_vals[p] > 0.85:
+                has_det_gas = 1
+                break
+        if has_det_gas == 1:
+            smk_w = np.zeros((height, width), dtype=np.float32)
+            smk_r = np.zeros((height, width), dtype=np.float32)
+            smk_g = np.zeros((height, width), dtype=np.float32)
+            smk_b = np.zeros((height, width), dtype=np.float32)
+            smk_hot = np.zeros((height, width), dtype=np.float32)
+            rad_s_base = max(4, min(26, int(float(radius) * 2.4)))
+            z_bias_s = depth_scale_world * 0.65
+            smoke_base_r = 62.0 if light_mode == 1 else 46.0
+            smoke_base_g = 67.0 if light_mode == 1 else 50.0
+            smoke_base_b = 74.0 if light_mode == 1 else 56.0
+
+            for tid in nb.prange(num_bands):
+                b_y0 = tid * band_h
+                b_y1 = min(height, b_y0 + band_h)
+                if b_y0 >= height:
+                    continue
+                for p in range(n):
+                    if mat_ids[p] != 3 or dmg_vals[p] <= 0.85:
+                        continue
+                    tp = temp_vals[p]
+                    # Cool expanded smoke puffs billow slightly wider than compact fireball core
+                    rad_s = rad_s_base + (3 if tp < 1300.0 else 0)
+                    cy = sy[p]
+                    if cy + rad_s < b_y0 or cy - rad_s >= b_y1:
+                        continue
+                    cx = sx[p]
+                    cz = d_val[p]
+                    r_s_sq = float(rad_s * rad_s)
+                    inv_rs2 = 1.0 / max(1.0, r_s_sq)
+                    inv_rs = 1.0 / max(1.0, float(rad_s))
+
+                    # Temperature-driven Fire -> Ember -> Dark Charcoal Smoke color ramp
+                    hot_f = 0.0
+                    if tp >= 2200.0:
+                        f_hi = min(1.0, (tp - 2200.0) / 1300.0)
+                        pr = 255.0
+                        pg = 205.0 + 48.0 * f_hi
+                        pb = 88.0 + 145.0 * f_hi
+                        hot_f = 0.65 + 0.35 * f_hi
+                        puff_op = 0.11
+                    elif tp >= 1200.0:
+                        f_md = (tp - 1200.0) / 1000.0
+                        pr = 215.0 + 40.0 * f_md
+                        pg = 78.0 + 127.0 * f_md
+                        pb = 24.0 + 64.0 * f_md
+                        hot_f = 0.15 + 0.50 * f_md
+                        puff_op = 0.095
+                    elif tp >= 680.0:
+                        f_lo = (tp - 680.0) / 520.0
+                        pr = smoke_base_r + (215.0 - smoke_base_r) * f_lo * f_lo
+                        pg = smoke_base_g + (78.0 - smoke_base_g) * f_lo * f_lo
+                        pb = smoke_base_b + (24.0 - smoke_base_b) * f_lo * f_lo
+                        hot_f = 0.15 * f_lo * f_lo
+                        puff_op = 0.115
+                    else:
+                        pr = smoke_base_r
+                        pg = smoke_base_g
+                        pb = smoke_base_b
+                        hot_f = 0.0
+                        puff_op = 0.125
+
+                    y_min = max(b_y0, cy - rad_s)
+                    y_max = min(b_y1 - 1, cy + rad_s)
+                    x_min = max(0, cx - rad_s)
+                    x_max = min(width - 1, cx + rad_s)
+
+                    for py in range(y_min, y_max + 1):
+                        dy = py - cy
+                        dy_sq = dy * dy
+                        # Soft top-lit volumetric puff shading (brighter top, darker underside)
+                        shade = 1.0 - 0.18 * (float(dy) * inv_rs) * (1.0 - hot_f)
+                        sr_p = pr * shade
+                        sg_p = pg * shade
+                        sb_p = pb * shade
+                        for px in range(x_min, x_max + 1):
+                            dx = px - cx
+                            d2 = float(dx * dx + dy_sq)
+                            if d2 <= r_s_sq:
+                                # Depth-test against solid armor & spall
+                                if mask_buf[py, px] == 1 and cz < z_buf[py, px] - z_bias_s:
+                                    continue
+                                q = 1.0 - d2 * inv_rs2
+                                w_p = puff_op * q * q
+                                smk_w[py, px] += w_p
+                                smk_r[py, px] += sr_p * w_p
+                                smk_g[py, px] += sg_p * w_p
+                                smk_b[py, px] += sb_p * w_p
+                                smk_hot[py, px] += hot_f * w_p
+
+            # Beer-Lambert optical-depth composite with capped opacity so solid armor stays readable
+            for py in nb.prange(height):
+                for px in range(width):
+                    tw = smk_w[py, px]
+                    if tw > 0.002:
+                        inv_tw = 1.0 / tw
+                        cr = smk_r[py, px] * inv_tw
+                        cg = smk_g[py, px] * inv_tw
+                        cb = smk_b[py, px] * inv_tw
+                        ch = smk_hot[py, px] * inv_tw
+                        max_a = 0.76 + 0.16 * ch
+                        alpha = min(max_a, 1.0 - math.exp(-tw))
+                        inv_a = 1.0 - alpha
+                        img_arr[py, px, 0] = min(255, max(0, int(float(img_arr[py, px, 0]) * inv_a + cr * alpha)))
+                        img_arr[py, px, 1] = min(255, max(0, int(float(img_arr[py, px, 1]) * inv_a + cg * alpha)))
+                        img_arr[py, px, 2] = min(255, max(0, int(float(img_arr[py, px, 2]) * inv_a + cb * alpha)))
+                        # Feed hot fireball regions into quarter-res bloom buffer (cool smoke does not bloom)
+                        if cinema_fx == 1 and ch > 0.35:
+                            by = int(py) // 4
+                            bx = int(px) // 4
+                            if by < bh and bx < bw:
+                                g_b = (ch - 0.35) * alpha * 2.2
+                                if g_b > bloom_r[by, bx]:
+                                    bloom_r[by, bx] = g_b
+                                    bloom_g[by, bx] = g_b * (0.45 + 0.45 * ch)
+                                    bloom_b[by, bx] = g_b * (0.12 + 0.55 * ch * ch)
+
+    # Pass 6b: Quarter-Res Separable Gaussian Thermal Bloom Halo
     if cinema_fx == 1 and apply_phys_fx == 1:
         br_t = np.zeros((bh, bw), dtype=np.float32)
         bg_t = np.zeros((bh, bw), dtype=np.float32)
@@ -1432,6 +1640,8 @@ def render_screen_space_smooth_surface_numba(
     # Pass 6b: Velocity-Stretched Incandescent Spall Spark Streaks (high-speed fractured fragments)
     if cinema_fx == 1 and apply_phys_fx == 1 and speed_vals.shape[0] == n:
         for p in range(n):
+            if mat_ids[p] == 3:
+                continue
             spd = speed_vals[p]
             if spd > 380.0 and dmg_vals[p] > 0.80 and temp_vals[p] > 750.0:
                 cx = sx[p]

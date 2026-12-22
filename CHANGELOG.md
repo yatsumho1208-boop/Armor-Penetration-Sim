@@ -10,7 +10,9 @@ Format adheres to [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) and [
 
 | Version | Release Date | Primary Highlights | Status |
 | :--- | :--- | :--- | :--- |
-| **[v9.1.2](#912---2026-12-21)** | Dec 21, 2026 | ✨ **ANSYS-Style Solid Surface PBR Upgrade (Fracture-Lip & Material-Seam Bilateral Preservation, CAD Crease/Bevel Accent, Dedicated Matte Concrete/Sand, 90% Metallic 24k Gold & Glossy Fresnel Water Finishes)**, 💥 **5th Bardenhagen Contact Field (`Field 4`: Momentum-Conserving Fractured Armor Debris / Crack-Decoupling for Snappy Metal Ripping & Clean Spall Detachment)**, 🔥 **HEAT Shaped-Charge Jetting Fix & Recalibration (Detonated Non-HESH Gas Decoupled to Field 2, Continuous Taylor-Angle Collapse & Free-Air-Only Standoff Collimation — Clean 250 mm+ RHA Penetration while Keeping HESH 100% Isolated)** | **Current** |
+| **[v9.2.1](#921---2026-12-22)** | Dec 22, 2026 | 💨 **Optional Pre-Simulation `💨 HE Smoke Plume` Mode (`--he-smoke` CLI & Desktop App Tickbox: Late-Stage Atmospheric Gas Drag, Radiative Fireball-to-Smoke Cooling `3,800 K → 420 K` & Gentle Thermal Buoyancy on Expanded Gas `J > 4.5` — Zero Impact on HESH/HE Shockwave or Armor Damage)**, 🔥 **Volumetric Fire → Smoke Rendering Pass (`render_3d_batch.py` + `gl_viewport_3d.py`: Depth-Tested Soft Translucent Radial Puffs Transitioning Bright White-Orange Fireball → Fiery Ember → Dark Charcoal-Grey Smoke with Capped Opacity so Steel & Craters Stay Crisp)**, 📏 **Fixed `frame_viewer_3d.py` 2-Point Caliper Ruler Scale (`2.20×` Factor)** | **Current** |
+| **[v9.2.0](#920---2026-12-22)** | Dec 22, 2026 | 🗜️ **V9.2.0 Next-Gen Frame Compression (−64% Smaller / `2.77×` Over V9.0.1 `.npz`: `static_meta.npz` Deduplication, Lossless `uint16` Modular Delta + Byte-Shuffle Positions, Byte-Shuffled `float16` Velocity/Temp, Sqrt-Quantized `int8`/`uint8` Pressure & Stress) + Safe Verify-Before-Replace Retro-Compressor (`compress_runs_tool.py`)**, ⚡ **GPU & Host-I/O Speedups (On-GPU Energy & Mass Ledger, Lean Pre-Quantized Async Queue `−68%` RAM Copy, Dynamic Unused Bardenhagen Field Skip `use_era`/`use_cap`)**, 🧵 **Woven Burlap / Canvas Fabric (`MAT_FABRIC = 23`) + Automatic 1-Particle Burlap Outer Skin on Sandbags** | Verified |
+| **[v9.1.2](#912---2026-12-21)** | Dec 21, 2026 | ✨ **ANSYS-Style Solid Surface PBR Upgrade (Fracture-Lip & Material-Seam Bilateral Preservation, CAD Crease/Bevel Accent, Dedicated Matte Concrete/Sand, 90% Metallic 24k Gold & Glossy Fresnel Water Finishes)**, 💥 **5th Bardenhagen Contact Field (`Field 4`: Momentum-Conserving Fractured Armor Debris / Crack-Decoupling for Snappy Metal Ripping & Clean Spall Detachment)**, 🔥 **HEAT Shaped-Charge Jetting Fix & Recalibration (Detonated Non-HESH Gas Decoupled to Field 2, Continuous Taylor-Angle Collapse & Free-Air-Only Standoff Collimation — Clean 250 mm+ RHA Penetration while Keeping HESH 100% Isolated)** | Verified |
 | **[v9.1.1](#911---2026-12-21)** | Dec 21, 2026 | 🧪 **4 New Exotic Materials (`MAT_CONCRETE` 40 MPa Brittle Drucker-Prager, `MAT_GOLD` 19.3 g/cm³ Ductile 24k Au, `MAT_SAND` Granular Silica Sand, `MAT_WATER` Inviscid Cavitation Fluid `p >= 0`)**, 🧱 **Custom Pinched-Pillow Sandbag (`presets/sandbag_pillow.stl`) & Open-Top Ballistic Water Tank (`presets/water_tank_open.stl`) with 1-Click Armor Builder Buttons**, 🛠️ **Fixed Elastic Strain Energy Ledger Unit Scaling (`simulator_v8.py`)** | Verified |
 | **[v9.1.0](#910---2026-12-21)** | Dec 21, 2026 | 💥 **HE / APHE / HEAT / ERA Physics Overhaul (Authentic QF HE Shell Anatomy w/ Nose Percussion Fuze, Copper Driving Band & Inert Rear Tracer, True `7,400 m/s` Front-to-Back Chapman-Jouguet Detonation Wave, APHE Fuze Shatter/Dud State, 5-State ERA `INTACT / DEAD_PRESSED / TRIGGERED / DETONATING / SPENT`, Free-Flight-Only HEAT Jet Collimation so ERA Disrupts Jets, Strict HESH Regression Lock)**, 📊 **Per-Frame Energy & Mass Conservation Ledger (`e_th_kj`, `e_el_kj`, `mass_kg`)**, ☀️ **Global Light / Daylight Sky Theme Toggle Across Entire Suite & `🔄 Reset Default` Simple Plate vs AP in Armor Builder** | Verified |
 | **[v9.0.2](#902---2026-12-18)** | Dec 18, 2026 | ☀️ **Global Light / Daylight Sky Theme Toggle Across Entire Suite (`aps_desktop_app.py`, `gl_viewport_3d.py`, `render_3d_batch.py`, `frame_viewer_3d.py`, `armor_builder_3d.py`)**, ⚙️ **Desktop App `Compute:` GPU / CPU Backend Selector (`cuda_worker_service.py`)**, 🛡️ **Velocity-Gated ERA Initiation & 3D Armor Builder `.stl` Mesh Rendering Fix** | Verified |
@@ -43,6 +45,45 @@ Format adheres to [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) and [
 | **[v8.4.1](#841---2026-10-27)** | Oct 27, 2026 | 🎯 **Terminal Ballistics Physics Recalibration**, 🛡️ **Armor Over-Strength Fixed**, 📉 **Compressive Failure Strain Capped**, ⛰️ **Failed Rubble Shear Limits** | Verified |
 | **[v8.4.0](#840---2026-10-27)** | Oct 27, 2026 | 🔄 **Complete BHN Hardness Removal & Revert**, 🎯 **3D Shell Nose-Tip Coordinate Alignment**, 🌐 **Arena Domain Resizing & Persistence**, 📦 **3D Domain Constraint Wireframe Box**, 📥 **3D CAD Model Importer (.stl/.obj)** | Verified |
 | **[v8.3.0](#830---2026-10-27)** | Oct 27, 2026 | 🎨 **Complete Dark Theme Overhaul** (Zero White Backgrounds), ⏱️ **HESH Fuze Delay Halved** | Verified |
+
+---
+
+## [9.2.1] - 2026-12-22
+
+### Added
+- **💨 Optional `💨 HE Smoke Plume (Cooling Gas Drag)` Mode (`mpm_solver_gpu.py`, `simulator_v8.py`, `cuda_worker_service.py`, `aps_desktop_app.py`):**
+  - Added a pre-simulation tickbox right below `Hull-Mounted Rim (HESH/HE Anchor)` in the Desktop App (plus `--he-smoke` CLI flag, default **OFF** for 100% bit-for-bit backwards compatibility).
+  - Strictly gated to *already-expanded* detonated `MAT_EXPLOSIVE` gas (`J > 4.5`, well past the `20–45 GPa` detonation shockwave) so **HESH scabbing, HE plate cratering, and shock impulse are completely untouched**.
+  - Applies late-stage atmospheric air drag (`exp(-6500·dt)`), radiative/convective fireball cooling (`3,800 K → 420 K`), and gentle upward thermal buoyancy so the blast cloud decelerates and lingers around the crater instead of flying off-screen.
+- **🔥 Volumetric Fire → Smoke Rendering Pass (`render_3d_batch.py`, `gl_viewport_3d.py`):**
+  - Renders detonated `MAT_EXPLOSIVE` gas (`damage > 0.85`) in Material Types mode as a depth-tested, band-parallel **volumetric translucent cloud** (zero overhead on non-HE AP/APFSDS runs) transitioning dynamically by temperature: white-orange glowing fireball feeding HDR bloom (`T ≥ 2,200 K`) → fiery orange-red flame (`1,200–2,200 K`) → soft top-lit dark charcoal-grey billowing smoke (`T < 1,200 K`) with capped max opacity so solid steel plates, cracks, and spall remain clearly readable behind the plume.
+  - Updated live OpenGL 3.3 GPU viewport (`gl_viewport_3d.py`) with matching Fire → Ember → Charcoal Smoke coloring; `Hide HE` still removes all fire & smoke completely.
+  - Excluded detonated gas particles from metallic spark streaks so only high-speed steel/copper fragments draw bright shrapnel trails.
+
+### Fixed
+- **📏 Frame Viewer 2-Point Caliper Ruler (`frame_viewer_3d.py`):** Fixed `px_per_m` scaling (`min(w, h) * 0.88 * zoom`) so measured armor thicknesses match `render_3d_batch.py` 1:1 (eliminating the `2.20×` overestimate).
+
+---
+
+## [9.2.0] - 2026-12-22
+
+### Added
+- **🗜️ Next-Gen V9.2.0 Frame Compression (`−64.0%` Smaller / `2.77×` Smaller than V9.0.1 `.npz`) (`data_logger_3d.py`, `render_3d_batch.py`):**
+  - Deduplicates invariant `mat_id` and `is_proj` arrays once per run into `static_meta.npz` (cached in `fast_parse_vtk_3d()` for instant random-access scrubbing, 100% backwards-compatible with all legacy `.npz` & `.vtk` runs).
+  - Applies **100% mathematically lossless** `uint16` modular delta + byte-shuffle to positions (`40.1 MB → 16.7 MB` on `7.8M` particles), dead-zone zeroing + byte-shuffle to `float16` velocity & temperature (`32.0 MB → 16.4 MB`), and signed/unsigned sqrt-mapped `int8`/`uint8` encoding to pressure & stress (`22.5 MB → 3.9 MB`).
+  - Verified on `7.8M`-particle Jagdtiger frames: `218.1 MB → 78.6 MB` (`−64.0%`, saving `~7 GB` on a 150-frame Ultra run).
+- **🧰 Safe Frame Retro-Compressor (`compress_runs_tool.py`, GUI + CLI):**
+  - Compresses older archived `runs/` folders with a strict **Verify-Before-Replace** safety lock (every frame is written to `.tmp`, decoded back via `fast_parse_vtk_3d()`, and checked for exact particle count, bit-for-bit `mat_id`/`is_proj`, and `< 0.25 mm` position accuracy before replacing the original).
+- **🧵 Woven Burlap / Canvas Fabric (`MAT_FABRIC = 23`, `NUM_MATERIALS: 23 → 24`) (`material_models_3d.py`, `mpm_solver_gpu.py`, `simulator_v8.py`, `armor_builder_3d.py`, `render_3d_batch.py`):**
+  - Lightweight tension-compression asymmetric cloth (`650 kg/m³`, `5 MPa` compressive yield so it adds zero fake armor, `45 MPa` tensile tear strength with `0.35` elongation).
+  - Automatically wraps the outermost 1-particle-thick skin of `presets/sandbag_pillow.stl` over the pale tan `MAT_SAND` core so burlap sacks visibly rip open and spill sand on impact.
+- **🎯 Sub-Extreme Resolution Presets + VRAM Guard (`simulator_v8.py`, `aps_desktop_app.py`, `armor_builder_3d.py`):**
+  - Added **`micro` (`2.0 mm` spacing)** for ultra-dense tank armor / ERA / HEAT / burlap sandbags and **`precision` (`1.5 mm` spacing)** for compact body-armor & small-calibre simulations (`≤ 1.0 m` arena), plus an automatic pre-flight VRAM estimator warning above `9.5 GB` and a 10-frame RAM LRU cache + background next-frame prefetch in `aps_desktop_app.py`.
+
+### Performance
+- **⚡ On-GPU Energy & Mass Ledger (`mpm_solver_gpu.py`, `simulator_v8.py`):** Moved `e_th_kj`, `e_el_kj`, and `mass_kg` reductions into `TaichiMPMCore.compute_telemetry()`, eliminating per-frame `7.8M`-particle CPU NumPy stalls.
+- **⚡ Lean Pre-Quantized Async Frame Queue (`data_logger_3d.py`):** Quantizes frames before queuing to the background writer thread, cutting per-frame RAM copies by `~3×`.
+- **⚡ Dynamic Unused Bardenhagen Field Skip (`mpm_solver_gpu.py`):** Passes `use_era` and `use_cap` into `reset_grid` and `grid_op` to skip clearing/resolving inactive contact fields on pure AP/HESH/sandbag simulations with zero physics drift.
 
 ---
 

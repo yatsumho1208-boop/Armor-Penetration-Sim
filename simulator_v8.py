@@ -23,7 +23,7 @@ from material_models_3d import (
     MAT_RHA, MAT_TUNGSTEN, MAT_AL, MAT_EXPLOSIVE, MAT_SOFT_STEEL, MAT_COPPER,
     MAT_FUZE, MAT_DU, MAT_CERAMIC, MAT_PROJECTILE_STEEL, MAT_RUBBER, MAT_TITANIUM,
     MAT_FHA, MAT_WC, MAT_KEVLAR, MAT_AL_FOAM, MAT_TEXTOLITE, MAT_CHA, MAT_HHS,
-    MAT_CONCRETE, MAT_GOLD, MAT_SAND, MAT_WATER, MAT_COMPOSITE, DENSITY_MAP,
+    MAT_CONCRETE, MAT_GOLD, MAT_SAND, MAT_WATER, MAT_FABRIC, MAT_COMPOSITE, DENSITY_MAP,
     SHELL_AP, SHELL_HE, SHELL_APHE, SHELL_APC, SHELL_APCBC, SHELL_APCR,
     SHELL_APFSDS, SHELL_HEAT, SHELL_HESH, SHELL_CUSTOM, SHELL_APCR_HOLLOW,
     SHELL_APHECBC, SHELL_HVAP, SHELL_NAME_MAP, get_default_fuze_delay, compute_apfsds_geometry,
@@ -34,7 +34,7 @@ from material_models_3d import (
 )
 from data_logger_3d import DataLogger3D
 
-__version__ = "9.1.0"
+__version__ = "9.2.0"
 
 
 # ---------------------------------------------------------------------------
@@ -89,7 +89,7 @@ def _compute_hull_rim_flags(local_y, local_z, half_h: float, half_w: float, mat_
     w = np.maximum(ey, ez)
     flags = np.rint(w * 100.0).astype(np.int32)
     if mat_arr is not None:
-        flags[(mat_arr == MAT_EXPLOSIVE) | (mat_arr == MAT_WATER) | (mat_arr == MAT_SAND)] = 0
+        flags[(mat_arr == MAT_EXPLOSIVE) | (mat_arr == MAT_WATER) | (mat_arr == MAT_SAND) | (mat_arr == MAT_FABRIC)] = 0
     return flags
 
 
@@ -307,8 +307,9 @@ def create_3d_armor_plate(solver, plate_dict, spacing, target_pos=(0.9, 0.5, 0.4
                                     int(round(float(world_pt[1]) / spacing)),
                                     int(round(float(world_pt[2]) / spacing))
                                 )
+                                pt_mat = MAT_FABRIC if ("sandbag" in mesh_base and m_id == MAT_SAND and id_step == 0) else m_id
                                 if key not in vox_set:
-                                    vox_set[key] = (world_pt, m_id)
+                                    vox_set[key] = (world_pt, pt_mat)
 
         for key, (wpt, m_id) in vox_set.items():
             positions.append(wpt)
@@ -1544,8 +1545,9 @@ def main():
     parser = argparse.ArgumentParser(description="APS Terminal Ballistics Lab V9.0 - 3D GPU Hydrocode")
     parser.add_argument("--device", type=str, default="auto", choices=["auto", "cuda", "cpu"],
                         help="Compute backend: auto, cuda (GPU), or cpu")
-    parser.add_argument("--preset", type=str, default=None, choices=["fast", "balanced", "hd", "ultra", "extreme"],
-                        help="Resolution preset: fast (12mm), balanced (8mm), hd (5mm), ultra (3.5mm), extreme (2.5mm)")
+    parser.add_argument("--preset", type=str, default=None,
+                        choices=["fast", "balanced", "hd", "ultra", "extreme", "micro", "precision"],
+                        help="Resolution preset: fast (12mm), balanced (8mm), hd (5mm), ultra (3.5mm), extreme (2.5mm), micro (2.0mm), precision (1.5mm body armor)")
     parser.add_argument("--frames", type=int, default=50, help="Number of output simulation frames")
     parser.add_argument("--substeps", type=int, default=20, help="MPM CFL substeps per frame")
     parser.add_argument("--dt", type=float, default=2e-5, help="Time per frame in seconds (default 20 µs)")
@@ -1562,6 +1564,8 @@ def main():
                         help="V8.24 Multi-Hit: keep damaged armor from latest frame and fire a fresh projectile from config")
     parser.add_argument("--hull-mounted", action="store_true",
                         help="Enable gradual hull-impedance rim anchoring on outer plate edges (prevents free-floating drift under HESH/HE blast without faking mass)")
+    parser.add_argument("--he-smoke", action="store_true",
+                        help="Enable late-stage HE smoke plume physics (atmospheric drag, fireball-to-smoke cooling, gentle buoyancy on expanded <50 MPa gas)")
     parser.add_argument("--resume-frame", type=int, default=None,
                         help="Optional specific frame number in --log-dir to resume from")
 
@@ -1614,7 +1618,9 @@ def run_simulation(args, frame_callback=None, cancel_check=None):
         "balanced": 0.008,   # 8 mm: ~50k particles (Great speed/fidelity balance)
         "hd": 0.005,         # 5 mm: ~200k particles (Sharp fracture lines & shear bands)
         "ultra": 0.0035,     # 3.5 mm: ~550k particles (Research-grade micro-spall & jet)
-        "extreme": 0.0025    # 2.5 mm: ~1.5M particles (Highest density scientific hydrocode)
+        "extreme": 0.0025,   # 2.5 mm: ~1.5-8M particles (High-density tank hydrocode)
+        "micro": 0.0020,     # 2.0 mm: ~2x extreme density (ERA, HEAT liners, burlap sandbags, 12GB GPU)
+        "precision": 0.0015  # 1.5 mm: Sub-2mm body armor & small-calibre precision (use compact <=1.0m arena!)
     }
 
     preset_choice = args.preset
@@ -1742,6 +1748,9 @@ def run_simulation(args, frame_callback=None, cancel_check=None):
             print(f"[SUB-CALIBRE GRID] Tightened Eulerian grid_dx to {grid_dx*1000:.1f} mm for sub-calibre core resolution.")
 
     solver = MPMSolver3D(domain_size=(lx, ly, lz), grid_res=grid_dx, device=args.device)
+    solver.he_smoke_mode = bool(getattr(args, "he_smoke", False))
+    if solver.he_smoke_mode:
+        print("[HE SMOKE] Late-stage atmospheric gas drag, cooling (3500 K -> 420 K) & thermal buoyancy ENABLED.")
 
     # Initialize data logger
     logger = DataLogger3D(log_dir=args.log_dir)
@@ -1913,6 +1922,13 @@ def run_simulation(args, frame_callback=None, cancel_check=None):
                 print(f"[ROUND] Spawned projectile '{prj.get('name', 'Shell')}' ({n_pr:,} particles)")
 
         print(f"[INIT] Total 3D Simulation Particles: {solver.num_particles:,}")
+        # V9.2.0 Pre-Flight VRAM Guard (prevents silent CUDA OOM on 1.5mm/2.0mm oversized arenas)
+        est_grid_cells = solver.nx * solver.ny * solver.nz
+        est_vram_gb = (est_grid_cells * 116.0 + solver.num_particles * 168.0) / (1024.0 ** 3)
+        if est_vram_gb > 9.5:
+            print(f"[VRAM WARN] Estimated GPU VRAM: ~{est_vram_gb:.2f} GB ({est_grid_cells/1e6:.1f}M grid cells, {solver.num_particles/1e6:.2f}M pts).")
+            if est_vram_gb > 11.2:
+                print("[VRAM WARN] Exceeds typical 12 GB GPU budget! For 'precision (1.5mm)', shrink Arena Domain to <= 1.0 x 0.6 x 0.6 m.")
 
         # Compile solver buffers (defer GPU upload if we are about to overwrite with frame log)
         do_upload = not (args.resume and resume_target_frame is not None)
@@ -2077,28 +2093,30 @@ def run_simulation(args, frame_callback=None, cancel_check=None):
                 solver.save_checkpoint(ckpt_path, frame_idx=f_idx, spacing=effective_spacing)
 
             sim_t_us = f_idx * args.dt * 1e6
-            # V9.1.0 Per-Frame Energy & Mass Conservation Ledger (zero substep FPS overhead)
+            # V9.2.0 On-GPU Energy & Mass Conservation Ledger (zero 7.8M-particle CPU NumPy stall!)
             e_th_kj, e_el_kj, mass_active_kg = 0.0, 0.0, 0.0
-            try:
-                m_arr = solver.mass if not solver.use_gpu else solver.gpu_core.mass.to_numpy()
-                active_m = m_arr > 0.0
-                mass_active_kg = float(np.sum(m_arr[active_m]))
-                if mass_active_kg > 0.0:
-                    mids_a = np.clip(p_data["mat_id"][active_m], 0, len(MAT_PARAMS) - 1)
-                    cp_a = MAT_PARAMS[mids_a, 7]
-                    dT_a = np.maximum(0.0, p_data["temperature"][active_m] - 298.0)
-                    e_th_kj = float(np.sum(m_arr[active_m] * cp_a * dT_a)) / 1000.0
-                    # Elastic strain energy: V * (P^2 / 2K + sigma_eff^2 / 6G)
-                    rho_a = np.maximum(100.0, MAT_PARAMS[mids_a, 8])
-                    vol_a = m_arr[active_m] / rho_a
-                    c0_a = np.maximum(500.0, MAT_EOS_PARAMS[mids_a, 0])
-                    K_a = rho_a * (c0_a * c0_a)
-                    G_a = np.maximum(1e8, MAT_PARAMS[mids_a, 9])
-                    p_pa = p_data["pressure"][active_m].astype(np.float64)
-                    s_pa = p_data["stress_eff"][active_m].astype(np.float64)
-                    e_el_kj = float(np.sum(vol_a * ((p_pa * p_pa) / (2.0 * K_a) + (s_pa * s_pa) / (6.0 * G_a)))) / 1000.0
-            except Exception:
-                pass
+            if getattr(solver, "_last_energy_ledger", None) is not None and solver.use_gpu:
+                e_th_kj, e_el_kj, mass_active_kg = solver._last_energy_ledger
+            else:
+                try:
+                    m_arr = solver.mass
+                    active_m = m_arr > 0.0
+                    mass_active_kg = float(np.sum(m_arr[active_m]))
+                    if mass_active_kg > 0.0:
+                        mids_a = np.clip(p_data["mat_id"][active_m], 0, len(MAT_PARAMS) - 1)
+                        cp_a = MAT_PARAMS[mids_a, 7]
+                        dT_a = np.maximum(0.0, p_data["temperature"][active_m] - 298.0)
+                        e_th_kj = float(np.sum(m_arr[active_m] * cp_a * dT_a)) / 1000.0
+                        rho_a = np.maximum(100.0, MAT_PARAMS[mids_a, 8])
+                        vol_a = m_arr[active_m] / rho_a
+                        c0_a = np.maximum(500.0, MAT_EOS_PARAMS[mids_a, 0])
+                        K_a = rho_a * (c0_a * c0_a)
+                        G_a = np.maximum(1e8, MAT_PARAMS[mids_a, 9])
+                        p_pa = p_data["pressure"][active_m].astype(np.float64)
+                        s_pa = p_data["stress_eff"][active_m].astype(np.float64)
+                        e_el_kj = float(np.sum(vol_a * ((p_pa * p_pa) / (2.0 * K_a) + (s_pa * s_pa) / (6.0 * G_a)))) / 1000.0
+                except Exception:
+                    pass
             tel_fp.write(f"{f_idx},{sim_t_us:.2f},{avg_pen_v:.2f},{max_v:.2f},{max_dmg:.4f},{max_temp:.1f},{max_p:.3f},{ke_j/1000.0:.3f},{mom_x:.3f},{frame_substeps},{f_time:.4f},{e_th_kj:.3f},{e_el_kj:.3f},{mass_active_kg:.4f}\n")
             tel_fp.flush()
 

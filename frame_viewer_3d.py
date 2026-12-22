@@ -988,24 +988,42 @@ class FrameViewer3DApp:
             self.temporal_interp = bool(self.var_temporal_interp.get())
         self.load_frame(self.current_frame_idx)
 
+    def _needed_keys_for_view(self):
+        """Returns the minimal set of .npz arrays needed for the current visual mode (~2x faster loads!)."""
+        mode = getattr(self, "visual_mode", "mat_id")
+        keys = {"mat_id", "damage", "is_proj"}
+        if mode == "velocity" or getattr(self, "cinema_fx", False):
+            keys.add("velocity")
+        if mode in ("temp", "temperature") or getattr(self, "cinema_fx", False):
+            keys.add("temperature")
+        if mode == "pressure":
+            keys.add("pressure")
+        if mode in ("stress", "stress_eff"):
+            keys.add("stress_eff")
+        return keys
+
     def _get_parsed_frame(self, idx):
         fpath = self.files[idx]
+        need = self._needed_keys_for_view()
         with self._lock:
             parsed = self.parsed_cache.get(idx)
-        if not parsed:
-            pos, data = fast_parse_vtk_3d(fpath)
-            n_pts = max(1, len(pos))
-            self._last_particle_count = n_pts
-            # RAM-budgeted cache (~750 MB max): holds 120 frames for 100k pts, or 5-6 frames for 2.5M pts
-            est_bytes = n_pts * 48
-            max_parsed = max(3, min(120, int(750_000_000 // max(1, est_bytes))))
-            with self._lock:
-                while len(self.parsed_cache) >= max_parsed:
-                    self.parsed_cache.pop(next(iter(self.parsed_cache)))
-                self.parsed_cache[idx] = (pos, data)
-        else:
+        # Re-read only if cache miss OR user switched to a colormap needing an unloaded array
+        if parsed is not None:
             pos, data = parsed
-            self._last_particle_count = len(pos)
+            missing = [k for k in need if k not in data]
+            if not missing:
+                self._last_particle_count = len(pos)
+                return pos, data
+        pos, data = fast_parse_vtk_3d(fpath, needed_keys=need)
+        n_pts = max(1, len(pos))
+        self._last_particle_count = n_pts
+        # RAM-budgeted cache (~900 MB max): holds 120 frames for 100k pts, or 4-6 frames for 7.8M pts
+        est_bytes = n_pts * (12 + 4 * len(data))
+        max_parsed = max(3, min(120, int(900_000_000 // max(1, est_bytes))))
+        with self._lock:
+            while len(self.parsed_cache) >= max_parsed:
+                self.parsed_cache.pop(next(iter(self.parsed_cache)))
+            self.parsed_cache[idx] = (pos, data)
         return pos, data
 
     def _get_drag_subsample(self):
@@ -1221,8 +1239,8 @@ class FrameViewer3DApp:
             dr = ImageDraw.Draw(pil_img)
             w_cur, h_cur = pil_img.size
             if self.ruler_pts:
-                max_dom = max(float(self.domain_size[0]), float(self.domain_size[1]), float(self.domain_size[2]))
-                px_per_m = (min(w_cur, h_cur) * 0.72 * max(0.20, min(6.0, float(self.zoom)))) / max(1e-6, max_dom)
+                # Match render_3d_batch.py exact orthographic projection scale (px per meter)
+                px_per_m = min(w_cur, h_cur) * 0.88 * max(0.15, min(10.0, float(self.zoom)))
                 for (rx, ry) in self.ruler_pts:
                     dr.ellipse([rx - 5, ry - 5, rx + 5, ry + 5], outline=(0, 229, 255), fill=(255, 213, 79), width=2)
                 if len(self.ruler_pts) >= 2:
