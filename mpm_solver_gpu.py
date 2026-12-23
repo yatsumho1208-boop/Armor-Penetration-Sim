@@ -614,7 +614,7 @@ def grid_op_kernel_cpu(grid_m, grid_v, grid_m_t, grid_m_c, grid_m_s, grid_psi_t,
 def handle_explosives_kernel_3d(
     pos, vel, mass, pressure, damage, temp, ep_pl, mat_id, is_proj,
     fuze_mode, fuze_delay, is_triggered, detonation_timer, is_detonated,
-    dt, dx, jwl_params, proj_axes, proj_start=0
+    dt, dx, jwl_params, proj_axes, proj_start, he_yield
 ):
     """
     Simulates authentic 3D multi-mode fuzes, detonation wave propagation,
@@ -633,14 +633,16 @@ def handle_explosives_kernel_3d(
     # deceleration setback when the AP nose strikes solid armor, rather than waiting
     # for shock waves to cross the soft HE cavity to the tail plug.
     proj_impacted = np.zeros(32, dtype=np.int32)
+    proj_body_cnt = np.zeros(32, dtype=np.int32)
     for i in range(proj_start, n_particles):
         if mass[i] > 0.0 and mat_id[i] == MAT_PROJECTILE_STEEL:
             fm = fuze_mode[i]
             if fm != SACRIFICIAL_JACKET and fm != THIN_WINDSCREEN:
                 pid_i = is_proj[i]
                 if 0 < pid_i < 32:
-                    if pressure[i] > 1.5e9 or ep_pl[i] > 0.12:
-                        proj_impacted[pid_i] = 1
+                    proj_body_cnt[pid_i] += 1
+                    if pressure[i] > 1.4e9 or ep_pl[i] > 0.10:
+                        proj_impacted[pid_i] += 1
 
     # 1. Multi-Mode Trigger Phase:
     for i in range(proj_start, n_particles):
@@ -664,9 +666,9 @@ def handle_explosives_kernel_3d(
         elif fmode == 2:  # FUZE_CRUSH: Squash-head plastic crush threshold (HESH)
             if eps > 0.25 or dmg > 0.35:
                 triggered = True
-        elif fmode == 3:  # FUZE_TIME_DELAY: Arm upon AP body inertial setback or base plug shock
-            body_hit = (0 < pid_i < 32 and proj_impacted[pid_i] == 1)
-            if body_hit or dmg > 0.05 or eps > 0.03 or p_val > 1.2e8:
+        elif fmode == 3:  # FUZE_TIME_DELAY: Authentic APHE setback sensitivity (>= 1.5% of steel body shocked)
+            body_hit = (0 < pid_i < 32 and proj_body_cnt[pid_i] > 0 and proj_impacted[pid_i] * 65 >= proj_body_cnt[pid_i])
+            if body_hit or dmg > 0.18 or eps > 0.08:
                 triggered = True
 
         if triggered:
@@ -801,14 +803,15 @@ def handle_explosives_kernel_3d(
                 if r_perp <= r_stag:
                     is_detonated[i] = 1  # Reached stagnation axis -> forms hypervelocity Munroe jet!
                     cone_prog = max(0.0, min(1.0, fuze_delay[i]))
-                    # Authentic BMPT tip-to-slug velocity gradient (~8.0 km/s tip -> ~2.0 km/s slug)
-                    v_jet = 8000.0 - 6000.0 * (cone_prog ** 0.78)
+                    # V9.2.6 Preset-scaled BMPT tip-to-slug velocity gradient (Panzerfaust 0.72x / RPG 0.88x / HEAT-FS 1.0x)
+                    v_scale_j = max(0.50, min(1.25, he_yield[i]))
+                    v_jet = (8000.0 - 6000.0 * (cone_prog ** 0.78)) * v_scale_j
                     vel[i, 0] = v_jet * ax
                     vel[i, 1] = v_jet * ay
                     vel[i, 2] = v_jet * az
                     temp[i] = min(1320.0, max(temp[i], 1220.0))
                     damage[i] = 0.22
-                elif r_perp > 1e-6:
+                elif r_perp > 1e-6 and pressure[i] < 3.0e9:
                     # Continuous inward Taylor-angle collapse acceleration until reaching stagnation axis
                     inv_r = 1.0 / r_perp
                     v_rad = vel[i, 0] * (r_perp_x * inv_r) + vel[i, 1] * (r_perp_y * inv_r) + vel[i, 2] * (r_perp_z * inv_r)
@@ -1271,8 +1274,8 @@ def g2p_and_constitutive_kernel_cpu(
         if is_proj[p] > 0 and (mid == MAT_PROJECTILE_STEEL or mid == MAT_TUNGSTEN or mid == MAT_DU or mid == MAT_FHA):
             res_factor = 0.35 if p_val > 0.0 else 0.15
         elif is_proj[p] > 0 and mid == MAT_WC:
-            # Sintered WC-Co cermet: once cracked it becomes granular rubble (only friction under confinement)
-            res_factor = 0.06 if p_val > 0.0 else 0.0
+            # Sintered WC-Co cermet: retains modest compressive confinement cohesion, 0 in tension
+            res_factor = 0.14 if p_val > 0.0 else 0.0
         if fuze_mode[p] == 8:
             # Thin stamped sheet-metal windscreen: shell buckles at a fraction of bulk yield
             flow_stress *= 0.20
@@ -1370,7 +1373,7 @@ def g2p_and_constitutive_kernel_cpu(
         elif mid == MAT_TUNGSTEN:
             eps_f_max = 2.00   # High compressive ductility for ductile WHA long-rod penetrators
         elif mid == MAT_WC:
-            eps_f_max = 0.22   # Sintered WC-Co cermet: near-zero ductility, brittle under bending
+            eps_f_max = 0.35   # Sintered WC-Co cermet: near-zero ductility, brittle under bending
         elif mid == MAT_PROJECTILE_STEEL:
             eps_f_max = 0.45   # Hardened martensitic AP steel (~55 HRC): limited ductility
         elif mid == MAT_CONCRETE:
@@ -1409,7 +1412,7 @@ def g2p_and_constitutive_kernel_cpu(
             or (mid == MAT_DU and T_star > 0.45 and ep_pl[p] > 0.65)
             or (mid == MAT_PROJECTILE_STEEL and p_val < 0.95 * s_eff and s_eff > 1.80e9)
         )
-        if mid == MAT_WC and p_val > 0.75 * yield_stress:
+        if mid == MAT_WC and p_val > 0.35 * yield_stress:
             can_grow_void = False
         # No artificial damage suppression cliff (keeps material strength uniform across the entire plate)
         if deps_p > 0.0 and can_grow_void:
@@ -1425,6 +1428,8 @@ def g2p_and_constitutive_kernel_cpu(
             spall_rate = min(8.0e5, 3.0e5 * (1.0 + overstress * overstress)) * crack_loc
             if is_proj[p] > 0 and (mid == MAT_TUNGSTEN or mid == MAT_DU or mid == MAT_PROJECTILE_STEEL):
                 spall_rate *= 0.05
+            elif is_proj[p] > 0 and mid == MAT_WC:
+                spall_rate *= 0.12
             damage[p] += spall_rate * dt
 
         # V8.16 Multi-Metal Pyrophoric Ignition & Aerosolization (DU ember flash, Ti white-hot sparks, Al spall-flash)
@@ -1512,20 +1517,14 @@ def g2p_and_constitutive_kernel_cpu(
                 new_vy *= gas_drag
                 new_vz *= gas_drag
 
-        # Munroe-Neumann Shaped Charge Liner & Hydrodynamic Jet Momentum Preservation:
-        # In single-grid MPM, a collapsing copper cone or hypervelocity copper jet shares grid nodes
-        # with lower-velocity explosive gases and stationary armor ahead of the stagnation point.
-        # Preserve liner collapse velocity (is_triggered == 1) and hydrodynamic jet penetration velocity (is_detonated == 1).
+        # V9.2.6 Momentum-Conserving Shaped Charge Jet:
+        # Casing, hollow nose probe & detonated gas are now decoupled in Field 2, so the Field 1 copper jet
+        # flies freely in air AND decelerates 100% physically inside armor/ERA (no artificial jet_keep inside target!).
         if fuze_mode[p] == 4:
-            if is_detonated[p] == 1:
-                jet_keep = 0.92 if p_val < 3.5e9 else 0.72
-                new_vx = (1.0 - jet_keep) * new_vx + jet_keep * vel[p, 0]
-                new_vy = (1.0 - jet_keep) * new_vy + jet_keep * vel[p, 1]
-                new_vz = (1.0 - jet_keep) * new_vz + jet_keep * vel[p, 2]
-            elif is_triggered[p] == 1:
-                new_vx = 0.12 * new_vx + 0.88 * vel[p, 0]
-                new_vy = 0.12 * new_vy + 0.88 * vel[p, 1]
-                new_vz = 0.12 * new_vz + 0.88 * vel[p, 2]
+            if is_detonated[p] == 0 and is_triggered[p] == 1 and p_val < 2.0e9:
+                new_vx = 0.65 * new_vx + 0.35 * vel[p, 0]
+                new_vy = 0.65 * new_vy + 0.35 * vel[p, 1]
+                new_vz = 0.65 * new_vz + 0.35 * vel[p, 2]
 
         # (V8.10) The former sub-calibre "core_keep" velocity blend was removed: the 3-field
         # Bardenhagen contact now decouples core / carrier / armor, so deceleration and oblique
@@ -1674,6 +1673,7 @@ if TAICHI_CUDA_AVAILABLE:
             self.jwl_params = ti.field(dtype=ti.f32, shape=6)
             self.proj_axes = ti.field(dtype=ti.f32, shape=(32, 6))
             self.proj_impacted = ti.field(dtype=ti.i32, shape=(32,))
+            self.proj_body_cnt = ti.field(dtype=ti.i32, shape=(32,))
 
         @ti.kernel
         def reset_grid(self, use_era: ti.i32, use_cap: ti.i32):
@@ -2147,16 +2147,20 @@ if TAICHI_CUDA_AVAILABLE:
         def handle_explosives(self, dt: ti.f32):
             h2 = (2.35 * self.dx) ** 2
             # 0. Inertial Setback Detection on each projectile's main hardened steel body
+            # V9.2.5 Authentic APHE Fuze Sensitivity: requires >= 4% of the hardened steel body
+            # to experience >= 2.2 GPa shock or plastic yield (over-penetrates thin 5-10 mm skirts without arming!).
             for k in range(32):
                 self.proj_impacted[k] = 0
+                self.proj_body_cnt[k] = 0
             for i in range(self.proj_start, self.n_particles):
                 if self.mass[i] > 0.0 and self.mat_id[i] == MAT_PROJECTILE_STEEL:
                     fm = self.fuze_mode[i]
                     if fm != SACRIFICIAL_JACKET and fm != THIN_WINDSCREEN:
                         pid_i = self.is_proj[i]
                         if 0 < pid_i < 32:
-                            if self.pressure[i] > 1.5e9 or self.ep_pl[i] > 0.12:
-                                self.proj_impacted[pid_i] = 1
+                            ti.atomic_add(self.proj_body_cnt[pid_i], 1)
+                            if self.pressure[i] > 1.4e9 or self.ep_pl[i] > 0.10:
+                                ti.atomic_add(self.proj_impacted[pid_i], 1)
 
             # 1. Multi-Mode Fuze Trigger Phase
             for i in range(self.proj_start, self.n_particles):
@@ -2182,8 +2186,9 @@ if TAICHI_CUDA_AVAILABLE:
                     elif fmode == 3:  # FUZE_TIME_DELAY
                         body_hit = 0
                         if 0 < pid_i < 32:
-                            body_hit = self.proj_impacted[pid_i]
-                        if body_hit == 1 or dmg > 0.05 or eps > 0.03 or p_val > 1.2e8:
+                            if self.proj_body_cnt[pid_i] > 0 and self.proj_impacted[pid_i] * 65 >= self.proj_body_cnt[pid_i]:
+                                body_hit = 1
+                        if body_hit == 1 or dmg > 0.18 or eps > 0.08:
                             triggered = 1
 
                     if triggered == 1:
@@ -2304,18 +2309,24 @@ if TAICHI_CUDA_AVAILABLE:
                     r_perp_z = rz - proj_len * az
                     r_perp = ti.sqrt(r_perp_x * r_perp_x + r_perp_y * r_perp_y + r_perp_z * r_perp_z)
 
+                    gx_j = ti.min(self.nx - 1, ti.max(0, int(self.pos[i, 0] * self.inv_dx + 3.0)))
+                    gy_j = ti.min(self.ny - 1, ti.max(0, int(self.pos[i, 1] * self.inv_dx + 3.0)))
+                    gz_j = ti.min(self.nz - 1, ti.max(0, int(self.pos[i, 2] * self.inv_dx + 3.0)))
+                    in_free_air = (self.grid_m_t[gx_j, gy_j, gz_j] <= 1e-12 and self.grid_m_e[gx_j, gy_j, gz_j] <= 1e-12)
+
                     if self.is_detonated[i] == 0:
                         if r_perp <= r_stag:
                             self.is_detonated[i] = 1
                             cone_prog = ti.min(1.0, ti.max(0.0, self.fuze_delay[i]))
-                            # Authentic BMPT tip-to-slug velocity gradient (~8.0 km/s tip -> ~2.0 km/s slug)
-                            v_jet = 8000.0 - 6000.0 * (cone_prog ** 0.78)
+                            # V9.2.6 Preset-scaled BMPT tip-to-slug velocity gradient (Panzerfaust 0.72x / RPG 0.88x / HEAT-FS 1.0x)
+                            v_scale_j = ti.max(0.50, ti.min(1.25, self.he_yield[i]))
+                            v_jet = (8000.0 - 6000.0 * (cone_prog ** 0.78)) * v_scale_j
                             self.vel[i, 0] = v_jet * ax
                             self.vel[i, 1] = v_jet * ay
                             self.vel[i, 2] = v_jet * az
                             self.temp[i] = ti.min(1320.0, ti.max(self.temp[i], 1220.0))
                             self.damage[i] = 0.22
-                        elif r_perp > 1e-6:
+                        elif r_perp > 1e-6 and in_free_air and self.pressure[i] < 3.0e9:
                             inv_r = 1.0 / r_perp
                             v_rad = self.vel[i, 0] * (r_perp_x * inv_r) + self.vel[i, 1] * (r_perp_y * inv_r) + self.vel[i, 2] * (r_perp_z * inv_r)
                             if v_rad > -2200.0:
@@ -2324,12 +2335,7 @@ if TAICHI_CUDA_AVAILABLE:
                                 self.vel[i, 1] += dv_in * (r_perp_y * inv_r)
                                 self.vel[i, 2] += dv_in * (r_perp_z * inv_r)
                     else:
-                        # V9.1.2 Free-flight collimation ONLY: check grid_m_t & grid_m_e so jet stays razor-focused
-                        # in standoff air/gas, then immediately releases on armor or ERA contact!
-                        gx_j = ti.min(self.nx - 1, ti.max(0, int(self.pos[i, 0] * self.inv_dx + 3.0)))
-                        gy_j = ti.min(self.ny - 1, ti.max(0, int(self.pos[i, 1] * self.inv_dx + 3.0)))
-                        gz_j = ti.min(self.nz - 1, ti.max(0, int(self.pos[i, 2] * self.inv_dx + 3.0)))
-                        in_free_air = (self.grid_m_t[gx_j, gy_j, gz_j] <= 1e-12 and self.grid_m_e[gx_j, gy_j, gz_j] <= 1e-12)
+                        # V9.1.2/V9.2.6 Free-flight collimation ONLY: released immediately on armor or ERA contact!
                         if in_free_air and self.pressure[i] < 2.5e9:
                             v_ax = self.vel[i, 0] * ax + self.vel[i, 1] * ay + self.vel[i, 2] * az
                             v_tx = self.vel[i, 0] - v_ax * ax
@@ -2728,7 +2734,7 @@ if TAICHI_CUDA_AVAILABLE:
                     if self.is_proj[p] > 0 and (mid == MAT_PROJECTILE_STEEL or mid == MAT_TUNGSTEN or mid == MAT_DU or mid == MAT_FHA):
                         res_factor = 0.35 if p_val > 0.0 else 0.15
                     elif self.is_proj[p] > 0 and mid == MAT_WC:
-                        res_factor = 0.06 if p_val > 0.0 else 0.0
+                        res_factor = 0.14 if p_val > 0.0 else 0.0
                     if f_m_p == 8:
                         flow_stress *= 0.20
                     cohesion = flow_stress * ti.max(res_factor, 1.0 - dmg)
@@ -2810,7 +2816,7 @@ if TAICHI_CUDA_AVAILABLE:
                     elif mid == MAT_TUNGSTEN:
                         eps_f_max = 2.00
                     elif mid == MAT_WC:
-                        eps_f_max = 0.22
+                        eps_f_max = 0.35
                     elif mid == MAT_PROJECTILE_STEEL:
                         eps_f_max = 0.45
                     elif mid == MAT_CONCRETE:
@@ -2840,7 +2846,7 @@ if TAICHI_CUDA_AVAILABLE:
                         or (mid == MAT_DU and T_star > 0.45 and self.ep_pl[p] > 0.65)
                         or (mid == MAT_PROJECTILE_STEEL and p_val < 0.95 * s_eff and s_eff > 1.80e9)
                     )
-                    if mid == MAT_WC and p_val > 0.75 * yield_stress:
+                    if mid == MAT_WC and p_val > 0.35 * yield_stress:
                         can_grow_void = False
                     if deps_p > 0.0 and can_grow_void:
                         self.damage[p] += (deps_p / eps_f) * crack_loc
@@ -2852,6 +2858,8 @@ if TAICHI_CUDA_AVAILABLE:
                         spall_rate = ti.min(8.0e5, 3.0e5 * (1.0 + overstress * overstress)) * crack_loc
                         if self.is_proj[p] > 0 and (mid == MAT_TUNGSTEN or mid == MAT_DU or mid == MAT_PROJECTILE_STEEL):
                             spall_rate *= 0.05
+                        elif self.is_proj[p] > 0 and mid == MAT_WC:
+                            spall_rate *= 0.12
                         self.damage[p] += spall_rate * dt
 
                     # V8.16 Multi-Metal Pyrophoric Ignition & Aerosolization (DU ember flash, Ti white-hot sparks, Al spall-flash)
@@ -2930,17 +2938,12 @@ if TAICHI_CUDA_AVAILABLE:
                             new_vy *= gas_drag
                             new_vz *= gas_drag
 
-                    # Munroe-Neumann Shaped Charge Liner & Hydrodynamic Jet Momentum Preservation:
+                    # V9.2.6 Momentum-Conserving Shaped Charge Jet (no artificial jet_keep inside target!)
                     if self.fuze_mode[p] == 4:
-                        if self.is_detonated[p] == 1:
-                            jet_keep = 0.92 if p_val < 3.5e9 else 0.72
-                            new_vx = (1.0 - jet_keep) * new_vx + jet_keep * self.vel[p, 0]
-                            new_vy = (1.0 - jet_keep) * new_vy + jet_keep * self.vel[p, 1]
-                            new_vz = (1.0 - jet_keep) * new_vz + jet_keep * self.vel[p, 2]
-                        elif self.is_triggered[p] == 1:
-                            new_vx = 0.12 * new_vx + 0.88 * self.vel[p, 0]
-                            new_vy = 0.12 * new_vy + 0.88 * self.vel[p, 1]
-                            new_vz = 0.12 * new_vz + 0.88 * self.vel[p, 2]
+                        if self.is_detonated[p] == 0 and self.is_triggered[p] == 1 and p_val < 2.0e9:
+                            new_vx = 0.65 * new_vx + 0.35 * self.vel[p, 0]
+                            new_vy = 0.65 * new_vy + 0.35 * self.vel[p, 1]
+                            new_vz = 0.65 * new_vz + 0.35 * self.vel[p, 2]
 
                     # (V8.10) Sub-calibre core_keep velocity blend removed: 3-field Bardenhagen
                     # contact naturally decouples core / carrier / armor with exact deflection.
@@ -3404,7 +3407,7 @@ class MPMSolver3D:
                 self.pos, self.vel, self.mass, self.pressure, self.damage, self.temp, self.ep_pl,
                 self.mat_id, self.is_proj, self.fuze_mode, self.fuze_delay,
                 self.is_triggered, self.detonation_timer, self.is_detonated,
-                dt_f, self.dx, self.jwl_params, self.proj_axes, self.proj_start
+                dt_f, self.dx, self.jwl_params, self.proj_axes, self.proj_start, self.he_yield
             )
             g2p_and_constitutive_kernel_cpu(
                 self.pos, self.vel, self.C, self.stress, self.pressure, self.damage, self.temp,

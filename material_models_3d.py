@@ -622,7 +622,7 @@ MAT_PARAMS = np.array([
     [15e6,    30e6, 0.40, 0.050, 1.00, 298.0,  550.0, 1800.0, 1100.0, 0.05e9], # 10: Rubber / NERA
     [1050e6, 750e6, 0.35, 0.015, 1.00, 298.0, 1941.0, 526.0,  4430.0,  44e9],  # 11: Titanium Alloy
     [2000e6, 500e6, 0.15, 0.010, 1.00, 298.0, 1780.0, 452.0,  7850.0,  83e9],  # 12: FHA 650 HB Case
-    [2850e6, 550e6, 0.10, 0.012, 1.00, 298.0, 3140.0, 210.0, 14800.0, 240e9],  # 13: Sintered Tungsten Carbide (WC-8%Co)
+    [2850e6, 550e6, 0.10, 0.012, 1.00, 298.0, 3140.0, 210.0, 14800.0, 185e9],  # 13: Sintered Tungsten Carbide (WC-8%Co, CFL-safe dynamic G)
     [320e6,  420e6, 0.45, 0.040, 1.00, 298.0,  773.0, 1420.0, 1440.0,  12e9],  # 14: Kevlar 29 Aramid Spall Liner (high tensile arrest)
     [ 18e6,   45e6, 0.50, 0.020, 1.00, 298.0,  933.0,  900.0,  520.0, 2.2e9],  # 15: Aluminum Foam Blast Damper (crushable cellular plateau)
     [240e6,  310e6, 0.35, 0.025, 1.00, 298.0,  680.0, 1150.0, 1850.0, 8.5e9],  # 16: Textolite STEF Fiberglass Composite
@@ -680,7 +680,7 @@ MAT_SPALL_STRENGTH = np.array([
     0.08e9,  # 10: Rubber
     1.7e9,   # 11: Titanium
     1.1e9,   # 12: FHA Case
-    0.85e9,  # 13: Sintered Tungsten Carbide (WC-Co: low tensile/bending fracture strength!)
+    1.35e9,  # 13: Sintered Tungsten Carbide (WC-Co: survives flat axial shock, shatters on steep oblique bending!)
     2.60e9,  # 14: Kevlar Aramid Spall Liner (ultra-high tensile fiber arrest catches rear spall!)
     0.12e9,  # 15: Aluminum Foam Blast Damper (sacrificial cellular tear)
     0.65e9,  # 16: Textolite STEF Fiberglass Composite (delaminates to disperse shock)
@@ -709,7 +709,7 @@ MAT_DAMAGE_PARAMS = np.array([
     [0.50,  2.00, -0.50, 0.020, 1.00],  # 10: Rubber
     [0.05,  1.10, -0.90, 0.003, 0.50],  # 11: Titanium
     [0.01,  0.60, -1.20, 0.001, 0.40],  # 12: FHA Case (Brittle case fracture)
-    [0.01,  0.14, -1.80, 0.001, 0.20],  # 13: Tungsten Carbide (WC-Co cermet: brittle under bending/shear)
+    [0.02,  0.28, -1.50, 0.001, 0.20],  # 13: Tungsten Carbide (WC-Co cermet: intact under compression, brittle under bending/tension)
     [0.35,  1.80, -0.60, 0.015, 0.80],  # 14: Kevlar Aramid Spall Liner (high-elongation fibrous catch)
     [0.65,  1.50, -0.40, 0.010, 0.50],  # 15: Aluminum Foam Blast Damper (high compaction before tear)
     [0.12,  0.85, -0.90, 0.010, 0.60],  # 16: Textolite STEF Fiberglass Composite

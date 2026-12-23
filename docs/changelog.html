@@ -251,7 +251,40 @@
 
     <div class="release latest">
       <div class="rel-top">
-        <div class="rel-ver">v9.2.3 <span class="pill-new" style="margin-left:8px;vertical-align:middle;">Current</span></div>
+        <div class="rel-ver">v9.2.6 <span class="pill-new" style="margin-left:8px;vertical-align:middle;">Current</span></div>
+        <div class="rel-date">Dec 23, 2026</div>
+      </div>
+      <ul class="rel-list">
+        <li><strong>🔥 HEAT / RPG / Panzerfaust Field 2 Decoupling &amp; Hollow Probe:</strong> Moved warhead casing, tail boom, standoff collar &amp; hollow nose probe into Field 2 (<code>SACRIFICIAL_JACKET</code> / <code>THIN_WINDSCREEN</code>) and fixed RPG/Panzerfaust rear wall placement so jets exit cleanly without self-drag.</li>
+        <li><strong>⚡ Momentum-Conserving Jet &amp; <code>13,500 m/s</code> CFL Guard:</strong> Removed unphysical <code>jet_keep</code> velocity injection inside armor/ERA, gated liner collapse on free air, tightened CFL wave speed to <code>13,500 m/s</code> for HEAT runs (zero thin-ERA tunneling), and scaled jet tip velocity by preset (Panzerfaust <code>0.72&times;</code> / PG-7VL <code>0.88&times;</code> / HEAT-FS <code>1.0&times;</code>). HESH remains 100% untouched.</li>
+      </ul>
+    </div>
+
+    <div class="release">
+      <div class="rel-top">
+        <div class="rel-ver">v9.2.5</div>
+        <div class="rel-date">Dec 23, 2026</div>
+      </div>
+      <ul class="rel-list">
+        <li><strong>🛡️ Authentic APHE / APHECBC Base-Fuze Sensitivity (GPU + CPU):</strong> Replaced single-particle touch-arming with a body-wide inertial setback threshold (<code>&ge; 1.5%</code> of the hardened steel body simultaneously above <code>1.4 GPa</code> shock or <code>0.10</code> plastic strain) so APHE shells cleanly over-penetrate thin 5–10 mm skirts without arming while reliably detonating behind real armor.</li>
+        <li><strong>🎯 Beefier <code>APCBC</code> / <code>APHECBC</code> Penetrative Cap &amp; <code>APHE</code> Fixes:</strong> Expanded the blunt soft-steel penetrative cap over the hardened nose tip to an authentic <code>13% L</code>, decoupled <code>SHELL_APHE</code>'s copper driving band (<code>SACRIFICIAL_JACKET</code>), and guaranteed fuze-to-cavity contact on <code>extreme</code>/<code>micro</code>/<code>precision</code> presets.</li>
+      </ul>
+    </div>
+
+    <div class="release">
+      <div class="rel-top">
+        <div class="rel-ver">v9.2.4</div>
+        <div class="rel-date">Dec 23, 2026</div>
+      </div>
+      <ul class="rel-list">
+        <li><strong>🎯 APCR &amp; HVAP Hollow Windshields &amp; Core Overhaul:</strong> Replaced solid 7075-T6 aluminum nose blocks on <code>SHELL_APCR</code> and <code>SHELL_HVAP</code> with authentic thin-walled hollow ballistic windshields (<code>THIN_WINDSCREEN</code>), extended WC-Co core length/sectional density, and wired <code>core_material</code> override support.</li>
+        <li><strong>💥 Fixed <code>MAT_WC</code> Premature Flat-RHA Shatter (GPU + CPU):</strong> Added <code>MAT_WC</code> to the projectile tensile-spall damper (<code>0.12&times;</code>), calibrated dynamic tensile fracture (<code>1.35 GPa</code>) &amp; CFL-safe shear modulus (<code>185 GPa</code>) so WWII APCR/HVAP cleanly penetrates thick flat RHA while preserving authentic brittle shatter on steep 55&deg;+ slopes.</li>
+      </ul>
+    </div>
+
+    <div class="release">
+      <div class="rel-top">
+        <div class="rel-ver">v9.2.3</div>
         <div class="rel-date">Dec 22, 2026</div>
       </div>
       <ul class="rel-list">

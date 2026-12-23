@@ -1288,10 +1288,7 @@ class ArmorBuilder3DApp:
         self.cbo_quick_matchup = ttk.Combobox(
             match_row, state="readonly", width=34,
             values=[
-                "T-34-85M Modernized vs PG-7VR Tandem HEAT",
-                "T-34-85M Modernized vs PG-7VL RPG-7 HEAT",
                 "T-34-85M Modernized vs 120mm DM53 APFSDS",
-                "T-80U Kontakt-5 vs 9M133 Kornet Tandem ATGM",
                 "Tiger II (P) Shot Trap vs 122mm BR-471B APHE",
                 "IS-3 Pike & Dome vs 88mm PzGr 39/43 APHECBC",
                 "M1A2 SEP Composite vs 125mm 3BM60 Svinets",
@@ -1533,7 +1530,11 @@ class ArmorBuilder3DApp:
         self.ent_proj_name.grid(row=0, column=1, columnspan=3, sticky="we", padx=4, pady=3)
 
         ttk.Label(pf, text="Shell Type:").grid(row=1, column=0, sticky="w", padx=4, pady=3)
-        self.cbo_proj_type = ttk.Combobox(pf, state="readonly", values=list(SHELL_NAME_MAP.keys()), width=12)
+        self.cbo_proj_type = ttk.Combobox(
+            pf, state="readonly",
+            values=[k for k in SHELL_NAME_MAP.keys() if "HEAT" not in str(k).upper()],
+            width=12
+        )
         self.cbo_proj_type.grid(row=1, column=1, sticky="w", padx=4, pady=3)
 
         ttk.Label(pf, text="Speed [m/s]:").grid(row=1, column=2, sticky="w", padx=4, pady=3)
@@ -4025,10 +4026,12 @@ class ArmorBuilder3DApp:
         vscroll.pack(side=tk.RIGHT, fill=tk.Y)
 
         for p_id, p_info in ammo_presets.items():
+            p_type = str(p_info.get("type", "AP")).strip().upper()
+            if "HEAT" in p_type:
+                continue
             name = p_info.get("name", p_id)
             sp = p_info.get("speed", 1000)
             cal = p_info.get("calibre", 75)
-            p_type = p_info.get("type", "AP")
             btn_txt = f"{name} ({sp:.0f} m/s | ø{cal:.0f}mm)"
             btn = ttk.Button(sub_frame, text=btn_txt, command=lambda p=p_info, d=dlg: [self._apply_proj_preset_from_dict(p), d.destroy()])
             btn.pack(fill=tk.X, pady=2, padx=4)

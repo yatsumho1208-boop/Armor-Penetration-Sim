@@ -10,7 +10,10 @@ Format adheres to [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) and [
 
 | Version | Release Date | Primary Highlights | Status |
 | :--- | :--- | :--- | :--- |
-| **[v9.2.3](#923---2026-12-22)** | Dec 22, 2026 | 🪨 **Optional `🪨 Material Microstructure (Jitter + Grain Flaws)` Pre-Simulation Mode (`--microstructure` CLI & Desktop App Tickbox: `±12%` Interior-Only Sub-Cell Position Jitter Keeping Outer Plate Faces Flat + 3D Macro-Grain Fracture Toughness Octave — Zero GPU Runtime Cost)**, ✨ **Fixed Depth-Cliff Normal Explosion & Black SSAO/Scorch Crush on Ultra Spall Shards (`render_3d_batch.py`: Depth-Gated `edge_cut` Facet Normals & Gleaming Raw-Steel Shrapnel Shading)** | **Current** |
+| **[v9.2.6](#926---2026-12-23)** | Dec 23, 2026 | 🔥 **HEAT / RPG / Panzerfaust Numerical Overhaul (`simulator_v8.py`, `mpm_solver_gpu.py`: Decoupled Casing, Collar & Hollow Probe Tube into Field 2 `SACRIFICIAL_JACKET`/`THIN_WINDSCREEN` So Jets Never Self-Drag, Fixed RPG/Panzerfaust Rear Wall & Open Centerline, Removed Unphysical `jet_keep` Target Velocity Injection, Tightened HEAT CFL Wave Speed to `13,500 m/s` to Prevent Thin-ERA Tunneling, and Preset-Scaled Jet Tip Velocity `0.72×/0.88×/1.0×` — HESH 100% Untouched)** | **Current** |
+| **[v9.2.5](#925---2026-12-23)** | Dec 23, 2026 | 🛡️ **AP / APCBC / APHE / APHECBC Realism Overhaul (`mpm_solver_gpu.py`, `simulator_v8.py`: Authentic APHE Base-Fuze Setback Sensitivity Requiring `≥ 1.5%` of Hardened Steel Body Shocked `> 1.4 GPa` So Thin 5–10 mm Skirts Over-Penetrate Without Arming, Beefier `13% L` Blunt Soft-Steel Penetrative Cap on `APCBC`/`APHECBC`, Decoupled `SACRIFICIAL_JACKET` Driving Band & Guaranteed Fuze-to-Cavity Contact on `SHELL_APHE`)** | Verified |
+| **[v9.2.4](#924---2026-12-23)** | Dec 23, 2026 | 🎯 **APCR & HVAP Physics & Geometry Overhaul (`simulator_v8.py`, `mpm_solver_gpu.py`, `material_models_3d.py`: Authentic Hollow Thin-Walled Ballistic Windshields Tagged `THIN_WINDSCREEN`, Extended WC-Co Penetrator Core Sectional Density, Fixed `MAT_WC` Tensile-Spall Damper & CFL-Safe Shear Modulus `185 GPa` So Cores Punch Flat RHA Cleanly While Shattering on Steep Slopes, Plus `core_material` Override Support)** | Verified |
+| **[v9.2.3](#923---2026-12-22)** | Dec 22, 2026 | 🪨 **Optional `🪨 Material Microstructure (Jitter + Grain Flaws)` Pre-Simulation Mode (`--microstructure` CLI & Desktop App Tickbox: `±12%` Interior-Only Sub-Cell Position Jitter Keeping Outer Plate Faces Flat + 3D Macro-Grain Fracture Toughness Octave — Zero GPU Runtime Cost)**, ✨ **Fixed Depth-Cliff Normal Explosion & Black SSAO/Scorch Crush on Ultra Spall Shards (`render_3d_batch.py`: Depth-Gated `edge_cut` Facet Normals & Gleaming Raw-Steel Shrapnel Shading)** | Verified |
 | **[v9.2.2](#922---2026-12-22)** | Dec 22, 2026 | ✨ **Jagged Faceted Metallic Spall Shards & Coherent Torn-Chunk Fusion (`render_3d_batch.py`: Replaces Round "Spall Balls" with Varied Angular/Wedge-Tapered Metallic Splinters, Flat-Faceted Glinting Normals, Sub-Cell Grid-Row Breakup Jitter & Dense Broken-Chunk Fusion)**, 🌤️ **Daylight Proving-Ground Horizon Sky Gradient** | Verified |
 | **[v9.2.1](#921---2026-12-22)** | Dec 22, 2026 | 💨 **Optional Pre-Simulation `💨 HE Smoke Plume` Mode (`--he-smoke` CLI & Desktop App Tickbox: Late-Stage Atmospheric Gas Drag, Radiative Fireball-to-Smoke Cooling `3,800 K → 420 K` & Gentle Thermal Buoyancy on Expanded Gas `J > 4.5` — Zero Impact on HESH/HE Shockwave or Armor Damage)**, 🔥 **Volumetric Fire → Smoke Rendering Pass (`render_3d_batch.py` + `gl_viewport_3d.py`: Depth-Tested Soft Translucent Radial Puffs Transitioning Bright White-Orange Fireball → Fiery Ember → Dark Charcoal-Grey Smoke with Capped Opacity so Steel & Craters Stay Crisp)**, 📏 **Fixed `frame_viewer_3d.py` 2-Point Caliper Ruler Scale (`2.20×` Factor)** | Verified |
 | **[v9.2.0](#920---2026-12-22)** | Dec 22, 2026 | 🗜️ **V9.2.0 Next-Gen Frame Compression (−64% Smaller / `2.77×` Over V9.0.1 `.npz`: `static_meta.npz` Deduplication, Lossless `uint16` Modular Delta + Byte-Shuffle Positions, Byte-Shuffled `float16` Velocity/Temp, Sqrt-Quantized `int8`/`uint8` Pressure & Stress) + Safe Verify-Before-Replace Retro-Compressor (`compress_runs_tool.py`)**, ⚡ **GPU & Host-I/O Speedups (On-GPU Energy & Mass Ledger, Lean Pre-Quantized Async Queue `−68%` RAM Copy, Dynamic Unused Bardenhagen Field Skip `use_era`/`use_cap`)**, 🧵 **Woven Burlap / Canvas Fabric (`MAT_FABRIC = 23`) + Automatic 1-Particle Burlap Outer Skin on Sandbags** | Verified |
@@ -47,6 +50,36 @@ Format adheres to [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) and [
 | **[v8.4.1](#841---2026-10-27)** | Oct 27, 2026 | 🎯 **Terminal Ballistics Physics Recalibration**, 🛡️ **Armor Over-Strength Fixed**, 📉 **Compressive Failure Strain Capped**, ⛰️ **Failed Rubble Shear Limits** | Verified |
 | **[v8.4.0](#840---2026-10-27)** | Oct 27, 2026 | 🔄 **Complete BHN Hardness Removal & Revert**, 🎯 **3D Shell Nose-Tip Coordinate Alignment**, 🌐 **Arena Domain Resizing & Persistence**, 📦 **3D Domain Constraint Wireframe Box**, 📥 **3D CAD Model Importer (.stl/.obj)** | Verified |
 | **[v8.3.0](#830---2026-10-27)** | Oct 27, 2026 | 🎨 **Complete Dark Theme Overhaul** (Zero White Backgrounds), ⏱️ **HESH Fuze Delay Halved** | Verified |
+
+---
+
+## [9.2.6] - 2026-12-23
+
+### Fixed & Improved
+- **🔥 HEAT / RPG / Panzerfaust Numerical Overhaul (`simulator_v8.py`, `mpm_solver_gpu.py`):**
+  - **Field 2 Decoupling & Open Probe Centerline:** Moved HEAT rear casing, tail boom, standoff collar, and nose probe into `SACRIFICIAL_JACKET` / `THIN_WINDSCREEN` (Field 2) and hollowed out the probe shaft centerline so the forming Field 1 jet never shares grid nodes with or collides into its own nose plug. Fixed `RPG` & `Panzerfaust` rear wall placement right behind the warhead cavity (`tail_end`).
+  - **Momentum-Conserving Jet Penetration (CPU & CUDA GPU Parity):** Removed the unphysical `jet_keep = 0.72–0.92` velocity injection inside armor/ERA so jets decelerate physically by hydrodynamic resistance, and gated inward liner collapse on free air (`grid_m_t == 0 & grid_m_e == 0`) so ERA flyers genuinely disrupt liner collapse.
+  - **HEAT CFL Protection (`13,500 m/s`) & Preset Velocity Scaling:** Automatically tightens CFL wave speed to `13,500 m/s` when `SHELL_HEAT` is active (preventing cell-crossing tunneling through thin ERA plates), and scales BMPT jet tip velocity by warhead class (`0.72×` WWII Panzerfaust, `0.88×` PG-7VL, `1.0×` modern 120mm HEAT-FS). HESH code remains 100% untouched.
+
+---
+
+## [9.2.5] - 2026-12-23
+
+### Improved & Fixed
+- **🛡️ AP / APCBC / APHE / APHECBC Realism Overhaul (`mpm_solver_gpu.py`, `simulator_v8.py`):**
+  - **Authentic APHE Base-Fuze Sensitivity (CPU & CUDA GPU Parity):** Replaced single-particle `1.5 GPa` touch-triggering with a body-wide inertial setback threshold (`≥ 1.5%` of the hardened steel body simultaneously experiencing `> 1.4 GPa` shock or `> 0.10` plastic yield), so WWII APHE/APHECBC shells cleanly over-penetrate thin `5–10 mm` skirts without arming while reliably detonating behind real armor (`25–100+ mm` RHA).
+  - **Beefier `APCBC` & `APHECBC` Penetrative Cap:** Increased the blunt soft-steel penetrative cap thickness ahead of the hardened nose tip from `5% L` to an authentic `13% L` (`x_body_tip = 0.62 L`, `x_pcap_tip = 0.75 L`) for stronger FHA nose cushioning and oblique bite.
+  - **`SHELL_APHE` Driving Band & Fuze-to-Cavity Guarantee:** Tagged `SHELL_APHE`'s copper driving band as `SACRIFICIAL_JACKET` (matching `APC`/`APCBC`/`APHECBC`) and anchored its base fuze at `0.01–0.09 L` so it always directly contacts the explosive cavity even on `extreme`/`micro`/`precision` presets.
+
+---
+
+## [9.2.4] - 2026-12-23
+
+### Fixed & Improved
+- **🎯 APCR & HVAP Ballistic Overhaul (`simulator_v8.py`, `mpm_solver_gpu.py`, `material_models_3d.py`):**
+  - **Authentic Hollow Ballistic Windshields:** Converted both `SHELL_APCR` and `SHELL_HVAP` from solid `7075-T6` aluminum nose blocks into true thin-walled hollow windshields tagged `THIN_WINDSCREEN` (`f_mode = 8`) so the nose crushes cleanly on impact instead of acting like a solid aluminum bumper.
+  - **Realistic WC-Co Core Sectional Density & `core_material` Support:** Extended tungsten carbide core proportions (`0.22–0.84 L` on APCR, `0.16–0.86 L` on HVAP) and wired `proj_dict["core_material"]` so users can also test WHA/DU/Steel cores in APCR/HVAP rounds.
+  - **Fixed `MAT_WC` Premature Flat-Plate Shatter (CPU & CUDA GPU Parity):** Added `MAT_WC` to the projectile tensile-spall damper (`0.12×`, vs. `0.05×` for ductile WHA/DU), tuned `MAT_WC` dynamic spall strength to `1.35 GPa`, compressive residual cohesion to `0.14`, and effective dynamic shear modulus to `185 GPa` (eliminating CFL elastic ringing) so WWII APCR/HVAP punches cleanly through thick flat RHA while still exhibiting authentic brittle shatter/deflection on steep 55°+ slopes.
 
 ---
 

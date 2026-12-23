@@ -926,25 +926,32 @@ def create_3d_shell_projectile(solver, proj_dict, spacing, target_pos=(0.9, 0.5,
                         x_base = base_length * 0.80
 
                     if r <= core_r:
-                        if (is_rpg or is_pzf) and x_axial < (length_m * (0.34 if is_rpg else 0.38)):
-                            # Narrow rocket motor tube / tail boom
+                        he_rear_x = length_m * (0.34 if is_rpg else (0.38 if is_pzf else 0.0))
+                        if (is_rpg or is_pzf) and x_axial < he_rear_x:
+                            # Narrow rocket motor tube / tail boom (decoupled Field 2)
                             in_projectile = True
                             mat_curr = MAT_AL if is_rpg else MAT_SOFT_STEEL
+                            f_mode = SACRIFICIAL_JACKET
                         else:
-                            # Rear confinement tamper casing
-                            is_rear_casing = (x_axial < spacing * 2.5) or (x_axial <= x_base and r > core_r * 0.84)
-                            # Forward aluminium aerodynamic windshield / collar
-                            is_forward_al_shell = (x_axial > x_base and x_axial <= length_m * 0.88 and r > core_r * 0.75)
-                            # Standoff probe shaft & nose contact switch
-                            is_probe_shaft = (x_axial > length_m * 0.88 and x_axial < length_m * 0.95)
+                            # V9.2.6 Rear confinement tamper wall sits right behind the warhead cavity (he_rear_x),
+                            # and casing/collar/probe are decoupled into Field 2 (SACRIFICIAL_JACKET / THIN_WINDSCREEN)
+                            # so they NEVER drag or block the forming copper jet in Field 1!
+                            is_rear_casing = (x_axial < he_rear_x + max(p_spacing * 2.5, length_m * 0.03)) or (x_axial <= x_base and r > core_r * 0.84)
+                            # Forward thin-walled aluminium aerodynamic windshield / standoff collar
+                            is_forward_al_shell = (x_axial > x_base and x_axial <= length_m * 0.88 and r > core_r * 0.78)
+                            # Hollow thin-walled standoff probe tube (open centerline so jet exits unimpeded!)
+                            t_probe = max(p_spacing * 1.15, core_r * 0.32)
+                            is_probe_shaft = (x_axial > length_m * 0.88 and x_axial < length_m * 0.95 and r >= core_r - t_probe)
                             is_nose_fuze = (x_axial >= length_m * 0.95)
 
                             if is_rear_casing:
                                 in_projectile = True
                                 mat_curr = MAT_PROJECTILE_STEEL
+                                f_mode = SACRIFICIAL_JACKET
                             elif is_forward_al_shell or is_probe_shaft:
                                 in_projectile = True
                                 mat_curr = MAT_AL
+                                f_mode = THIN_WINDSCREEN
                             elif is_nose_fuze:
                                 in_projectile = True
                                 mat_curr = MAT_FUZE
@@ -968,11 +975,10 @@ def create_3d_shell_projectile(solver, proj_dict, spacing, target_pos=(0.9, 0.5,
                                 else:
                                     in_projectile = False  # Hollow forward cavity inside cone for unimpeded jet focus
                             else:
-                                in_projectile = False  # Hollow standoff chamber inside collar
+                                in_projectile = False  # Hollow standoff chamber & open probe centerline!
 
                         # Base booster slave detonator (placed right at the rear of the HE charge,
                         # NOT at the far end of the empty RPG-7 / Panzerfaust tail boom!)
-                        he_rear_x = length_m * (0.34 if is_rpg else (0.38 if is_pzf else 0.0))
                         if in_projectile and (he_rear_x <= x_axial < he_rear_x + max(p_spacing * 3.0, length_m * 0.08)) and r < radius_m * 0.40:
                             mat_curr = MAT_FUZE
                             curr_delay = 0.0
@@ -1004,10 +1010,10 @@ def create_3d_shell_projectile(solver, proj_dict, spacing, target_pos=(0.9, 0.5,
                         if is_base_cavity:
                             in_projectile = False  # Recessed base dish cavity
                         else:
-                            core_max_r = radius_m * 0.44
-                            x_core_base = length_m * 0.28
-                            x_core_shoulder = length_m * 0.58
-                            x_core_tip = length_m * 0.78
+                            core_max_r = radius_m * 0.45
+                            x_core_base = length_m * 0.22
+                            x_core_shoulder = length_m * 0.60
+                            x_core_tip = length_m * 0.84
 
                             is_in_subcaliber_core = False
                             if x_axial >= x_core_base and x_axial <= x_core_tip:
@@ -1020,35 +1026,25 @@ def create_3d_shell_projectile(solver, proj_dict, spacing, target_pos=(0.9, 0.5,
 
                             if is_in_subcaliber_core:
                                 in_projectile = True
-                                mat_curr = MAT_WC         # Sintered Tungsten Carbide (WC-Co) WWII cermet core!
+                                mat_curr = explicit_core_mat if explicit_core_mat is not None else MAT_WC
                                 f_mode = SUBCALIBRE_CORE  # Primary penetrator core (Field c)
                             elif x_axial >= length_m * 0.08 and x_axial <= length_m * 0.18 and r > radius_m * 0.86:
                                 in_projectile = True
                                 mat_curr = MAT_COPPER     # Authentic copper driving band
                                 f_mode = SACRIFICIAL_JACKET
                             elif x_axial > length_m * 0.52:
-                                if shell_type == SHELL_APCR_HOLLOW:
-                                    t_skin = max(p_spacing * 1.15, radius_m * 0.035)
-                                    if r >= core_r - t_skin:
-                                        in_projectile = True
-                                        mat_curr = MAT_SOFT_STEEL  # Thin sheet-steel aerodynamic windscreen
-                                        f_mode = THIN_WINDSCREEN
-                                    elif x_axial <= length_m * 0.56:
-                                        in_projectile = True
-                                        mat_curr = MAT_AL
-                                        f_mode = SACRIFICIAL_JACKET
-                                    else:
-                                        in_projectile = False  # Authentic hollow chamber inside windscreen!
+                                # V9.2.4 Authentic hollow thin-walled ballistic windshield (crushes cleanly on impact!)
+                                t_skin = max(p_spacing * 1.15, radius_m * 0.04)
+                                if r >= core_r - t_skin:
+                                    in_projectile = True
+                                    mat_curr = MAT_SOFT_STEEL if shell_type == SHELL_APCR_HOLLOW else MAT_AL
+                                    f_mode = THIN_WINDSCREEN
+                                elif x_axial <= length_m * 0.56:
+                                    in_projectile = True
+                                    mat_curr = MAT_AL
+                                    f_mode = SACRIFICIAL_JACKET
                                 else:
-                                    t_skin = max(p_spacing * 1.15, radius_m * 0.04)
-                                    if r >= core_r - t_skin:
-                                        in_projectile = True
-                                        mat_curr = MAT_SOFT_STEEL  # Thin sheet-steel nose cap
-                                        f_mode = THIN_WINDSCREEN
-                                    else:
-                                        in_projectile = True
-                                        mat_curr = MAT_AL          # Lightweight duralumin/Elektron nose cone
-                                        f_mode = SACRIFICIAL_JACKET
+                                    in_projectile = False  # Authentic hollow air cavity inside ballistic nose cone!
                             elif x_axial < x_core_base and r <= radius_m * 0.22 and x_axial <= length_m * 0.14:
                                 in_projectile = True
                                 mat_curr = MAT_SOFT_STEEL  # Threaded base tracer plug
@@ -1077,9 +1073,9 @@ def create_3d_shell_projectile(solver, proj_dict, spacing, target_pos=(0.9, 0.5,
 
                     if r <= core_r:
                         core_max_r = radius_m * 0.48  # ~36.6mm (1.44 in) WC core inside 76.2mm M93 carrier
-                        x_core_base = length_m * 0.20
-                        x_core_shoulder = length_m * 0.60
-                        x_core_tip = length_m * 0.82
+                        x_core_base = length_m * 0.16
+                        x_core_shoulder = length_m * 0.62
+                        x_core_tip = length_m * 0.86
 
                         is_in_subcaliber_core = False
                         if x_axial >= x_core_base and x_axial <= x_core_tip:
@@ -1092,7 +1088,7 @@ def create_3d_shell_projectile(solver, proj_dict, spacing, target_pos=(0.9, 0.5,
 
                         if is_in_subcaliber_core:
                             in_projectile = True
-                            mat_curr = MAT_WC          # Sintered Tungsten Carbide (WC-Co) penetrator core!
+                            mat_curr = explicit_core_mat if explicit_core_mat is not None else MAT_WC
                             f_mode = SUBCALIBRE_CORE   # Primary penetrator core (Field c)
                         elif x_axial >= length_m * 0.08 and x_axial <= length_m * 0.18 and r > radius_m * 0.86:
                             in_projectile = True
@@ -1102,9 +1098,23 @@ def create_3d_shell_projectile(solver, proj_dict, spacing, target_pos=(0.9, 0.5,
                             in_projectile = True
                             mat_curr = MAT_SOFT_STEEL  # Base tracer assembly plug (M93 HVAP-T)
                             f_mode = SACRIFICIAL_JACKET
+                        elif x_axial > length_m * 0.50:
+                            # V9.2.4 Authentic M93 HVAP hollow thin-walled aluminum ballistic windshield
+                            # (crushes cleanly as THIN_WINDSCREEN instead of acting like a solid 520 MPa Al bumper!)
+                            t_skin = max(p_spacing * 1.15, radius_m * 0.045)
+                            if r >= core_r - t_skin:
+                                in_projectile = True
+                                mat_curr = MAT_AL
+                                f_mode = THIN_WINDSCREEN
+                            elif x_axial <= length_m * 0.56:
+                                in_projectile = True
+                                mat_curr = MAT_AL
+                                f_mode = SACRIFICIAL_JACKET
+                            else:
+                                in_projectile = False  # Authentic hollow air chamber inside aluminum windshield!
                         else:
                             in_projectile = True
-                            mat_curr = MAT_AL          # Forged aluminum body & threaded aluminum ballistic windshield
+                            mat_curr = MAT_AL          # Forged aluminum carrier body around core base
                             f_mode = SACRIFICIAL_JACKET
 
                 # =========================================================================
@@ -1122,21 +1132,21 @@ def create_3d_shell_projectile(solver, proj_dict, spacing, target_pos=(0.9, 0.5,
                         is_tracer_plug = (x_axial >= length_m * 0.02 and x_axial <= length_m * 0.10 and r <= radius_m * 0.18)
 
                         # High-strength projectile steel body ogive under cap
-                        x_body_ogive_start = length_m * 0.38
-                        x_body_tip = length_m * 0.65
+                        x_body_ogive_start = length_m * 0.36
+                        x_body_tip = length_m * 0.62
                         body_prog = max(0.0, (x_axial - x_body_ogive_start) / (x_body_tip - x_body_ogive_start + 1e-9))
                         r_body = radius_m if x_axial <= x_body_ogive_start else radius_m * math.sqrt(max(0.0, 1.0 - min(1.0, body_prog)**2))
                         is_in_steel_body = (x_axial <= x_body_tip and r <= r_body)
 
-                        # Soft Steel Penetrative Cap (blunt-shouldered FHA cushion & moderate-slope bite)
-                        x_pcap_start = length_m * 0.45
-                        x_pcap_shoulder = length_m * 0.54
-                        x_pcap_tip = length_m * 0.70
+                        # Soft Steel Penetrative Cap (authentic ~13% L blunt-shouldered FHA cushion & slope bite)
+                        x_pcap_start = length_m * 0.44
+                        x_pcap_shoulder = length_m * 0.56
+                        x_pcap_tip = length_m * 0.75
                         if x_axial <= x_pcap_shoulder:
                             r_pcap = radius_m
                         else:
                             pcap_prog = (x_axial - x_pcap_shoulder) / (x_pcap_tip - x_pcap_shoulder + 1e-9)
-                            r_pcap = radius_m * (1.0 - 0.60 * (pcap_prog**1.3))
+                            r_pcap = radius_m * (1.0 - 0.55 * (pcap_prog**1.3))
                         is_in_pcap = (x_axial >= x_pcap_start and x_axial <= x_pcap_tip and r <= r_pcap and not is_in_steel_body)
 
                         # Hollow Stamped Sheet-Steel Ballistic Windscreen (1.5mm sheet metal; shatters on contact)
@@ -1192,21 +1202,21 @@ def create_3d_shell_projectile(solver, proj_dict, spacing, target_pos=(0.9, 0.5,
                         is_driving_band = (x_axial >= length_m * 0.06 and x_axial <= length_m * 0.16 and r > radius_m * 0.86)
 
                         # High-strength projectile steel body ogive under cap
-                        x_body_ogive_start = length_m * 0.38
-                        x_body_tip = length_m * 0.65
+                        x_body_ogive_start = length_m * 0.36
+                        x_body_tip = length_m * 0.62
                         body_prog = max(0.0, (x_axial - x_body_ogive_start) / (x_body_tip - x_body_ogive_start + 1e-9))
                         r_body = radius_m if x_axial <= x_body_ogive_start else radius_m * math.sqrt(max(0.0, 1.0 - min(1.0, body_prog)**2))
                         is_in_steel_body = (x_axial <= x_body_tip and r <= r_body)
 
-                        # Soft Steel Penetrative Cap
-                        x_pcap_start = length_m * 0.45
-                        x_pcap_shoulder = length_m * 0.54
-                        x_pcap_tip = length_m * 0.70
+                        # Soft Steel Penetrative Cap (authentic ~13% L blunt-shouldered FHA cushion & slope bite)
+                        x_pcap_start = length_m * 0.44
+                        x_pcap_shoulder = length_m * 0.56
+                        x_pcap_tip = length_m * 0.75
                         if x_axial <= x_pcap_shoulder:
                             r_pcap = radius_m
                         else:
                             pcap_prog = (x_axial - x_pcap_shoulder) / (x_pcap_tip - x_pcap_shoulder + 1e-9)
-                            r_pcap = radius_m * (1.0 - 0.60 * (pcap_prog**1.3))
+                            r_pcap = radius_m * (1.0 - 0.55 * (pcap_prog**1.3))
                         is_in_pcap = (x_axial >= x_pcap_start and x_axial <= x_pcap_tip and r <= r_pcap and not is_in_steel_body)
 
                         # Hollow Stamped Sheet-Steel Ballistic Windscreen
@@ -1314,10 +1324,12 @@ def create_3d_shell_projectile(solver, proj_dict, spacing, target_pos=(0.9, 0.5,
                             curr_delay = default_fuze_delay
                         elif is_driving_band:
                             mat_curr = MAT_COPPER
+                            f_mode = SACRIFICIAL_JACKET
                         else:
                             mat_curr = MAT_PROJECTILE_STEEL
 
-                        if x_axial < spacing * 3.0 and r < radius_m * 0.35:
+                        # V9.2.5 Guaranteed fuze-to-cavity contact across all presets (balanced -> precision)
+                        if x_axial >= length_m * 0.01 and x_axial <= max(spacing * 3.0, length_m * 0.09) and r < radius_m * 0.32:
                             mat_curr = MAT_FUZE
                             f_mode = FUZE_TIME_DELAY
                             curr_delay = default_fuze_delay
@@ -1435,6 +1447,14 @@ def create_3d_shell_projectile(solver, proj_dict, spacing, target_pos=(0.9, 0.5,
         if shell_type in (SHELL_APHECBC, SHELL_APHE, SHELL_HE, SHELL_HESH, SHELL_HEAT):
             mat_np = np.asarray(mat_ids, dtype=np.int32)
             he_idx = np.where(mat_np == MAT_EXPLOSIVE)[0]
+            if shell_type == SHELL_HEAT:
+                # V9.2.6 Preset-Scaled Jet Velocity Factor stored in he_yield on LINER_CONE particles:
+                # WWII Panzerfaust wide cone (~5.8 km/s) vs PG-7VL (~7.0 km/s) vs modern 120mm HEAT-FS (~8.0 km/s)
+                fm_np = np.asarray(fuze_modes, dtype=np.int32)
+                is_pzf_y = ("PANZERFAUST" in pname_up) or ("PZF" in pname_up)
+                is_rpg_y = ("RPG" in pname_up) or ("PG-7" in pname_up) or ("PG7" in pname_up)
+                jet_v_scale = 0.72 if is_pzf_y else (0.88 if is_rpg_y else 1.00)
+                he_yield_arr[fm_np == LINER_CONE] = jet_v_scale
 
             # Coarse-grid protection: ensure tiny historic APHE fillers (e.g. 18g 75mm PzGr 39)
             # never vanish to 0 particles on FAST grids
@@ -1776,7 +1796,14 @@ def run_simulation(args, frame_callback=None, cancel_check=None):
 
     cfl_factor = float(sim_params.get("cfl_factor", 0.35))
     cfl_factor = max(0.10, min(0.45, cfl_factor))
-    dt_cfl = cfl_factor * grid_dx / 8500.0
+    # V9.2.6 Tighten CFL wave speed to 13,500 m/s when SHELL_HEAT is active (8 km/s jet + 4 km/s c_Cu)
+    # so hypervelocity jet particles never tunnel across thin ERA plates or armor layers!
+    has_heat_proj = any(
+        prj.get("enabled", True) and SHELL_NAME_MAP.get(str(prj.get("type", "AP")).strip().upper(), SHELL_AP) == SHELL_HEAT
+        for prj in cfg.get("projectiles", [])
+    )
+    cfl_wave_speed = 13500.0 if has_heat_proj else 8500.0
+    dt_cfl = cfl_factor * grid_dx / cfl_wave_speed
     actual_substeps = max(args.substeps, int(math.ceil(args.dt / dt_cfl)))
     dt_substep = args.dt / float(actual_substeps)
 
