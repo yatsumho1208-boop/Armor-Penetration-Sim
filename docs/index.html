@@ -183,7 +183,7 @@
   <!-- Hero -->
   <section class="hero" style="border-bottom: 1px solid var(--border);">
     <div>
-      <span class="badge">V9.0.0 • NVIDIA CUDA + OpenGL 3.3 Desktop Suite</span>
+      <span class="badge">V9.3.0 • NVIDIA CUDA + OpenGL 3.3 Desktop Suite</span>
       <h1>3D GPU Hydrocode &amp; Terminal Ballistics Lab</h1>
       <p class="lead">
         Simulate modern APFSDS, tandem-charge HEAT, HESH, and WWII APHE impacts against multi-layer composite, ceramic, and ERA armor in full 3D — powered by a persistent warm Taichi CUDA solver and a 60–144 FPS OpenGL viewport.
@@ -197,7 +197,7 @@
         <a class="btn btn-secondary" href="https://github.com/yatsumho1208-boop/Armor-Penetration-Sim" target="_blank">View Source on GitHub</a>
       </div>
       <div class="stats">
-        <div class="stat"><strong>19</strong><span>Materials</span></div>
+        <div class="stat"><strong>25</strong><span>Materials</span></div>
         <div class="stat"><strong>4-Field</strong><span>Bardenhagen Contact</span></div>
         <div class="stat"><strong>144 FPS</strong><span>OpenGL 3.3 GPU</span></div>
         <div class="stat"><strong>Multi-Hit</strong><span>Full-State Follow-Up</span></div>
@@ -243,9 +243,9 @@
 
   <!-- Materials -->
   <section id="materials">
-    <h2>19-Material Constitutive Library</h2>
+    <h2>25-Material Constitutive Library</h2>
     <p class="sub">Search all materials calibrated in <code>material_models_3d.py</code> and <code>simulation_config.json</code>.</p>
-    <input class="search-bar" id="mat-search" type="text" placeholder="Filter materials (e.g. Ceramic, Steel, DU, Kevlar)..." oninput="filterMats()" />
+    <input class="search-bar" id="mat-search" type="text" placeholder="Filter materials (e.g. Ceramic, Steel, DU, Kevlar, Gelatin, Sand)..." oninput="filterMats()" />
     <div class="table-wrap">
       <table id="mat-table">
         <thead>
@@ -254,6 +254,11 @@
         <tbody></tbody>
       </table>
     </div>
+    <p style="color:#94a3b8;font-size:0.82rem;margin-top:10px;">
+      *<code>MAT_KEVLAR</code>: asymmetric aramid (~180 MPa compression, ~1.2 GPa tensile membrane).
+      &nbsp;†<code>MAT_FABRIC</code>: 45 MPa tensile tear strength with low compressive stiffness.
+      &nbsp;‡<code>MAT_JELLY</code>: soft tearable hydrogel with -15 MPa cavitation cutoff for temporary wound cavities.
+    </p>
   </section>
 
   <!-- Showcase -->
@@ -322,6 +327,12 @@ python aps_desktop_app.py</pre>
     [16, "MAT_TEXTOLITE", "Soviet STEF Textolite Composite", "1,850", "240", "65 HB"],
     [17, "MAT_CHA", "Cast Homogeneous Armor (CHA)", "7,800", "740", "260 HB"],
     [18, "MAT_HHS", "High-Hardness Armor (Armox 500T)", "7,850", "1,450", "500 HB"],
+    [19, "MAT_CONCRETE", "Reinforced Concrete (f'c = 40 MPa)", "2,400", "40", "35 HB"],
+    [20, "MAT_GOLD", "Pure Solid Gold (99.9% Au)", "19,300", "120", "25 HB"],
+    [21, "MAT_SAND", "Silica Sand / Sandbag Fill (Mohr-Coulomb)", "1,650", "2.5", "—"],
+    [22, "MAT_WATER", "Liquid Water (Inviscid Cavitation Fluid)", "1,000", "0", "—"],
+    [23, "MAT_FABRIC", "Woven Burlap / Canvas Fabric", "650", "5†", "—"],
+    [24, "MAT_JELLY", "10% Ordnance Ballistic Gelatin", "1,060", "0.8‡", "—"],
   ];
 
   function renderMats(list) {

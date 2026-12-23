@@ -1,6 +1,6 @@
-# APS 3D Terminal Ballistics Lab — V9.0
+# APS 3D Terminal Ballistics Lab — V9.3
 
-[![Version](https://img.shields.io/badge/version-9.0.0-0ea5e9.svg)](#)
+[![Version](https://img.shields.io/badge/version-9.3.0-0ea5e9.svg)](#)
 [![Engine](https://img.shields.io/badge/compute-NVIDIA%20CUDA%20%2B%20Numba%20CPU-10b981.svg)](#)
 [![UI](https://img.shields.io/badge/desktop-PySide6%20%2B%20OpenGL%203.3-6366f1.svg)](#)
 [![Python](https://img.shields.io/badge/python-3.12-f59e0b.svg)](#)
@@ -23,7 +23,7 @@ A high-fidelity **3D GPU/CPU MLS-MPM Hydrocode & Terminal Ballistics Simulation 
 - [NVIDIA CUDA GPU Setup (Recommended)](#nvidia-cuda-gpu-setup-recommended)
 - [Desktop Suite & Tools](#desktop-suite--tools)
 - [3D Hydrocode Physics Engine](#3d-hydrocode-physics-engine)
-- [Material Library (19 Materials)](#material-library-19-materials)
+- [Material Library (25 Materials)](#material-library-25-materials)
 - [Ammunition Types & Presets](#ammunition-types--presets)
 - [CLI Usage](#cli-usage)
 - [Project Architecture](#project-architecture)
@@ -110,7 +110,7 @@ Implemented with CPU + CUDA GPU parity in `mpm_solver_gpu.py` and `material_mode
 
 ---
 
-## Material Library (19 Materials)
+## Material Library (25 Materials)
 
 | ID | Key | Material | Density (`kg/m³`) | Yield (`MPa`) | Hardness |
 | :-: | :--- | :--- | --: | --: | --: |
@@ -133,8 +133,14 @@ Implemented with CPU + CUDA GPU parity in `mpm_solver_gpu.py` and `material_mode
 | 16 | `MAT_TEXTOLITE` | Soviet STEF Textolite Composite | 1,850 | 240 | 65 HB |
 | 17 | `MAT_CHA` | Cast Homogeneous Armor (`CHA`) | 7,800 | 740 | 260 HB |
 | 18 | `MAT_HHS` | High-Hardness Armor (`Armox 500T`) | 7,850 | 1,450 | 500 HB |
+| 19 | `MAT_CONCRETE` | Reinforced Concrete (`f'c = 40 MPa`) | 2,400 | 40 | 35 HB |
+| 20 | `MAT_GOLD` | Pure Solid Gold (`99.9% Au`) | 19,300 | 120 | 25 HB |
+| 21 | `MAT_SAND` | Silica Sand / Sandbag Fill (Mohr-Coulomb) | 1,650 | 2.5 | — |
+| 22 | `MAT_WATER` | Liquid Water (Inviscid Cavitation Fluid) | 1,000 | 0 | — |
+| 23 | `MAT_FABRIC` | Woven Burlap / Canvas Fabric | 650 | 5† | — |
+| 24 | `MAT_JELLY` | 10% Ordnance Ballistic Gelatin | 1,060 | 0.8‡ | — |
 
-*\*`MAT_KEVLAR` uses tension–compression asymmetric aramid physics (~180 MPa compression, ~1.2 GPa tensile membrane arrest).*
+*\*`MAT_KEVLAR` uses tension–compression asymmetric aramid physics (~180 MPa compression, ~1.2 GPa tensile membrane arrest). †`MAT_FABRIC` has 45 MPa tensile tear strength with low compressive stiffness. ‡`MAT_JELLY` models soft tearable hydrogel with -15 MPa cavitation cutoff for temporary wound cavities.*
 
 ---
 
@@ -168,7 +174,9 @@ python simulator_v8.py --followup --preset hd --frames 40
 | `balanced` | `8.0 mm` | `12.0 mm` | Fast iteration & multi-hit tests |
 | `hd` | `5.0 mm` | `7.5 mm` | Accurate penetration, shear bands & craters |
 | `ultra` | `3.5 mm` | `5.25 mm` | Research-grade spall & HEAT jet resolution |
-| `extreme` | `2.5 mm` | `3.75 mm` | Maximum-density scientific hydrocode (2M–4M+ pts) |
+| `extreme` | `2.5 mm` | `3.75 mm` | High-density tank hydrocode (2M–4M+ pts) |
+| `micro` | `2.0 mm` | `3.00 mm` | Ultra-fine ERA, burlap sandbags & ballistic gel |
+| `precision` | `1.5 mm` | `2.25 mm` | Body armor & small-calibre precision (use compact arena) |
 
 ---
 
@@ -183,7 +191,7 @@ v8_simulator/
 ├── cuda_worker_service.py   # Persistent warm Taichi NVIDIA CUDA worker
 ├── simulator_v8.py          # 3D simulation runner, geometry spawner & CLI
 ├── mpm_solver_gpu.py        # 3D MLS-MPM CUDA GPU + Numba CPU hydrocode solver
-├── material_models_3d.py    # 19-material library, EOS/JWL/JH-2 & analytical predictors
+├── material_models_3d.py    # 25-material library, EOS/JWL/JH-2 & analytical predictors
 ├── data_logger_3d.py        # Async compressed .npz frame & telemetry logger
 ├── render_3d_batch.py       # Cinema PBR smooth-surface renderer & GIF/MP4 encoder
 ├── armor_builder_3d.py      # 3D Armor & Shell Builder Studio (CAD / STL / ERA)
@@ -192,7 +200,7 @@ v8_simulator/
 ├── simulation_config.json   # Master physics & material parameters
 ├── armor_config_3d.json     # Active armor & projectile matchup configuration
 ├── presets/                 # Armor presets, ammunition presets, scenarios & STL meshes
-├── CHANGELOG.md             # Full release history (V8.3 -> V9.0.0)
+├── CHANGELOG.md             # Full release history (V8.3 -> V9.3.0)
 └── requirements.txt         # Python dependencies
 ```
 
