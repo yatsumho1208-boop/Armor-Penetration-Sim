@@ -38,7 +38,7 @@ from material_models_3d import (
     MAT_RHA, MAT_TUNGSTEN, MAT_AL, MAT_EXPLOSIVE, MAT_SOFT_STEEL, MAT_COPPER,
     MAT_FUZE, MAT_DU, MAT_CERAMIC, MAT_PROJECTILE_STEEL, MAT_RUBBER, MAT_TITANIUM,
     MAT_FHA, MAT_WC, MAT_KEVLAR, MAT_AL_FOAM, MAT_TEXTOLITE,
-    MAT_CONCRETE, MAT_GOLD, MAT_SAND, MAT_WATER, MAT_FABRIC, DENSITY_MAP,
+    MAT_CONCRETE, MAT_GOLD, MAT_SAND, MAT_WATER, MAT_FABRIC, MAT_JELLY, DENSITY_MAP,
     FUZE_CONTACT, FUZE_INERTIAL_DECEL, FUZE_CRUSH, FUZE_TIME_DELAY,
     LINER_CONE, HESH_PLASTIC_HE, SUBCALIBRE_CORE, SACRIFICIAL_JACKET, THIN_WINDSCREEN
 )
@@ -1383,7 +1383,9 @@ def g2p_and_constitutive_kernel_cpu(
         elif mid == MAT_GOLD:
             eps_f_max = 1.60   # Ultra-ductile FCC pure gold
         elif mid == MAT_FABRIC:
-            eps_f_max = 0.35   # Woven burlap stretches briefly then rips open cleanly
+            eps_f_max = 0.35
+        elif mid == MAT_JELLY:
+            eps_f_max = 0.85   # Woven burlap stretches briefly then rips open cleanly
         else:
             eps_f_max = 1.25   # Standard ductile metals (RHA, Steel, Al, Cu)
 
@@ -1449,7 +1451,7 @@ def g2p_and_constitutive_kernel_cpu(
                 pressure[p] = p_pyro
 
         # V8.16 True Hypervelocity Metal Vaporisation (strictly gated at T > T_vapor, smooth ramp)
-        if temp[p] >= T_vapor and mid != MAT_WATER:
+        if temp[p] >= T_vapor and mid != MAT_WATER and mid != MAT_JELLY:
             damage[p] = 1.0
             p_vap = min(4.0e9, 0.15 * rho_p * Cp * max(0.0, temp[p] - T_vapor) / max(1.0, j_new))
             if p_vap > pressure[p]:
@@ -1482,6 +1484,10 @@ def g2p_and_constitutive_kernel_cpu(
             s01_new = 0.0; s02_new = 0.0; s12_new = 0.0
             stress_eff[p] = 0.0
             damage[p] = 0.0
+        elif mid == MAT_JELLY:
+            # Smooth cavitation cutoff (-15 MPa) prevents soft-gel tensile clumping while allowing cavity stretch
+            if pressure[p] < -15.0e6:
+                pressure[p] = -15.0e6
 
         # -----------------------------------------------------------------------
         # Phase 6: Optional Gradual Hull-Impedance Rim (active only when is_fixed > 0)
@@ -2827,6 +2833,8 @@ if TAICHI_CUDA_AVAILABLE:
                         eps_f_max = 1.60
                     elif mid == MAT_FABRIC:
                         eps_f_max = 0.35
+                    elif mid == MAT_JELLY:
+                        eps_f_max = 0.85
 
                     eps_f = ti.min(eps_f_max, ti.max(0.005, eps_f))
                     if f_m_p == 8:
@@ -2877,7 +2885,7 @@ if TAICHI_CUDA_AVAILABLE:
                             self.pressure[p] = p_pyro
 
                     # V8.16 True Hypervelocity Metal Vaporisation (strictly gated at T > T_vapor, smooth ramp)
-                    if self.temp[p] >= T_vapor and mid != MAT_WATER:
+                    if self.temp[p] >= T_vapor and mid != MAT_WATER and mid != MAT_JELLY:
                         self.damage[p] = 1.0
                         p_vap = ti.min(4.0e9, 0.15 * rho_p * Cp * ti.max(0.0, self.temp[p] - T_vapor) / ti.max(1.0, j_new))
                         if p_vap > self.pressure[p]:
@@ -2909,6 +2917,10 @@ if TAICHI_CUDA_AVAILABLE:
                         s01_new = 0.0; s02_new = 0.0; s12_new = 0.0
                         self.stress_eff[p] = 0.0
                         self.damage[p] = 0.0
+                    elif mid == MAT_JELLY:
+                        # Smooth cavitation cutoff (-15 MPa) prevents soft-gel tensile clumping while allowing cavity stretch
+                        if self.pressure[p] < -15.0e6:
+                            self.pressure[p] = -15.0e6
 
                     # Phase 6: Optional Gradual Hull-Impedance Rim (active only when is_fixed > 0)
                     if self.is_fixed[p] > 0:

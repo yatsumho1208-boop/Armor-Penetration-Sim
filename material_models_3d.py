@@ -39,10 +39,11 @@ MAT_GOLD = 20             # Pure FCC Solid Gold (99.9% Au, 19,300 kg/m^3 ultra-d
 MAT_SAND = 21             # Compacted Silica Sand / Sandbag Fill (granular Mohr-Coulomb friction)
 MAT_WATER = 22            # Liquid Water (Inviscid cavitation fluid, C0 = 1480 m/s, p >= 0)
 MAT_FABRIC = 23           # Woven Burlap / Canvas Cloth (650 kg/m^3, low compressive, 45 MPa tensile tear)
+MAT_JELLY = 24            # 10% Ordnance Ballistic Gelatin (1060 kg/m^3, soft tearable hydrogel, temp cavity)
 
 MAT_COMPOSITE = MAT_CERAMIC  # Backward-compatible alias
 
-NUM_MATERIALS = 24
+NUM_MATERIALS = 25
 
 # Brinell Hardness (HB) lookup table
 MAT_HARDNESS_HB = {
@@ -70,6 +71,7 @@ MAT_HARDNESS_HB = {
     MAT_SAND: 0,
     MAT_WATER: 0,
     MAT_FABRIC: 0,
+    MAT_JELLY: 0,
     "MAT_RHA": 300,
     "MAT_TUNGSTEN": 420,
     "MAT_AL": 150,
@@ -94,6 +96,7 @@ MAT_HARDNESS_HB = {
     "MAT_SAND": 0,
     "MAT_WATER": 0,
     "MAT_FABRIC": 0,
+    "MAT_JELLY": 0,
 }
 
 # ---------------------------------------------------------------------------
@@ -124,6 +127,7 @@ MATERIAL_NAMES = {
     MAT_SAND: "Silica Sand / Sandbag",
     MAT_WATER: "Liquid Water (Cavitation Fluid)",
     MAT_FABRIC: "Woven Burlap / Canvas Fabric",
+    MAT_JELLY: "Ballistic Gelatin (10% Ordnance Gel)",
 }
 
 MATERIAL_PALETTE = [
@@ -151,6 +155,7 @@ MATERIAL_PALETTE = [
     [0.82, 0.72, 0.50],  # 21: MAT_SAND (Warm Silica Sand / Burlap Tan)
     [0.18, 0.62, 0.92],  # 22: MAT_WATER (Clear Ballistic Water Cyan-Blue)
     [0.58, 0.44, 0.27],  # 23: MAT_FABRIC (Coarse Woven Brown Jute / Burlap)
+    [0.92, 0.68, 0.28],  # 24: MAT_JELLY (Translucent Amber-Honey 10% Ballistic Gelatin)
 ]
 
 # ---------------------------------------------------------------------------
@@ -543,6 +548,7 @@ DENSITY_MAP = {
     MAT_SAND: 1650.0,
     MAT_WATER: 1000.0,
     MAT_FABRIC: 650.0,
+    MAT_JELLY: 1060.0,
 }
 
 # ---------------------------------------------------------------------------
@@ -601,6 +607,7 @@ MAT_RUBBLE_FRICTION = np.array([
     0.65,  # 21: Silica Sand (granular Mohr-Coulomb friction, phi ~ 33 deg)
     0.00,  # 22: Liquid Water (inviscid fluid, zero shear friction)
     0.25,  # 23: Woven Burlap / Canvas Fabric (fibrous weave tear friction)
+    0.02,  # 24: Ballistic Gelatin (wet slippery hydrogel chunks)
 ], dtype=np.float32)
 
 # ---------------------------------------------------------------------------
@@ -633,6 +640,7 @@ MAT_PARAMS = np.array([
     [ 2.5e6,   0.0, 1.00, 0.010, 1.00, 298.0, 1980.0,  830.0, 1650.0, 0.85e9], # 21: Silica Sand / Sandbag (low bag cohesion -> granular)
     [   0.0,   0.0, 1.00, 0.000, 1.00, 298.0,  373.2, 4184.0, 1000.0, 1.0e6],  # 22: Liquid Water (inviscid cavitation fluid branch)
     [ 5.0e6, 15.0e6, 0.40, 0.015, 1.00, 298.0,  580.0, 1340.0,  650.0, 0.60e9], # 23: Woven Burlap / Canvas Fabric (soft compression, 45 MPa tear)
+    [ 0.8e6,  2.5e6, 0.45, 0.025, 1.00, 298.0,  355.0, 3800.0, 1060.0, 0.08e9], # 24: 10% Ballistic Gelatin (soft viscoelastic hydrogel)
 ], dtype=np.float32)
 
 # ---------------------------------------------------------------------------
@@ -663,6 +671,7 @@ MAT_EOS_PARAMS = np.array([
     [1550.0, 1.60, 0.50, 2500.0],  # 21: Compacted Silica Sand
     [1480.0, 1.98, 0.28,  373.2],  # 22: Liquid Water (Hugoniot)
     [1400.0, 1.40, 0.60,  750.0],  # 23: Woven Burlap / Canvas Fabric
+    [1520.0, 1.92, 0.30,  373.2],  # 24: 10% Ballistic Gelatin (water-like shock Hugoniot)
 ], dtype=np.float32)
 
 # Dynamic Spall / Tensile Failure Strength (Pa)
@@ -691,6 +700,7 @@ MAT_SPALL_STRENGTH = np.array([
     0.0005e9,# 21: Silica Sand / Sandbag (~0.5 MPa bag skin rupture -> granular)
     0.0,     # 22: Liquid Water (instant tensile cavitation, p >= 0)
     0.045e9, # 23: Woven Burlap / Canvas Fabric (~45 MPa tensile rip threshold)
+    0.015e9, # 24: Ballistic Gelatin (~15 MPa dynamic cavitation & tear threshold)
 ], dtype=np.float32)
 
 # Johnson-Cook Damage Parameters: [D1, D2, D3, D4, D5]
@@ -720,6 +730,7 @@ MAT_DAMAGE_PARAMS = np.array([
     [0.00,  0.04, -0.25, 0.000, 0.00],  # 21: Silica Sand / Sandbag (instant bag rupture -> granular flow)
     [0.00,  1.00,  0.00, 0.000, 0.00],  # 22: Liquid Water (fluid cavitation branch, no solid damage)
     [0.05,  0.30, -0.50, 0.010, 0.50],  # 23: Woven Burlap / Canvas Fabric (stretches briefly then rips)
+    [0.15,  0.85, -0.40, 0.010, 0.30],  # 24: Ballistic Gelatin (dramatic temporary cavity stretch then clean tear)
 ], dtype=np.float32)
 
 # ---------------------------------------------------------------------------
@@ -756,6 +767,7 @@ MAT_PYRO_PARAMS = np.array([
     [   0.0,    0.0,    0.0,   0.0],  # 21: Silica Sand
     [   0.0,    0.0,    0.0,   0.0],  # 22: Liquid Water
     [   0.0,    0.0,    0.0,   0.0],  # 23: Woven Burlap / Canvas Fabric
+    [   0.0,    0.0,    0.0,   0.0],  # 24: Ballistic Gelatin
 ], dtype=np.float32)
 
 # ---------------------------------------------------------------------------
@@ -789,6 +801,7 @@ MAT_WEIBULL_PARAMS = np.array([
     [0.08, 0.012],  # 21: Silica Sand (fine granular plume)
     [0.00, 0.015],  # 22: Liquid Water (smooth hydrodynamic splash)
     [0.16, 0.024],  # 23: Woven Burlap / Canvas Fabric (torn cloth strips)
+    [0.10, 0.020],  # 24: Ballistic Gelatin (coherent wobbly gel chunks)
 ], dtype=np.float32)
 
 

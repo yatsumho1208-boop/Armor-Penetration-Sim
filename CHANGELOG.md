@@ -10,7 +10,8 @@ Format adheres to [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) and [
 
 | Version | Release Date | Primary Highlights | Status |
 | :--- | :--- | :--- | :--- |
-| **[v9.2.6](#926---2026-12-23)** | Dec 23, 2026 | 🔥 **HEAT / RPG / Panzerfaust Numerical Overhaul (`simulator_v8.py`, `mpm_solver_gpu.py`: Decoupled Casing, Collar & Hollow Probe Tube into Field 2 `SACRIFICIAL_JACKET`/`THIN_WINDSCREEN` So Jets Never Self-Drag, Fixed RPG/Panzerfaust Rear Wall & Open Centerline, Removed Unphysical `jet_keep` Target Velocity Injection, Tightened HEAT CFL Wave Speed to `13,500 m/s` to Prevent Thin-ERA Tunneling, and Preset-Scaled Jet Tip Velocity `0.72×/0.88×/1.0×` — HESH 100% Untouched)** | **Current** |
+| **[v9.3.0](#930---2026-12-23)** | Dec 23, 2026 | 🍮 **10% Ordnance Ballistic Gelatin (`MAT_JELLY = 24`, `NUM_MATERIALS = 25`: Soft Tearable Hydrogel `1,060 kg/m³` With Water-Like Shock Hugoniot, Dramatic Expanding Temporary Cavity, Smooth `-15 MPa` Cavitation Cutoff, Glossy Amber-Honey Wet PBR Finish & 1-Click `🍮 + Ballistic Gel` Button)**, 📊 **Armor Priority & Boolean Overlap Carving (`armor_builder_3d.py` + `simulator_v8.py`: Drag-and-Drop + `▲`/`▼` Priority Reordering in Plates List + Vectorized `int64` 3D Voxel Carving So Higher-Priority Pieces Own Overlapping Space With Zero `2×`-Density Explosions)** | **Current** |
+| **[v9.2.6](#926---2026-12-23)** | Dec 23, 2026 | 🔥 **HEAT / RPG / Panzerfaust Numerical Overhaul (`simulator_v8.py`, `mpm_solver_gpu.py`: Decoupled Casing, Collar & Hollow Probe Tube into Field 2 `SACRIFICIAL_JACKET`/`THIN_WINDSCREEN` So Jets Never Self-Drag, Fixed RPG/Panzerfaust Rear Wall & Open Centerline, Removed Unphysical `jet_keep` Target Velocity Injection, Tightened HEAT CFL Wave Speed to `13,500 m/s` to Prevent Thin-ERA Tunneling, and Preset-Scaled Jet Tip Velocity `0.72×/0.88×/1.0×` — HESH 100% Untouched)** | Verified |
 | **[v9.2.5](#925---2026-12-23)** | Dec 23, 2026 | 🛡️ **AP / APCBC / APHE / APHECBC Realism Overhaul (`mpm_solver_gpu.py`, `simulator_v8.py`: Authentic APHE Base-Fuze Setback Sensitivity Requiring `≥ 1.5%` of Hardened Steel Body Shocked `> 1.4 GPa` So Thin 5–10 mm Skirts Over-Penetrate Without Arming, Beefier `13% L` Blunt Soft-Steel Penetrative Cap on `APCBC`/`APHECBC`, Decoupled `SACRIFICIAL_JACKET` Driving Band & Guaranteed Fuze-to-Cavity Contact on `SHELL_APHE`)** | Verified |
 | **[v9.2.4](#924---2026-12-23)** | Dec 23, 2026 | 🎯 **APCR & HVAP Physics & Geometry Overhaul (`simulator_v8.py`, `mpm_solver_gpu.py`, `material_models_3d.py`: Authentic Hollow Thin-Walled Ballistic Windshields Tagged `THIN_WINDSCREEN`, Extended WC-Co Penetrator Core Sectional Density, Fixed `MAT_WC` Tensile-Spall Damper & CFL-Safe Shear Modulus `185 GPa` So Cores Punch Flat RHA Cleanly While Shattering on Steep Slopes, Plus `core_material` Override Support)** | Verified |
 | **[v9.2.3](#923---2026-12-22)** | Dec 22, 2026 | 🪨 **Optional `🪨 Material Microstructure (Jitter + Grain Flaws)` Pre-Simulation Mode (`--microstructure` CLI & Desktop App Tickbox: `±12%` Interior-Only Sub-Cell Position Jitter Keeping Outer Plate Faces Flat + 3D Macro-Grain Fracture Toughness Octave — Zero GPU Runtime Cost)**, ✨ **Fixed Depth-Cliff Normal Explosion & Black SSAO/Scorch Crush on Ultra Spall Shards (`render_3d_batch.py`: Depth-Gated `edge_cut` Facet Normals & Gleaming Raw-Steel Shrapnel Shading)** | Verified |
@@ -50,6 +51,19 @@ Format adheres to [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) and [
 | **[v8.4.1](#841---2026-10-27)** | Oct 27, 2026 | 🎯 **Terminal Ballistics Physics Recalibration**, 🛡️ **Armor Over-Strength Fixed**, 📉 **Compressive Failure Strain Capped**, ⛰️ **Failed Rubble Shear Limits** | Verified |
 | **[v8.4.0](#840---2026-10-27)** | Oct 27, 2026 | 🔄 **Complete BHN Hardness Removal & Revert**, 🎯 **3D Shell Nose-Tip Coordinate Alignment**, 🌐 **Arena Domain Resizing & Persistence**, 📦 **3D Domain Constraint Wireframe Box**, 📥 **3D CAD Model Importer (.stl/.obj)** | Verified |
 | **[v8.3.0](#830---2026-10-27)** | Oct 27, 2026 | 🎨 **Complete Dark Theme Overhaul** (Zero White Backgrounds), ⏱️ **HESH Fuze Delay Halved** | Verified |
+
+---
+
+## [9.3.0] - 2026-12-23
+
+### Added
+- **🍮 10% Ordnance Ballistic Gelatin (`MAT_JELLY = 24`, `NUM_MATERIALS: 24 → 25`) (`material_models_3d.py`, `mpm_solver_gpu.py`, `render_3d_batch.py`, `gl_viewport_3d.py`, `armor_builder_3d.py`):**
+  - Authentic FBI/NATO ballistic gelatin (`1,060 kg/m³`, `C0 = 1,520 m/s` water-like Hugoniot, soft `0.08 GPa` shear modulus, `0.8 MPa` yield so blocks hold their shape in mid-air without a tank container, `0.85` elongation & `-15 MPa` smooth cavitation cutoff) producing dramatic expanding temporary cavities, hydrodynamic projectile slowdown, and tearing gel chunks.
+  - Glossy translucent amber-honey wet PBR finish (`is_water` Fresnel reflection branch) + automatic exemption from `Hide Pulverized Spall Dust` & hull-rim pinning.
+  - Added 1-click **`🍮 + Ballistic Gel`** button (`400 × 250 × 250 mm` block) in Armor Builder `Special:` bar and **`🍮 Gel`** quick-material button.
+- **📊 Armor Priority & Boolean Overlap Carving (`armor_builder_3d.py`, `simulator_v8.py`):**
+  - Plates list now shows priority rank (`#1`, `#2`, `#3`...) with **click-and-drag reordering** plus quick **`▲` / `▼`** priority buttons (integrated with Undo/Redo; list order *is* priority, zero JSON schema change).
+  - Vectorized `int64` 3D voxel carving at spawn time (`_carve_priority_voxels()`, running before microstructure jitter) ensures higher-priority armor pieces claim overlapping 3D space first while lower-priority pieces carve cleanly around them — enabling embedded steel-in-gel, flush sandbags, and watertight plate seams with `0.0 GPa` pre-impact stability.
 
 ---
 

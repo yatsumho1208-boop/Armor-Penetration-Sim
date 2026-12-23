@@ -1407,7 +1407,11 @@ class APSDesktopApp(QMainWindow):
             self.viewport.set_light_theme(self.light_theme)
 
     def _append_log(self, msg: str):
+        sb = self.txt_console.verticalScrollBar()
+        at_bottom = (sb.value() >= sb.maximum() - 4) if sb is not None else True
         self.txt_console.appendPlainText(msg)
+        if sb is not None and at_bottom:
+            sb.setValue(sb.maximum())
 
     def closeEvent(self, event):
         if self.worker_proc and self.worker_proc.state() == QProcess.Running:

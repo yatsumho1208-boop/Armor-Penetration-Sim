@@ -1009,6 +1009,7 @@ def render_screen_space_smooth_surface_numba(
     mask_temp = mask_buf.copy()
 
     close_iters = 5 if hide_spall == 1 else 3
+    z_fg_gap = depth_scale_world * 0.85
     for close_pass in range(close_iters):
         for py in nb.prange(2, height - 2):
             for px in range(2, width - 2):
@@ -1057,6 +1058,72 @@ def render_screen_space_smooth_surface_numba(
                         wz_temp[py, px] = wz_sum * inv_c
                         mat_temp[py, px] = best_m
                         mask_temp[py, px] = 1
+                else:
+                    # V9.3.0 Foreground Depth-Pinhole Closing:
+                    # Closes 1-2 px screen-door gaps on a foreground shell/plate when a deeper
+                    # background object (armor/gel/crater wall) is poking through behind it!
+                    zc_bg = z_buf[py, px]
+                    z_thr = zc_bg + z_fg_gap
+                    horiz_fg = (
+                        mask_buf[py, px - 1] == 1 and spall_buf[py, px - 1] == 0 and z_buf[py, px - 1] > z_thr and
+                        mask_buf[py, px + 1] == 1 and spall_buf[py, px + 1] == 0 and z_buf[py, px + 1] > z_thr
+                    )
+                    vert_fg = (
+                        mask_buf[py - 1, px] == 1 and spall_buf[py - 1, px] == 0 and z_buf[py - 1, px] > z_thr and
+                        mask_buf[py + 1, px] == 1 and spall_buf[py + 1, px] == 0 and z_buf[py + 1, px] > z_thr
+                    )
+                    diag1_fg = (
+                        mask_buf[py - 1, px - 1] == 1 and spall_buf[py - 1, px - 1] == 0 and z_buf[py - 1, px - 1] > z_thr and
+                        mask_buf[py + 1, px + 1] == 1 and spall_buf[py + 1, px + 1] == 0 and z_buf[py + 1, px + 1] > z_thr
+                    )
+                    diag2_fg = (
+                        mask_buf[py - 1, px + 1] == 1 and spall_buf[py - 1, px + 1] == 0 and z_buf[py - 1, px + 1] > z_thr and
+                        mask_buf[py + 1, px - 1] == 1 and spall_buf[py + 1, px - 1] == 0 and z_buf[py + 1, px - 1] > z_thr
+                    )
+                    cnt = 0
+                    z_sum = 0.0
+                    r_sum = 0.0
+                    g_sum = 0.0
+                    b_sum = 0.0
+                    d_sum = 0.0
+                    t_sum = 0.0
+                    wx_sum = 0.0
+                    wy_sum = 0.0
+                    wz_sum = 0.0
+                    best_z = -1e9
+                    best_m = -1
+                    for ky in range(-1, 2):
+                        for kx in range(-1, 2):
+                            if mask_buf[py + ky, px + kx] == 1 and spall_buf[py + ky, px + kx] == 0:
+                                zn = z_buf[py + ky, px + kx]
+                                if zn > z_thr:
+                                    cnt += 1
+                                    z_sum += zn
+                                    r_sum += r_buf[py + ky, px + kx]
+                                    g_sum += g_buf[py + ky, px + kx]
+                                    b_sum += b_buf[py + ky, px + kx]
+                                    d_sum += dmg_buf[py + ky, px + kx]
+                                    t_sum += tmp_buf[py + ky, px + kx]
+                                    wx_sum += wx_buf[py + ky, px + kx]
+                                    wy_sum += wy_buf[py + ky, px + kx]
+                                    wz_sum += wz_buf[py + ky, px + kx]
+                                    if zn > best_z:
+                                        best_z = zn
+                                        best_m = mat_buf[py + ky, px + kx]
+                    if cnt >= 4 or ((horiz_fg or vert_fg or diag1_fg or diag2_fg) and cnt >= 2):
+                        inv_c = 1.0 / float(cnt)
+                        z_temp[py, px] = z_sum * inv_c
+                        r_temp[py, px] = r_sum * inv_c
+                        g_temp[py, px] = g_sum * inv_c
+                        b_temp[py, px] = b_sum * inv_c
+                        dmg_temp[py, px] = d_sum * inv_c
+                        tmp_temp[py, px] = t_sum * inv_c
+                        wx_temp[py, px] = wx_sum * inv_c
+                        wy_temp[py, px] = wy_sum * inv_c
+                        wz_temp[py, px] = wz_sum * inv_c
+                        mat_temp[py, px] = best_m
+                        mask_temp[py, px] = 1
+                        spall_buf[py, px] = 0
 
         for py in nb.prange(height):
             for px in range(width):
@@ -1370,7 +1437,7 @@ def render_screen_space_smooth_surface_numba(
 
             # Material metallic/roughness properties (V9.1.2 ANSYS-grade PBR material finishes)
             dmg_c = min(1.0, max(0.0, dmg_buf[py, px])) if apply_phys_fx == 1 else 0.0
-            is_water = (m_c == 22)
+            is_water = (m_c == 22 or m_c == 24)
             is_gold = (m_c == 20)
             is_mineral = (m_c == 19 or m_c == 21 or m_c == 23)
             is_matte = (m_c == 8 or m_c == 10 or m_c == 3 or m_c == 6 or is_mineral)
@@ -2007,7 +2074,7 @@ def fast_render_3d_viewport(pos, data_dict, visual_mode="mat_id", azimuth=45.0, 
         if m_pre is None:
             keep_b = d_pre <= 0.72
         else:
-            keep_b = (d_pre <= 0.72) | (m_pre == 3) | (m_pre == 21) | (m_pre == 22)
+            keep_b = (d_pre <= 0.72) | (m_pre == 3) | (m_pre == 21) | (m_pre == 22) | (m_pre == 24)
         if not np.all(keep_b):
             pos_cut = pos_cut[keep_b]
             data_cut = {k: (v[keep_b] if hasattr(v, "__len__") and len(v) == num_pts else v) for k, v in data_cut.items()}
@@ -2065,12 +2132,15 @@ def fast_render_3d_viewport(pos, data_dict, visual_mode="mat_id", azimuth=45.0, 
         base_factor_raw = max(0.0022, min(0.0105, 0.0040 * ((250000.0 / float(pts_for_rad)) ** (1.0 / 3.0))))
         if smooth_surface:
             # Independent Armor (default 80% overlap) vs Shell (default 0% overlap) fusion radius!
+            # V9.3.0: Keep shell base splat >= 0.85x base_factor_raw so shells never fall below
+            # 1-cell coverage and let deeper armor/gel poke through as a screen-door dot grid.
             rs_c = max(0.0, min(2.5, float(radius_scale)))
             prs_c = max(0.0, min(2.5, float(proj_radius_scale)))
             base_factor = base_factor_raw * (0.65 + 0.78 * rs_c)
-            proj_factor = base_factor_raw * (0.65 + 0.78 * prs_c)
+            proj_factor = base_factor_raw * (0.85 + 0.65 * prs_c)
             radius = max(2, min(36, int(round(scale * base_factor))))
-            radius_proj = max(1, min(36, int(round(scale * proj_factor))))
+            min_proj_r = 2 if radius >= 3 else 1
+            radius_proj = max(min_proj_r, min(36, int(round(scale * proj_factor))))
         else:
             base_factor = base_factor_raw * (max(0.35, min(2.5, float(radius_scale))) if radius_scale != 1.0 else 1.0)
             radius = max(2, min(36, int(round(scale * base_factor))))
@@ -2359,7 +2429,7 @@ def render_3d_frame(pos, data_dict, visual_mode="mat_id", azimuth=45.0, elevatio
         if m_pre is None:
             keep_b = d_pre <= 0.72
         else:
-            keep_b = (d_pre <= 0.72) | (m_pre == 3) | (m_pre == 21) | (m_pre == 22)
+            keep_b = (d_pre <= 0.72) | (m_pre == 3) | (m_pre == 21) | (m_pre == 22) | (m_pre == 24)
         if not np.all(keep_b):
             pos_cut = pos_cut[keep_b]
             data_cut = {k: (v[keep_b] if hasattr(v, "__len__") and len(v) == num_pts else v) for k, v in data_cut.items()}

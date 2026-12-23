@@ -20,7 +20,7 @@ from material_models_3d import (
     MAT_RHA, MAT_TUNGSTEN, MAT_AL, MAT_EXPLOSIVE, MAT_SOFT_STEEL, MAT_COPPER,
     MAT_FUZE, MAT_DU, MAT_CERAMIC, MAT_PROJECTILE_STEEL, MAT_RUBBER, MAT_TITANIUM,
     MAT_FHA, MAT_WC, MAT_KEVLAR, MAT_AL_FOAM, MAT_TEXTOLITE, MAT_CHA, MAT_HHS,
-    MAT_CONCRETE, MAT_GOLD, MAT_SAND, MAT_WATER, MAT_FABRIC, DENSITY_MAP,
+    MAT_CONCRETE, MAT_GOLD, MAT_SAND, MAT_WATER, MAT_FABRIC, MAT_JELLY, DENSITY_MAP,
     SHELL_NAME_MAP, get_default_fuze_delay, compute_apfsds_geometry,
     EXPLOSIVE_TYPES, DEFAULT_EXPLOSIVE_BY_SHELL, compute_aphe_cavity_geometry,
     estimate_analytical_penetration_mm,
@@ -116,6 +116,7 @@ MAT_FACE_COLORS = {
     "MAT_SAND": {"base": "#D1B880", "hi": "#E6D2A3", "shadow": "#9C8454"},
     "MAT_WATER": {"base": "#2E9EEB", "hi": "#69C2FF", "shadow": "#1565A6"},
     "MAT_FABRIC": {"base": "#947045", "hi": "#B58E5E", "shadow": "#63492B"},
+    "MAT_JELLY": {"base": "#EBAD47", "hi": "#FFD078", "shadow": "#B5791E"},
 }
 
 AVAILABLE_ARMOR_MATERIALS = [
@@ -142,6 +143,7 @@ AVAILABLE_ARMOR_MATERIALS = [
     "MAT_SAND",
     "MAT_WATER",
     "MAT_FABRIC",
+    "MAT_JELLY",
 ]
 
 
@@ -1214,24 +1216,30 @@ class ArmorBuilder3DApp:
         sec_list.pack(fill=tk.X, padx=6, pady=4)
         card_list = sec_list.body
 
-        self.plate_tree = ttk.Treeview(card_list, columns=("height", "width", "pitch", "thick"), height=3, selectmode="browse")
-        self.plate_tree.heading("#0", text="Plate Name")
+        self.plate_tree = ttk.Treeview(card_list, columns=("height", "width", "pitch", "thick"), height=4, selectmode="browse")
+        self.plate_tree.heading("#0", text="Priority / Plate Name (Drag to Reorder)")
         self.plate_tree.heading("height", text="Height (mm)")
         self.plate_tree.heading("width", text="Width (mm)")
         self.plate_tree.heading("pitch", text="Pitch (deg)")
         self.plate_tree.heading("thick", text="Thick (mm)")
-        self.plate_tree.column("#0", width=140)
-        self.plate_tree.column("height", width=70)
-        self.plate_tree.column("width", width=70)
-        self.plate_tree.column("pitch", width=65)
-        self.plate_tree.column("thick", width=65)
+        self.plate_tree.column("#0", width=165)
+        self.plate_tree.column("height", width=65)
+        self.plate_tree.column("width", width=65)
+        self.plate_tree.column("pitch", width=60)
+        self.plate_tree.column("thick", width=60)
         self.plate_tree.pack(fill=tk.X, pady=(4, 6))
         self.plate_tree.bind("<<TreeviewSelect>>", self._on_plate_selected)
+        self._drag_plate_src = None
+        self.plate_tree.bind("<ButtonPress-1>", self._on_plate_drag_start, add="+")
+        self.plate_tree.bind("<B1-Motion>", self._on_plate_drag_motion, add="+")
+        self.plate_tree.bind("<ButtonRelease-1>", self._on_plate_drag_drop, add="+")
 
         btn_row = ttk.Frame(card_list, style="CardInner.TFrame")
         btn_row.pack(fill=tk.X, pady=(0, 2))
         ttk.Button(btn_row, text="➕ Add Plate", command=self.add_plate).pack(side=tk.LEFT, padx=2)
         ttk.Button(btn_row, text="🗑️ Remove", command=self.remove_plate).pack(side=tk.LEFT, padx=2)
+        ttk.Button(btn_row, text="▲", width=3, command=lambda: self.move_plate_priority(-1)).pack(side=tk.LEFT, padx=1)
+        ttk.Button(btn_row, text="▼", width=3, command=lambda: self.move_plate_priority(1)).pack(side=tk.LEFT, padx=1)
         ttk.Button(btn_row, text="📋 Dup Slope", command=self.duplicate_plate).pack(side=tk.LEFT, padx=2)
         ttk.Button(btn_row, text="↔️ Dup Z", command=self.duplicate_plate_sideways).pack(side=tk.LEFT, padx=2)
         ttk.Button(btn_row, text="📥 CAD", command=self.import_3d_model).pack(side=tk.LEFT, padx=2)
@@ -1263,6 +1271,7 @@ class ArmorBuilder3DApp:
         ttk.Label(btn_row3c, text="Special:", font=("Segoe UI", 8), foreground="#90A4AE").pack(side=tk.LEFT, padx=(2, 4))
         ttk.Button(btn_row3c, text="🧱 + Sandbag", command=lambda: self.add_plate_preset("sandbag")).pack(side=tk.LEFT, padx=2)
         ttk.Button(btn_row3c, text="💧 + Water Tank", command=lambda: self.add_plate_preset("water_tank")).pack(side=tk.LEFT, padx=2)
+        ttk.Button(btn_row3c, text="🍮 + Ballistic Gel", command=lambda: self.add_plate_preset("ballistic_gel")).pack(side=tk.LEFT, padx=2)
 
         btn_row4 = ttk.Frame(card_list, style="CardInner.TFrame")
         btn_row4.pack(fill=tk.X, pady=(4, 0))
@@ -1471,7 +1480,8 @@ class ArmorBuilder3DApp:
         btn_mat_presets2.pack(fill=tk.X, pady=(0, 2))
         ttk.Label(btn_mat_presets2, text="          ", font=("Segoe UI", 8), foreground="#90A4AE").pack(side=tk.LEFT, padx=(2, 4))
         for mat_key, label in [("MAT_CONCRETE", "🏛️ Concrete"), ("MAT_GOLD", "🪙 Gold"),
-                               ("MAT_SAND", "🧱 Sand"), ("MAT_WATER", "💧 Water"), ("MAT_FABRIC", "🧵 Fabric")]:
+                               ("MAT_SAND", "🧱 Sand"), ("MAT_WATER", "💧 Water"), ("MAT_FABRIC", "🧵 Fabric"),
+                               ("MAT_JELLY", "🍮 Gel")]:
             ttk.Button(btn_mat_presets2, text=label, command=lambda m=mat_key: self._set_layer_mat_quick(m)).pack(side=tk.LEFT, padx=1)
 
         # Face-Hardened (FHA) options
@@ -1774,6 +1784,7 @@ class ArmorBuilder3DApp:
             "MAT_SAND": DENSITY_MAP.get(MAT_SAND, 1650.0),
             "MAT_WATER": DENSITY_MAP.get(MAT_WATER, 1000.0),
             "MAT_FABRIC": DENSITY_MAP.get(MAT_FABRIC, 650.0),
+            "MAT_JELLY": DENSITY_MAP.get(MAT_JELLY, 1060.0),
         }
         sel_mass_kg = 0.0
         for idx_p, p in enumerate(self.config.get("plates", [])):
@@ -3165,6 +3176,29 @@ class ArmorBuilder3DApp:
             self.selected_plate_idx = len(self.config["plates"]) - 1
             self.refresh_ui()
             return
+        if preset_key == "ballistic_gel":
+            # V9.3.0 Standard FBI / NATO 10% Ordnance Ballistic Gelatin Block (400 x 250 x 250 mm)
+            x_pos, y_pos, z_pos = 80.0, 0.0, 0.0
+            plates = self.config.get("plates", [])
+            if 0 <= self.selected_plate_idx < len(plates):
+                ref = plates[self.selected_plate_idx]
+                ref_thick = sum(float(l.get("thickness", 50.0)) for l in ref.get("layers", []))
+                x_pos = round(float(ref.get("x", 0.0)) + 0.5 * (ref_thick + 400.0) + 15.0, 1)
+                y_pos = round(float(ref.get("y", 0.0)), 1)
+                z_pos = round(float(ref.get("z", 0.0)), 1)
+            gel_block = {
+                "name": "Ballistic Gelatin Block (400mm 10% Gel)",
+                "type": "box",
+                "x": x_pos, "y": y_pos, "z": z_pos,
+                "pitch": 0.0, "yaw": 0.0, "roll": 0.0,
+                "height": 250.0, "width": 250.0,
+                "layers": [{"material": "MAT_JELLY", "thickness": 400.0}],
+                "is_fixed": False, "anchor_mode": "free",
+            }
+            self.config.setdefault("plates", []).append(gel_block)
+            self.selected_plate_idx = len(self.config["plates"]) - 1
+            self.refresh_ui()
+            return
         spec = presets.get(preset_key, presets["era_k5"])
         new_thick = sum(float(l["thickness"]) for l in spec["layers"])
         gap_mm = float(spec.get("gap_mm", 20.0))
@@ -4297,12 +4331,55 @@ class ArmorBuilder3DApp:
         except Exception as e:
             messagebox.showerror("Save Error", f"Failed to save:\n{e}")
 
+    def move_plate_priority(self, delta: int):
+        """V9.3.0 Moves selected armor plate up (-1, higher priority) or down (+1, lower priority)."""
+        plates = self.config.get("plates", [])
+        idx = self.selected_plate_idx
+        new_idx = idx + int(delta)
+        if not (0 <= idx < len(plates)) or not (0 <= new_idx < len(plates)):
+            return
+        if hasattr(self, "_push_undo"):
+            self._push_undo()
+        plates[idx], plates[new_idx] = plates[new_idx], plates[idx]
+        self.selected_plate_idx = new_idx
+        self.refresh_ui()
+
+    def _on_plate_drag_start(self, event):
+        iid = self.plate_tree.identify_row(event.y)
+        self._drag_plate_src = int(iid) if (iid and iid.isdigit()) else None
+
+    def _on_plate_drag_motion(self, event):
+        if self._drag_plate_src is None:
+            return
+        iid = self.plate_tree.identify_row(event.y)
+        if iid and iid.isdigit():
+            self.plate_tree.selection_set(iid)
+
+    def _on_plate_drag_drop(self, event):
+        src = self._drag_plate_src
+        self._drag_plate_src = None
+        if src is None:
+            return
+        iid = self.plate_tree.identify_row(event.y)
+        if not (iid and iid.isdigit()):
+            return
+        dst = int(iid)
+        plates = self.config.get("plates", [])
+        if src == dst or not (0 <= src < len(plates)) or not (0 <= dst < len(plates)):
+            return
+        if hasattr(self, "_push_undo"):
+            self._push_undo()
+        item = plates.pop(src)
+        plates.insert(dst, item)
+        self.selected_plate_idx = dst
+        self.refresh_ui()
+
     def refresh_ui(self):
         self.plate_tree.delete(*self.plate_tree.get_children())
         for idx, p in enumerate(self.config.get("plates", [])):
             total_thk = sum(float(l.get("thickness", 0.0)) for l in p.get("layers", []))
             pitch = p.get("pitch", p.get("angle", 0.0))
-            self.plate_tree.insert("", "end", iid=str(idx), text=p.get("name", "Plate"),
+            self.plate_tree.insert("", "end", iid=str(idx), text=f"#{idx+1}  {p.get('name', 'Plate')}",
                                    values=(p.get("height", 600.0), p.get("width", 500.0), pitch, total_thk))
 
         if self.config.get("plates"):

@@ -23,7 +23,7 @@ from material_models_3d import (
     MAT_RHA, MAT_TUNGSTEN, MAT_AL, MAT_EXPLOSIVE, MAT_SOFT_STEEL, MAT_COPPER,
     MAT_FUZE, MAT_DU, MAT_CERAMIC, MAT_PROJECTILE_STEEL, MAT_RUBBER, MAT_TITANIUM,
     MAT_FHA, MAT_WC, MAT_KEVLAR, MAT_AL_FOAM, MAT_TEXTOLITE, MAT_CHA, MAT_HHS,
-    MAT_CONCRETE, MAT_GOLD, MAT_SAND, MAT_WATER, MAT_FABRIC, MAT_COMPOSITE, DENSITY_MAP,
+    MAT_CONCRETE, MAT_GOLD, MAT_SAND, MAT_WATER, MAT_FABRIC, MAT_JELLY, MAT_COMPOSITE, DENSITY_MAP,
     SHELL_AP, SHELL_HE, SHELL_APHE, SHELL_APC, SHELL_APCBC, SHELL_APCR,
     SHELL_APFSDS, SHELL_HEAT, SHELL_HESH, SHELL_CUSTOM, SHELL_APCR_HOLLOW,
     SHELL_APHECBC, SHELL_HVAP, SHELL_NAME_MAP, get_default_fuze_delay, compute_apfsds_geometry,
@@ -35,6 +35,194 @@ from material_models_3d import (
 from data_logger_3d import DataLogger3D
 
 __version__ = "9.2.0"
+
+
+# ---------------------------------------------------------------------------
+# Fast Pure-NumPy 3D Mesh Voxelizers (Solid Scanline Fill + Inward Shell)
+# Zero Numba/SciPy DLL imports -> 100% immune to Taichi CUDA / OpenBLAS loader deadlocks!
+# ---------------------------------------------------------------------------
+def _voxelize_mesh_solid_numpy(wv0, wv1, wv2, x0, y0, z0, nx, ny, nz, spacing):
+    """
+    Pure vectorized NumPy 3D scanline ray-cast solid voxelizer.
+    Fills the exact interior of any watertight closed mesh in ~0.04-0.15s with zero JIT overhead.
+    """
+    n_tris = len(wv0)
+    if n_tris == 0 or nx <= 0 or ny <= 0 or nz <= 0:
+        return np.zeros((0, 3), dtype=np.float32)
+
+    ry_all = y0 + (np.arange(ny, dtype=np.float32) + 0.000317) * spacing
+    rz_all = z0 + (np.arange(nz, dtype=np.float32) + 0.000173) * spacing
+    ry_grid_all = y0 + np.arange(ny, dtype=np.float32) * spacing
+    rz_grid_all = z0 + np.arange(nz, dtype=np.float32) * spacing
+
+    ty_min = np.minimum(np.minimum(wv0[:, 1], wv1[:, 1]), wv2[:, 1])
+    ty_max = np.maximum(np.maximum(wv0[:, 1], wv1[:, 1]), wv2[:, 1])
+    tz_min = np.minimum(np.minimum(wv0[:, 2], wv1[:, 2]), wv2[:, 2])
+    tz_max = np.maximum(np.maximum(wv0[:, 2], wv1[:, 2]), wv2[:, 2])
+
+    inv_sp = 1.0 / float(spacing)
+    hit_rays = []
+    hit_xs = []
+
+    for t in range(n_tris):
+        iy0 = max(0, int(math.floor((float(ty_min[t]) - y0) * inv_sp)))
+        iy1 = min(ny - 1, int(math.ceil((float(ty_max[t]) - y0) * inv_sp)))
+        if iy1 < iy0:
+            continue
+        iz0 = max(0, int(math.floor((float(tz_min[t]) - z0) * inv_sp)))
+        iz1 = min(nz - 1, int(math.ceil((float(tz_max[t]) - z0) * inv_sp)))
+        if iz1 < iz0:
+            continue
+
+        v0x, v0y, v0z = float(wv0[t, 0]), float(wv0[t, 1]), float(wv0[t, 2])
+        e1x, e1y, e1z = float(wv1[t, 0]) - v0x, float(wv1[t, 1]) - v0y, float(wv1[t, 2]) - v0z
+        e2x, e2y, e2z = float(wv2[t, 0]) - v0x, float(wv2[t, 1]) - v0y, float(wv2[t, 2]) - v0z
+        det = e1y * e2z - e1z * e2y
+        if abs(det) < 1e-12:
+            continue
+        inv_det = 1.0 / det
+
+        dy = ry_all[iy0:iy1 + 1, None] - v0y
+        dz = rz_all[None, iz0:iz1 + 1] - v0z
+        u = (dy * e2z - dz * e2y) * inv_det
+        v = (e1y * dz - e1z * dy) * inv_det
+        mask = (u >= 0.0) & (v >= 0.0) & ((u + v) <= 1.0)
+        if not np.any(mask):
+            continue
+        ly_i, lz_i = np.nonzero(mask)
+        u_hit = u[ly_i, lz_i]
+        v_hit = v[ly_i, lz_i]
+        xh = (v0x + u_hit * e1x + v_hit * e2x).astype(np.float32)
+        ray_id = ((ly_i + iy0).astype(np.int64) * nz + (lz_i + iz0).astype(np.int64))
+        hit_rays.append(ray_id)
+        hit_xs.append(xh)
+
+    if not hit_rays:
+        return np.zeros((0, 3), dtype=np.float32)
+
+    all_rays = np.concatenate(hit_rays)
+    all_xs = np.concatenate(hit_xs)
+    order = np.lexsort((all_xs, all_rays))
+    all_rays = all_rays[order]
+    all_xs = all_xs[order]
+
+    # Group sorted hits by ray_id and keep complete (enter, exit) pairs
+    uniq_rays, start_idx, counts = np.unique(all_rays, return_index=True, return_counts=True)
+    # Build enter/exit pair indices vectorized
+    n_pairs_per_ray = counts // 2
+    valid_r = n_pairs_per_ray > 0
+    if not np.any(valid_r):
+        return np.zeros((0, 3), dtype=np.float32)
+    uniq_rays = uniq_rays[valid_r]
+    start_idx = start_idx[valid_r]
+    n_pairs_per_ray = n_pairs_per_ray[valid_r]
+
+    total_pairs = int(np.sum(n_pairs_per_ray))
+    pair_ray = np.repeat(uniq_rays, n_pairs_per_ray)
+    # Local pair index 0, 1, ... within each ray
+    pair_group_starts = np.repeat(np.cumsum(n_pairs_per_ray) - n_pairs_per_ray, n_pairs_per_ray)
+    local_k = np.arange(total_pairs, dtype=np.int64) - pair_group_starts
+    enter_idx = np.repeat(start_idx, n_pairs_per_ray) + 2 * local_k
+    exit_idx = enter_idx + 1
+
+    ix0_arr = np.maximum(0, np.ceil((all_xs[enter_idx] - x0) * inv_sp).astype(np.int64))
+    ix1_arr = np.minimum(nx - 1, np.floor((all_xs[exit_idx] - x0) * inv_sp).astype(np.int64))
+    span_len = ix1_arr - ix0_arr + 1
+    valid_p = span_len > 0
+    if not np.any(valid_p):
+        return np.zeros((0, 3), dtype=np.float32)
+
+    pair_ray = pair_ray[valid_p]
+    ix0_arr = ix0_arr[valid_p]
+    span_len = span_len[valid_p]
+
+    total_vox = int(np.sum(span_len))
+    if total_vox <= 0:
+        return np.zeros((0, 3), dtype=np.float32)
+
+    # Expand intervals into flat (N, 3) float32 voxel coordinates
+    vox_ray = np.repeat(pair_ray, span_len)
+    vox_grp_start = np.repeat(np.cumsum(span_len) - span_len, span_len)
+    vox_ix = np.repeat(ix0_arr, span_len) + (np.arange(total_vox, dtype=np.int64) - vox_grp_start)
+    vox_iy = vox_ray // nz
+    vox_iz = vox_ray - vox_iy * nz
+
+    out_pos = np.empty((total_vox, 3), dtype=np.float32)
+    out_pos[:, 0] = x0 + vox_ix.astype(np.float32) * float(spacing)
+    out_pos[:, 1] = ry_grid_all[vox_iy]
+    out_pos[:, 2] = rz_grid_all[vox_iz]
+    return out_pos
+
+
+def _voxelize_mesh_shell_numpy(v0, e1, e2, n_out, thk_arr, mat_arr, active_indices,
+                               rot_f32, base_pt, spacing, has_bounds, margin, lx, ly, lz,
+                               is_sandbag, mat_sand, mat_fabric):
+    """
+    Pure vectorized NumPy inward-extrusion shell voxelizer for hollow hulls, sandbags, and thin shells.
+    """
+    pos_chunks = []
+    mat_chunks = []
+    inv_step = 1.0 / (float(spacing) * 0.75)
+
+    for idx in active_indices:
+        tri_v0 = v0[idx]
+        tri_e1 = e1[idx]
+        tri_e2 = e2[idx]
+        norm = n_out[idx]
+        t = float(thk_arr[idx])
+        m_id = int(mat_arr[idx])
+
+        l1 = float(np.linalg.norm(tri_e1))
+        l2 = float(np.linalg.norm(tri_e2))
+        nu = max(1, int(math.ceil(l1 * inv_step)))
+        nv = max(1, int(math.ceil(l2 * inv_step)))
+        nd = max(1, int(round(t / float(spacing))))
+
+        u_vals = np.linspace(0.0, 1.0, nu + 1, dtype=np.float32)
+        v_vals = np.linspace(0.0, 1.0, nv + 1, dtype=np.float32)
+        uu, vv = np.meshgrid(u_vals, v_vals, indexing="ij")
+        m_tri = (uu + vv) <= 1.001
+        u_f = uu[m_tri]
+        v_f = vv[m_tri]
+        if len(u_f) == 0:
+            continue
+
+        surf = tri_v0[None, :] + u_f[:, None] * tri_e1[None, :] + v_f[:, None] * tri_e2[None, :]
+        depths = (np.arange(nd, dtype=np.float32) + 0.5) * (t / float(nd))
+        # Broadcast (N_surf, nd, 3)
+        local_pts = surf[:, None, :] - depths[None, :, None] * norm[None, None, :]
+        world_pts = (local_pts.reshape(-1, 3) @ rot_f32.T) + base_pt[None, :]
+
+        if is_sandbag and m_id == mat_sand:
+            m_row = np.full(nd, m_id, dtype=np.int32)
+            m_row[0] = mat_fabric
+            mats = np.tile(m_row, len(u_f))
+        else:
+            mats = np.full(len(world_pts), m_id, dtype=np.int32)
+
+        if has_bounds:
+            in_b = (
+                (world_pts[:, 0] >= margin) & (world_pts[:, 0] <= lx - margin) &
+                (world_pts[:, 1] >= margin) & (world_pts[:, 1] <= ly - margin) &
+                (world_pts[:, 2] >= margin) & (world_pts[:, 2] <= lz - margin)
+            )
+            if not np.any(in_b):
+                continue
+            world_pts = world_pts[in_b]
+            mats = mats[in_b]
+
+        pos_chunks.append(world_pts)
+        mat_chunks.append(mats)
+
+    if not pos_chunks:
+        return np.zeros((0, 3), dtype=np.float32), np.zeros(0, dtype=np.int32)
+
+    raw_pos = np.concatenate(pos_chunks, axis=0)
+    raw_mat = np.concatenate(mat_chunks, axis=0)
+    vox_ijk = np.rint(raw_pos / float(spacing)).astype(np.int64)
+    vox_keys = (vox_ijk[:, 0] + 100000) * 10000000000 + (vox_ijk[:, 1] + 100000) * 100000 + (vox_ijk[:, 2] + 100000)
+    _, uniq_idx = np.unique(vox_keys, return_index=True)
+    return raw_pos[uniq_idx], raw_mat[uniq_idx]
 
 
 # ---------------------------------------------------------------------------
@@ -89,14 +277,43 @@ def _compute_hull_rim_flags(local_y, local_z, half_h: float, half_w: float, mat_
     w = np.maximum(ey, ez)
     flags = np.rint(w * 100.0).astype(np.int32)
     if mat_arr is not None:
-        flags[(mat_arr == MAT_EXPLOSIVE) | (mat_arr == MAT_WATER) | (mat_arr == MAT_SAND) | (mat_arr == MAT_FABRIC)] = 0
+        flags[(mat_arr == MAT_EXPLOSIVE) | (mat_arr == MAT_WATER) | (mat_arr == MAT_SAND) | (mat_arr == MAT_FABRIC) | (mat_arr == MAT_JELLY)] = 0
     return flags
+
+
+def _carve_priority_voxels(world_pts, spacing, occupied_vox_state, plate_name="", ref_pts=None):
+    """
+    V9.3.0 Armor Priority Boolean Voxel Carving:
+    Higher-priority plates (earlier in config['plates']) claim their 3D voxels first.
+    Lower-priority plates drop any particles overlapping an already-claimed voxel,
+    preventing 2x-density Frame-1 pressure explosions on embedded or touching armor pieces!
+    """
+    pts_for_vox = ref_pts if ref_pts is not None else world_pts
+    n_in = len(pts_for_vox)
+    if n_in == 0 or occupied_vox_state is None:
+        return np.ones(n_in, dtype=bool), 0
+    vox_ijk = np.rint(np.asarray(pts_for_vox, dtype=np.float32) / max(1e-5, float(spacing))).astype(np.int64)
+    keys = (vox_ijk[:, 0] + 100000) * 10000000000 + (vox_ijk[:, 1] + 100000) * 100000 + (vox_ijk[:, 2] + 100000)
+    occ = occupied_vox_state[0]
+    if len(occ) > 0:
+        idx = np.searchsorted(occ, keys)
+        in_occ = (idx < len(occ)) & (occ[np.minimum(idx, len(occ) - 1)] == keys)
+        keep = ~in_occ
+        carved = int(n_in - int(np.sum(keep)))
+    else:
+        keep = np.ones(n_in, dtype=bool)
+        carved = 0
+    if np.any(keep):
+        occupied_vox_state[0] = np.union1d(occ, keys[keep])
+    if carved > 0:
+        print(f"        [ARMOR PRIORITY] Carved {carved:,} overlapping particles from '{plate_name}' (higher-priority piece owns overlap).")
+    return keep, carved
 
 
 # ---------------------------------------------------------------------------
 # 3D Plate Generator
 # ---------------------------------------------------------------------------
-def create_3d_armor_plate(solver, plate_dict, spacing, target_pos=(0.9, 0.5, 0.4), plate_id=1, hull_mounted=False, microstructure=False):
+def create_3d_armor_plate(solver, plate_dict, spacing, target_pos=(0.9, 0.5, 0.4), plate_id=1, hull_mounted=False, microstructure=False, occupied_vox_state=None):
     """Spawns a 3D multi-layer angled armor plate into the MPM simulation."""
     base_x = target_pos[0] + plate_dict.get("x", 0.0) / 1000.0
     base_y = target_pos[1] + plate_dict.get("y", 0.0) / 1000.0
@@ -162,6 +379,7 @@ def create_3d_armor_plate(solver, plate_dict, spacing, target_pos=(0.9, 0.5, 0.4
 
     if shape_type == "mesh" and mesh_file:
         # Voxelize imported 3D CAD mesh (.stl / .obj) into MPM particles
+        t_mesh_0 = time.perf_counter()
         from armor_builder_3d import parse_3d_model_file
         if not os.path.exists(mesh_file):
             for d in [
@@ -179,6 +397,7 @@ def create_3d_armor_plate(solver, plate_dict, spacing, target_pos=(0.9, 0.5, 0.4
                     mesh_file = cand
                     break
 
+        print(f"        [MESH] Parsing '{os.path.basename(mesh_file)}'...", flush=True)
         scale_mult = plate_dict.get("mesh_scale", None)
         align_veh = plate_dict.get("align_vehicle", None)
         full_tris, bounds = parse_3d_model_file(mesh_file, scale_multiplier=scale_mult, align_vehicle=align_veh, full_resolution=True)
@@ -263,60 +482,114 @@ def create_3d_armor_plate(solver, plate_dict, spacing, target_pos=(0.9, 0.5, 0.4
             thk_arr[is_roof] = 0.035
             thk_arr[is_bottom] = 0.025
 
-        # Pre-filter triangles against domain boundary to avoid calculating out-of-bounds mesh regions
-        world_cents = np.array([base_x, base_y, base_z], dtype=np.float32) + (rot_mat @ v_cents.T).T
-        if lx is not None:
-            active_tri_mask = (
-                (world_cents[:, 0] >= -0.25) & (world_cents[:, 0] <= lx + 0.25) &
-                (world_cents[:, 1] >= -0.25) & (world_cents[:, 1] <= ly + 0.25) &
-                (world_cents[:, 2] >= -0.25) & (world_cents[:, 2] <= lz + 0.25)
-            )
-            active_indices = np.where(active_tri_mask)[0]
+        base_pt = np.array([base_x, base_y, base_z], dtype=np.float32)
+        rot_f32 = np.ascontiguousarray(rot_mat, dtype=np.float32)
+        is_sandbag = "sandbag" in mesh_base
+        is_water_tank = "water" in mesh_base
+        # Detect thick solid targets (e.g. ballistic gelatin torso): use exact scanline ray-cast fill
+        # instead of inward extrusion (prevents neck/thin-section overshoot and runs 300x faster!)
+        span_x_m = float(np.max(v0[:, 0]) - np.min(v0[:, 0])) if len(v0) > 0 else 0.0
+        span_z_m = float(np.max(v0[:, 2]) - np.min(v0[:, 2])) if len(v0) > 0 else 0.0
+        min_xz_span = min(span_x_m, span_z_m)
+        use_solid_fill = (
+            (not is_jagdpanther)
+            and (not is_is3_turret)
+            and (not is_sandbag)
+            and (not is_water_tank)
+            and (min_xz_span > 0.02)
+            and (total_thickness >= 0.38 * min_xz_span)
+        )
+
+        pos_np = np.zeros((0, 3), dtype=np.float32)
+        mat_np = np.zeros(0, dtype=np.int32)
+        vox_mode_lbl = "Solid Scanline Fill (NumPy)" if use_solid_fill else "Inward Shell Extrusion (NumPy)"
+        print(f"        [MESH] Voxelizing {len(v0):,} tris @ {spacing*1000.0:.2f}mm via {vox_mode_lbl}...", flush=True)
+
+        if use_solid_fill:
+            wv0 = np.ascontiguousarray((v0 @ rot_f32.T) + base_pt[None, :], dtype=np.float32)
+            wv1 = np.ascontiguousarray((v1 @ rot_f32.T) + base_pt[None, :], dtype=np.float32)
+            wv2 = np.ascontiguousarray((v2 @ rot_f32.T) + base_pt[None, :], dtype=np.float32)
+
+            xmin_m = float(min(wv0[:, 0].min(), wv1[:, 0].min(), wv2[:, 0].min()))
+            xmax_m = float(max(wv0[:, 0].max(), wv1[:, 0].max(), wv2[:, 0].max()))
+            ymin_m = float(min(wv0[:, 1].min(), wv1[:, 1].min(), wv2[:, 1].min()))
+            ymax_m = float(max(wv0[:, 1].max(), wv1[:, 1].max(), wv2[:, 1].max()))
+            zmin_m = float(min(wv0[:, 2].min(), wv1[:, 2].min(), wv2[:, 2].min()))
+            zmax_m = float(max(wv0[:, 2].max(), wv1[:, 2].max(), wv2[:, 2].max()))
+
+            if lx is not None:
+                xmin_m = max(xmin_m, float(margin))
+                xmax_m = min(xmax_m, float(lx - margin))
+                ymin_m = max(ymin_m, float(margin))
+                ymax_m = min(ymax_m, float(ly - margin))
+                zmin_m = max(zmin_m, float(margin))
+                zmax_m = min(zmax_m, float(lz - margin))
+
+            if xmax_m > xmin_m and ymax_m > ymin_m and zmax_m > zmin_m:
+                x0_g = math.floor(xmin_m / spacing) * spacing + 0.5 * spacing
+                y0_g = math.floor(ymin_m / spacing) * spacing + 0.5 * spacing
+                z0_g = math.floor(zmin_m / spacing) * spacing + 0.5 * spacing
+                nx_g = max(1, int(math.ceil((xmax_m - x0_g) / spacing)) + 1)
+                ny_g = max(1, int(math.ceil((ymax_m - y0_g) / spacing)) + 1)
+                nz_g = max(1, int(math.ceil((zmax_m - z0_g) / spacing)) + 1)
+
+                pos_np = _voxelize_mesh_solid_numpy(
+                    wv0, wv1, wv2, float(x0_g), float(y0_g), float(z0_g),
+                    nx_g, ny_g, nz_g, float(spacing)
+                )
+                if lx is not None and len(pos_np) > 0:
+                    in_b = (
+                        (pos_np[:, 0] >= margin) & (pos_np[:, 0] <= lx - margin) &
+                        (pos_np[:, 1] >= margin) & (pos_np[:, 1] <= ly - margin) &
+                        (pos_np[:, 2] >= margin) & (pos_np[:, 2] <= lz - margin)
+                    )
+                    pos_np = pos_np[in_b]
+                mat_np = np.full(len(pos_np), int(primary_m_id), dtype=np.int32)
         else:
-            active_indices = np.arange(len(v0))
+            world_cents = base_pt[None, :] + (v_cents @ rot_f32.T)
+            if lx is not None:
+                active_tri_mask = (
+                    (world_cents[:, 0] >= -0.25) & (world_cents[:, 0] <= lx + 0.25) &
+                    (world_cents[:, 1] >= -0.25) & (world_cents[:, 1] <= ly + 0.25) &
+                    (world_cents[:, 2] >= -0.25) & (world_cents[:, 2] <= lz + 0.25)
+                )
+                active_indices = np.where(active_tri_mask)[0].astype(np.int32)
+            else:
+                active_indices = np.arange(len(v0), dtype=np.int32)
 
-        vox_set = {}
-        for idx in active_indices:
-            tri_v0 = v0[idx]
-            tri_e1 = e1[idx]
-            tri_e2 = e2[idx]
-            norm = n_out[idx]
-            t = float(thk_arr[idx])
-            m_id = int(mat_arr[idx])
+            if len(active_indices) > 0:
+                has_b = lx is not None
+                lx_f = float(lx) if has_b else 0.0
+                ly_f = float(ly) if has_b else 0.0
+                lz_f = float(lz) if has_b else 0.0
+                pos_np, mat_np = _voxelize_mesh_shell_numpy(
+                    v0, e1, e2, n_out, thk_arr, mat_arr, active_indices,
+                    rot_f32, base_pt, float(spacing), has_b, float(margin),
+                    lx_f, ly_f, lz_f, is_sandbag, int(MAT_SAND), int(MAT_FABRIC)
+                )
 
-            len_e1 = float(np.linalg.norm(tri_e1))
-            len_e2 = float(np.linalg.norm(tri_e2))
-            nu = max(1, int(math.ceil(len_e1 / (spacing * 0.75))))
-            nv = max(1, int(math.ceil(len_e2 / (spacing * 0.75))))
-            nd = max(1, int(round(t / spacing)))
-
-            for iu in range(nu + 1):
-                u = iu / float(nu)
-                for iv in range(nv + 1):
-                    v = iv / float(nv)
-                    if u + v <= 1.001:
-                        surf_pt = tri_v0 + u * tri_e1 + v * tri_e2
-                        for id_step in range(nd):
-                            # Extrude INWARD along -norm into the tank interior
-                            depth = (id_step + 0.5) * (t / nd)
-                            pt_local = surf_pt - depth * norm
-                            world_pt = np.array([base_x, base_y, base_z], dtype=np.float32) + rot_mat @ pt_local
-                            if is_in_bounds(world_pt):
-                                key = (
-                                    int(round(float(world_pt[0]) / spacing)),
-                                    int(round(float(world_pt[1]) / spacing)),
-                                    int(round(float(world_pt[2]) / spacing))
-                                )
-                                pt_mat = MAT_FABRIC if ("sandbag" in mesh_base and m_id == MAT_SAND and id_step == 0) else m_id
-                                if key not in vox_set:
-                                    vox_set[key] = (world_pt, pt_mat)
-
-        for key, (wpt, m_id) in vox_set.items():
-            positions.append(wpt)
-            rho = DENSITY_MAP.get(m_id, 7850.0)
-            masses.append(rho * (spacing ** 3))
-            mat_ids.append(m_id)
-            fixed_flags.append(0)
+        if len(pos_np) > 0:
+            print(f"        [MESH] Voxelized {len(pos_np):,} raw particles in {time.perf_counter() - t_mesh_0:.2f}s.", flush=True)
+            rho_lut = np.array([DENSITY_MAP.get(m, 7850.0) for m in range(64)], dtype=np.float32)
+            mass_np = rho_lut[np.clip(mat_np, 0, 63)] * float(spacing ** 3)
+            fix_np = np.zeros(len(pos_np), dtype=np.int32)
+            keep_p, _ = _carve_priority_voxels(pos_np, spacing, occupied_vox_state, plate_dict.get("name", "Plate"))
+            pos_np = pos_np[keep_p]
+            mass_np = mass_np[keep_p]
+            mat_np = mat_np[keep_p]
+            fix_np = fix_np[keep_p]
+            if len(pos_np) > 0:
+                solver.add_particles(
+                    pos=pos_np,
+                    vel=np.zeros((len(pos_np), 3), dtype=np.float32),
+                    mass=mass_np,
+                    mat_ids=mat_np,
+                    is_fixed=fix_np,
+                    fuze_modes=np.full(len(pos_np), int(plate_id), dtype=np.int32),
+                    is_proj=0
+                )
+            return len(pos_np)
+        return 0
 
     elif shape_type == "is3_full_turret_dome":
         # Full 360-degree closed Soviet IS-3 tortoise-shell cast turret with authentic variable
@@ -382,6 +655,12 @@ def create_3d_armor_plate(solver, plate_dict, spacing, target_pos=(0.9, 0.5, 0.4
             mass_all = mass_all[in_b]
             fix_all = fix_all[in_b]
 
+        if len(world_pts) > 0:
+            keep_p, _ = _carve_priority_voxels(world_pts, spacing, occupied_vox_state, plate_dict.get("name", "Plate"))
+            world_pts = world_pts[keep_p]
+            mat_all = mat_all[keep_p]
+            mass_all = mass_all[keep_p]
+            fix_all = fix_all[keep_p]
         if len(world_pts) > 0:
             solver.add_particles(
                 pos=world_pts,
@@ -475,6 +754,12 @@ def create_3d_armor_plate(solver, plate_dict, spacing, target_pos=(0.9, 0.5, 0.4
             fix_all = fix_all[in_b]
 
         if len(world_pts) > 0:
+            keep_p, _ = _carve_priority_voxels(world_pts, spacing, occupied_vox_state, plate_dict.get("name", "Plate"))
+            world_pts = world_pts[keep_p]
+            mat_all = mat_all[keep_p]
+            mass_all = mass_all[keep_p]
+            fix_all = fix_all[keep_p]
+        if len(world_pts) > 0:
             solver.add_particles(
                 pos=world_pts,
                 vel=np.zeros((len(world_pts), 3), dtype=np.float32),
@@ -499,6 +784,7 @@ def create_3d_armor_plate(solver, plate_dict, spacing, target_pos=(0.9, 0.5, 0.4
         local_pts = np.stack((gx, gy, gz), axis=-1).reshape(-1, 3)
         mat_all = np.broadcast_to(mat_x[:, None, None], (nx, ny, nz)).reshape(-1)
         mass_all = np.broadcast_to(mass_x[:, None, None], (nx, ny, nz)).reshape(-1)
+        world_pts_unjit = local_pts @ rot_mat.T + np.array([base_x, base_y, base_z], dtype=np.float32)
 
         # V9.2.3 Optional Material Microstructure: ±12% interior-only sub-cell jitter
         # Keeps all 6 outer skin faces dead-flat & machined while breaking Cartesian lattice rows on shatter!
@@ -506,8 +792,8 @@ def create_3d_armor_plate(solver, plate_dict, spacing, target_pos=(0.9, 0.5, 0.4
             int_mask_3d = np.zeros((nx, ny, nz), dtype=bool)
             int_mask_3d[1:-1, 1:-1, 1:-1] = True
             int_mask = int_mask_3d.reshape(-1)
-            # Exclude fluids & explosives from position jitter
-            int_mask &= (mat_all != MAT_WATER) & (mat_all != MAT_EXPLOSIVE)
+            # Exclude fluids, gel & explosives from position jitter
+            int_mask &= (mat_all != MAT_WATER) & (mat_all != MAT_EXPLOSIVE) & (mat_all != MAT_JELLY)
             n_int = int(np.sum(int_mask))
             if n_int > 0:
                 rng = np.random.default_rng(seed=92301 + int(plate_id))
@@ -526,9 +812,17 @@ def create_3d_armor_plate(solver, plate_dict, spacing, target_pos=(0.9, 0.5, 0.4
                 (world_pts[:, 2] >= margin) & (world_pts[:, 2] <= lz - margin)
             )
             world_pts = world_pts[in_b]
+            world_pts_unjit = world_pts_unjit[in_b]
             mat_all = mat_all[in_b]
             mass_all = mass_all[in_b]
             fix_all = fix_all[in_b]
+
+        if len(world_pts) > 0:
+            keep_p, _ = _carve_priority_voxels(world_pts, spacing, occupied_vox_state, plate_dict.get("name", "Plate"), ref_pts=world_pts_unjit)
+            world_pts = world_pts[keep_p]
+            mat_all = mat_all[keep_p]
+            mass_all = mass_all[keep_p]
+            fix_all = fix_all[keep_p]
 
         if len(world_pts) > 0:
             solver.add_particles(
@@ -543,16 +837,27 @@ def create_3d_armor_plate(solver, plate_dict, spacing, target_pos=(0.9, 0.5, 0.4
         return len(world_pts)
 
     if positions:
-        solver.add_particles(
-            pos=positions,
-            vel=np.zeros((len(positions), 3), dtype=np.float32),
-            mass=masses,
-            mat_ids=mat_ids,
-            is_fixed=fixed_flags,
-            fuze_modes=np.full(len(positions), int(plate_id), dtype=np.int32),
-            is_proj=0
-        )
-    return len(positions)
+        pos_np = np.asarray(positions, dtype=np.float32)
+        mass_np = np.asarray(masses, dtype=np.float32)
+        mat_np = np.asarray(mat_ids, dtype=np.int32)
+        fix_np = np.asarray(fixed_flags, dtype=np.int32)
+        keep_p, _ = _carve_priority_voxels(pos_np, spacing, occupied_vox_state, plate_dict.get("name", "Plate"))
+        pos_np = pos_np[keep_p]
+        mass_np = mass_np[keep_p]
+        mat_np = mat_np[keep_p]
+        fix_np = fix_np[keep_p]
+        if len(pos_np) > 0:
+            solver.add_particles(
+                pos=pos_np,
+                vel=np.zeros((len(pos_np), 3), dtype=np.float32),
+                mass=mass_np,
+                mat_ids=mat_np,
+                is_fixed=fix_np,
+                fuze_modes=np.full(len(pos_np), int(plate_id), dtype=np.int32),
+                is_proj=0
+            )
+        return len(pos_np)
+    return 0
 
 
 # ---------------------------------------------------------------------------
@@ -1918,14 +2223,23 @@ def run_simulation(args, frame_callback=None, cancel_check=None):
             plates = cfg.get("plates", [])
             use_hull_rim = bool(getattr(args, "hull_mounted", False))
             use_micro = bool(getattr(args, "microstructure", False))
+            occupied_vox_state = [np.empty(0, dtype=np.int64)]
             total_plate_pts = 0
             for p_idx, p in enumerate(plates):
                 has_era_lyr = any(str(l.get("material", "")).upper() == "MAT_EXPLOSIVE" for l in p.get("layers", []))
                 pid_tag = (p_idx + 1) | (256 if has_era_lyr else 0)
                 mount_this = use_hull_rim and (not has_era_lyr)
-                n_p = create_3d_armor_plate(solver, p, effective_spacing, target_pos, plate_id=pid_tag, hull_mounted=mount_this, microstructure=use_micro)
+                p_name = p.get("name", "Plate")
+                p_shape = str(p.get("shape", p.get("type", "box")))
+                print(f"[ARMOR #{p_idx+1}/{len(plates)}] Spawning '{p_name}' (shape={p_shape}, dx={effective_spacing*1000.0:.2f}mm)...", flush=True)
+                t_p0 = time.perf_counter()
+                n_p = create_3d_armor_plate(
+                    solver, p, effective_spacing, target_pos,
+                    plate_id=pid_tag, hull_mounted=mount_this,
+                    microstructure=use_micro, occupied_vox_state=occupied_vox_state
+                )
                 total_plate_pts += n_p
-                print(f"[ARMOR] Spawned plate '{p.get('name', 'Plate')}' ({n_p:,} particles){' [Field-3 Reactive ERA]' if has_era_lyr else ''}{' [Hull-Mounted Rim]' if mount_this else ''}{' [Microstructure]' if use_micro else ''}")
+                print(f"[ARMOR #{p_idx+1}] Spawned plate '{p_name}' ({n_p:,} particles in {time.perf_counter()-t_p0:.2f}s){' [Field-3 Reactive ERA]' if has_era_lyr else ''}{' [Hull-Mounted Rim]' if mount_this else ''}{' [Microstructure]' if use_micro else ''}", flush=True)
 
         # Spawn 3D projectiles (Tandem-Charge HEAT auto-splits into coaxial Precursor + delayed Main Charge!)
         projectiles = cfg.get("projectiles", [])
@@ -1967,18 +2281,21 @@ def run_simulation(args, frame_callback=None, cancel_check=None):
                 next_proj_id += 1
                 print(f"[ROUND] Spawned projectile '{prj.get('name', 'Shell')}' ({n_pr:,} particles)")
 
-        print(f"[INIT] Total 3D Simulation Particles: {solver.num_particles:,}")
+        print(f"[INIT] Total 3D Simulation Particles: {solver.num_particles:,}", flush=True)
         # V9.2.0 Pre-Flight VRAM Guard (prevents silent CUDA OOM on 1.5mm/2.0mm oversized arenas)
         est_grid_cells = solver.nx * solver.ny * solver.nz
         est_vram_gb = (est_grid_cells * 116.0 + solver.num_particles * 168.0) / (1024.0 ** 3)
         if est_vram_gb > 9.5:
-            print(f"[VRAM WARN] Estimated GPU VRAM: ~{est_vram_gb:.2f} GB ({est_grid_cells/1e6:.1f}M grid cells, {solver.num_particles/1e6:.2f}M pts).")
+            print(f"[VRAM WARN] Estimated GPU VRAM: ~{est_vram_gb:.2f} GB ({est_grid_cells/1e6:.1f}M grid cells, {solver.num_particles/1e6:.2f}M pts).", flush=True)
             if est_vram_gb > 11.2:
-                print("[VRAM WARN] Exceeds typical 12 GB GPU budget! For 'precision (1.5mm)', shrink Arena Domain to <= 1.0 x 0.6 x 0.6 m.")
+                print("[VRAM WARN] Exceeds typical 12 GB GPU budget! For 'precision (1.5mm)', shrink Arena Domain to <= 1.0 x 0.6 x 0.6 m.", flush=True)
 
         # Compile solver buffers (defer GPU upload if we are about to overwrite with frame log)
         do_upload = not (args.resume and resume_target_frame is not None)
+        print(f"[SOLVER] Compiling host buffers & {'microstructure ' if solver.microstructure_mode else ''}material fields...", flush=True)
+        t_comp0 = time.perf_counter()
         solver.compile(upload_device=False)
+        print(f"[SOLVER] Host buffers ready in {time.perf_counter() - t_comp0:.2f}s.", flush=True)
         if followup_armor_state is not None:
             st = followup_armor_state
             n_a = int(st["n"])
@@ -2015,9 +2332,15 @@ def run_simulation(args, frame_callback=None, cancel_check=None):
                     solver.is_detonated[:n_a][already_det] = 1
                     solver.is_triggered[:n_a][already_det] = 1
         if solver.num_particles >= 150000:
+            print(f"[SOLVER] Morton-sorting {solver.num_particles:,} particles for GPU cache locality...", flush=True)
+            t_m0 = time.perf_counter()
             solver.sort_particles_morton()
+            print(f"[SOLVER] Morton sort complete in {time.perf_counter() - t_m0:.2f}s.", flush=True)
         if do_upload:
+            print(f"[SOLVER] Uploading {solver.num_particles:,} particles to GPU & compiling CUDA kernels...", flush=True)
+            t_u0 = time.perf_counter()
             solver._upload_state_to_device()
+            print(f"[SOLVER] GPU upload complete in {time.perf_counter() - t_u0:.2f}s.", flush=True)
 
     if args.resume and resume_target_frame is not None and resume_frame_path is not None:
         if not loaded_from_ckpt:

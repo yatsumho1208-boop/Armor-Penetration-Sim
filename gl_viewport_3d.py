@@ -56,6 +56,7 @@ MAT_RGB_LUT = np.array([
     [209, 184, 128],  # 21: Silica Sand / Sandbag
     [ 46, 158, 235],  # 22: Liquid Water (Cavitation Fluid)
     [148, 112,  69],  # 23: Woven Burlap / Canvas Fabric
+    [235, 173,  71],  # 24: Ballistic Gelatin (10% Ordnance Gel)
 ], dtype=np.uint8)
 
 
