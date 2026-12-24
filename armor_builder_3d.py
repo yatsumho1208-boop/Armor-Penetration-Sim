@@ -20,7 +20,8 @@ from material_models_3d import (
     MAT_RHA, MAT_TUNGSTEN, MAT_AL, MAT_EXPLOSIVE, MAT_SOFT_STEEL, MAT_COPPER,
     MAT_FUZE, MAT_DU, MAT_CERAMIC, MAT_PROJECTILE_STEEL, MAT_RUBBER, MAT_TITANIUM,
     MAT_FHA, MAT_WC, MAT_KEVLAR, MAT_AL_FOAM, MAT_TEXTOLITE, MAT_CHA, MAT_HHS,
-    MAT_CONCRETE, MAT_GOLD, MAT_SAND, MAT_WATER, MAT_FABRIC, MAT_JELLY, DENSITY_MAP,
+    MAT_CONCRETE, MAT_GOLD, MAT_SAND, MAT_WATER, MAT_FABRIC, MAT_JELLY,
+    MAT_GLASS, MAT_LEAD, MAT_BONE, MAT_WOOD, MAT_ICE, DENSITY_MAP,
     SHELL_NAME_MAP, get_default_fuze_delay, compute_apfsds_geometry,
     EXPLOSIVE_TYPES, DEFAULT_EXPLOSIVE_BY_SHELL, compute_aphe_cavity_geometry,
     estimate_analytical_penetration_mm,
@@ -117,6 +118,11 @@ MAT_FACE_COLORS = {
     "MAT_WATER": {"base": "#2E9EEB", "hi": "#69C2FF", "shadow": "#1565A6"},
     "MAT_FABRIC": {"base": "#947045", "hi": "#B58E5E", "shadow": "#63492B"},
     "MAT_JELLY": {"base": "#EBAD47", "hi": "#FFD078", "shadow": "#B5791E"},
+    "MAT_GLASS": {"base": "#7DD3FC", "hi": "#BAE6FD", "shadow": "#38BDF8"},
+    "MAT_LEAD": {"base": "#576375", "hi": "#7A889B", "shadow": "#38414F"},
+    "MAT_BONE": {"base": "#F0E8D6", "hi": "#FCF8EE", "shadow": "#C7BDA6"},
+    "MAT_WOOD": {"base": "#946338", "hi": "#B8804E", "shadow": "#633F20"},
+    "MAT_ICE": {"base": "#C2E8FC", "hi": "#E6F7FF", "shadow": "#88C7E8"},
 }
 
 AVAILABLE_ARMOR_MATERIALS = [
@@ -144,6 +150,11 @@ AVAILABLE_ARMOR_MATERIALS = [
     "MAT_WATER",
     "MAT_FABRIC",
     "MAT_JELLY",
+    "MAT_GLASS",
+    "MAT_LEAD",
+    "MAT_BONE",
+    "MAT_WOOD",
+    "MAT_ICE",
 ]
 
 
@@ -1586,7 +1597,7 @@ class ArmorBuilder3DApp:
         ttk.Label(pf, text="Core Material:").grid(row=6, column=0, sticky="w", padx=4, pady=3)
         self.cbo_proj_core = ttk.Combobox(
             pf, state="readonly",
-            values=["AUTO", "MAT_DU", "MAT_TUNGSTEN", "MAT_WC", "MAT_PROJECTILE_STEEL"],
+            values=["AUTO", "MAT_DU", "MAT_TUNGSTEN", "MAT_WC", "MAT_PROJECTILE_STEEL", "MAT_LEAD", "MAT_GOLD"],
             width=14
         )
         self.cbo_proj_core.set("AUTO")
@@ -1785,6 +1796,11 @@ class ArmorBuilder3DApp:
             "MAT_WATER": DENSITY_MAP.get(MAT_WATER, 1000.0),
             "MAT_FABRIC": DENSITY_MAP.get(MAT_FABRIC, 650.0),
             "MAT_JELLY": DENSITY_MAP.get(MAT_JELLY, 1060.0),
+            "MAT_GLASS": DENSITY_MAP.get(MAT_GLASS, 2500.0),
+            "MAT_LEAD": DENSITY_MAP.get(MAT_LEAD, 11340.0),
+            "MAT_BONE": DENSITY_MAP.get(MAT_BONE, 1900.0),
+            "MAT_WOOD": DENSITY_MAP.get(MAT_WOOD, 750.0),
+            "MAT_ICE": DENSITY_MAP.get(MAT_ICE, 917.0),
         }
         sel_mass_kg = 0.0
         for idx_p, p in enumerate(self.config.get("plates", [])):

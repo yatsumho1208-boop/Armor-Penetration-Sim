@@ -1,6 +1,6 @@
-# APS 3D Terminal Ballistics Lab — V9.3
+# APS 3D Terminal Ballistics Lab — V9.4
 
-[![Version](https://img.shields.io/badge/version-9.3.0-0ea5e9.svg)](#)
+[![Version](https://img.shields.io/badge/version-9.4.0-0ea5e9.svg)](#)
 [![Engine](https://img.shields.io/badge/compute-NVIDIA%20CUDA%20%2B%20Numba%20CPU-10b981.svg)](#)
 [![UI](https://img.shields.io/badge/desktop-PySide6%20%2B%20OpenGL%203.3-6366f1.svg)](#)
 [![Python](https://img.shields.io/badge/python-3.12-f59e0b.svg)](#)
@@ -23,7 +23,7 @@ A high-fidelity **3D GPU/CPU MLS-MPM Hydrocode & Terminal Ballistics Simulation 
 - [NVIDIA CUDA GPU Setup (Recommended)](#nvidia-cuda-gpu-setup-recommended)
 - [Desktop Suite & Tools](#desktop-suite--tools)
 - [3D Hydrocode Physics Engine](#3d-hydrocode-physics-engine)
-- [Material Library (25 Materials)](#material-library-25-materials)
+- [Material Library (30 Materials)](#material-library-30-materials)
 - [Ammunition Types & Presets](#ammunition-types--presets)
 - [CLI Usage](#cli-usage)
 - [Project Architecture](#project-architecture)
@@ -110,7 +110,7 @@ Implemented with CPU + CUDA GPU parity in `mpm_solver_gpu.py` and `material_mode
 
 ---
 
-## Material Library (25 Materials)
+## Material Library (30 Materials)
 
 | ID | Key | Material | Density (`kg/m³`) | Yield (`MPa`) | Hardness |
 | :-: | :--- | :--- | --: | --: | --: |
@@ -139,6 +139,11 @@ Implemented with CPU + CUDA GPU parity in `mpm_solver_gpu.py` and `material_mode
 | 22 | `MAT_WATER` | Liquid Water (Inviscid Cavitation Fluid) | 1,000 | 0 | — |
 | 23 | `MAT_FABRIC` | Woven Burlap / Canvas Fabric | 650 | 5† | — |
 | 24 | `MAT_JELLY` | 10% Ordnance Ballistic Gelatin | 1,060 | 0.8‡ | — |
+| 25 | `MAT_GLASS` | Bulletproof / Laminated Glass (JH-2) | 2,500 | 900 | 550 HB |
+| 26 | `MAT_LEAD` | Pure Lead (`Pb`, Ductile Heavy Metal) | 11,340 | 18 | 5 HB |
+| 27 | `MAT_BONE` | Cortical Bone (Brittle Skeletal Insert) | 1,900 | 170 | 45 HB |
+| 28 | `MAT_WOOD` | Oak Hardwood Timber (Fibrous Wood) | 750 | 55 | 12 HB |
+| 29 | `MAT_ICE` | Crystalline Ice (`H2O`, Shock-Melting) | 917 | 12 | 4 HB |
 
 *\*`MAT_KEVLAR` uses tension–compression asymmetric aramid physics (~180 MPa compression, ~1.2 GPa tensile membrane arrest). †`MAT_FABRIC` has 45 MPa tensile tear strength with low compressive stiffness. ‡`MAT_JELLY` models soft tearable hydrogel with -15 MPa cavitation cutoff for temporary wound cavities.*
 
@@ -191,7 +196,7 @@ v8_simulator/
 ├── cuda_worker_service.py   # Persistent warm Taichi NVIDIA CUDA worker
 ├── simulator_v8.py          # 3D simulation runner, geometry spawner & CLI
 ├── mpm_solver_gpu.py        # 3D MLS-MPM CUDA GPU + Numba CPU hydrocode solver
-├── material_models_3d.py    # 25-material library, EOS/JWL/JH-2 & analytical predictors
+├── material_models_3d.py    # 30-material library, EOS/JWL/JH-2 & analytical predictors
 ├── data_logger_3d.py        # Async compressed .npz frame & telemetry logger
 ├── render_3d_batch.py       # Cinema PBR smooth-surface renderer & GIF/MP4 encoder
 ├── armor_builder_3d.py      # 3D Armor & Shell Builder Studio (CAD / STL / ERA)
@@ -200,7 +205,7 @@ v8_simulator/
 ├── simulation_config.json   # Master physics & material parameters
 ├── armor_config_3d.json     # Active armor & projectile matchup configuration
 ├── presets/                 # Armor presets, ammunition presets, scenarios & STL meshes
-├── CHANGELOG.md             # Full release history (V8.3 -> V9.3.0)
+├── CHANGELOG.md             # Full release history (V8.3 -> V9.4.0)
 └── requirements.txt         # Python dependencies
 ```
 

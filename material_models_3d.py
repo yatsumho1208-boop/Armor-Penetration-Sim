@@ -40,10 +40,15 @@ MAT_SAND = 21             # Compacted Silica Sand / Sandbag Fill (granular Mohr-
 MAT_WATER = 22            # Liquid Water (Inviscid cavitation fluid, C0 = 1480 m/s, p >= 0)
 MAT_FABRIC = 23           # Woven Burlap / Canvas Cloth (650 kg/m^3, low compressive, 45 MPa tensile tear)
 MAT_JELLY = 24            # 10% Ordnance Ballistic Gelatin (1060 kg/m^3, soft tearable hydrogel, temp cavity)
+MAT_GLASS = 25            # Bulletproof / Laminated Glass (2500 kg/m^3, brittle JH-2 shatter cones)
+MAT_LEAD = 26             # Pure / Antimonial Lead (11340 kg/m^3, ultra-soft ductile splatter metal)
+MAT_BONE = 27             # Cortical Bone (1900 kg/m^3, brittle skeletal insert & secondary fragments)
+MAT_WOOD = 28             # Oak Hardwood / Naval Timber (750 kg/m^3, fibrous grain-splitting timber)
+MAT_ICE = 29              # Crystalline Ice (917 kg/m^3, brittle fracture + 273 K shock pressure-melting)
 
 MAT_COMPOSITE = MAT_CERAMIC  # Backward-compatible alias
 
-NUM_MATERIALS = 25
+NUM_MATERIALS = 30
 
 # Brinell Hardness (HB) lookup table
 MAT_HARDNESS_HB = {
@@ -72,6 +77,11 @@ MAT_HARDNESS_HB = {
     MAT_WATER: 0,
     MAT_FABRIC: 0,
     MAT_JELLY: 0,
+    MAT_GLASS: 550,
+    MAT_LEAD: 5,
+    MAT_BONE: 45,
+    MAT_WOOD: 12,
+    MAT_ICE: 4,
     "MAT_RHA": 300,
     "MAT_TUNGSTEN": 420,
     "MAT_AL": 150,
@@ -97,6 +107,11 @@ MAT_HARDNESS_HB = {
     "MAT_WATER": 0,
     "MAT_FABRIC": 0,
     "MAT_JELLY": 0,
+    "MAT_GLASS": 550,
+    "MAT_LEAD": 5,
+    "MAT_BONE": 45,
+    "MAT_WOOD": 12,
+    "MAT_ICE": 4,
 }
 
 # ---------------------------------------------------------------------------
@@ -128,6 +143,11 @@ MATERIAL_NAMES = {
     MAT_WATER: "Liquid Water (Cavitation Fluid)",
     MAT_FABRIC: "Woven Burlap / Canvas Fabric",
     MAT_JELLY: "Ballistic Gelatin (10% Ordnance Gel)",
+    MAT_GLASS: "Bulletproof Glass (Laminated)",
+    MAT_LEAD: "Pure Lead (Pb)",
+    MAT_BONE: "Cortical Bone",
+    MAT_WOOD: "Oak Hardwood Timber",
+    MAT_ICE: "Crystalline Ice (H2O)",
 }
 
 MATERIAL_PALETTE = [
@@ -156,6 +176,11 @@ MATERIAL_PALETTE = [
     [0.18, 0.62, 0.92],  # 22: MAT_WATER (Clear Ballistic Water Cyan-Blue)
     [0.58, 0.44, 0.27],  # 23: MAT_FABRIC (Coarse Woven Brown Jute / Burlap)
     [0.92, 0.68, 0.28],  # 24: MAT_JELLY (Translucent Amber-Honey 10% Ballistic Gelatin)
+    [0.49, 0.83, 0.99],  # 25: MAT_GLASS (Glossy Icy-Cyan Bulletproof Glass)
+    [0.34, 0.39, 0.46],  # 26: MAT_LEAD (Dull Dark Blue-Grey Pure Lead)
+    [0.94, 0.91, 0.84],  # 27: MAT_BONE (Warm Ivory Cortical Bone)
+    [0.58, 0.39, 0.22],  # 28: MAT_WOOD (Warm Oak Hardwood Timber)
+    [0.76, 0.91, 0.99],  # 29: MAT_ICE (Glacial Pale Blue-White Crystalline Ice)
 ]
 
 # ---------------------------------------------------------------------------
@@ -549,6 +574,11 @@ DENSITY_MAP = {
     MAT_WATER: 1000.0,
     MAT_FABRIC: 650.0,
     MAT_JELLY: 1060.0,
+    MAT_GLASS: 2500.0,
+    MAT_LEAD: 11340.0,
+    MAT_BONE: 1900.0,
+    MAT_WOOD: 750.0,
+    MAT_ICE: 917.0,
 }
 
 # ---------------------------------------------------------------------------
@@ -608,6 +638,11 @@ MAT_RUBBLE_FRICTION = np.array([
     0.00,  # 22: Liquid Water (inviscid fluid, zero shear friction)
     0.25,  # 23: Woven Burlap / Canvas Fabric (fibrous weave tear friction)
     0.02,  # 24: Ballistic Gelatin (wet slippery hydrogel chunks)
+    0.35,  # 25: Bulletproof Glass (comminuted glass powder friction)
+    0.06,  # 26: Pure Lead (soft ductile heavy metal)
+    0.30,  # 27: Cortical Bone (fractured bone fragment friction)
+    0.42,  # 28: Oak Hardwood Timber (fibrous splinter friction)
+    0.05,  # 29: Crystalline Ice (slippery slush / crushed ice)
 ], dtype=np.float32)
 
 # ---------------------------------------------------------------------------
@@ -641,6 +676,11 @@ MAT_PARAMS = np.array([
     [   0.0,   0.0, 1.00, 0.000, 1.00, 298.0,  373.2, 4184.0, 1000.0, 1.0e6],  # 22: Liquid Water (inviscid cavitation fluid branch)
     [ 5.0e6, 15.0e6, 0.40, 0.015, 1.00, 298.0,  580.0, 1340.0,  650.0, 0.60e9], # 23: Woven Burlap / Canvas Fabric (soft compression, 45 MPa tear)
     [ 0.8e6,  2.5e6, 0.45, 0.025, 1.00, 298.0,  355.0, 3800.0, 1060.0, 0.08e9], # 24: 10% Ballistic Gelatin (soft viscoelastic hydrogel)
+    [900e6,  350e6, 0.15, 0.005, 1.00, 298.0, 1400.0,  840.0, 2500.0,  28e9],   # 25: Bulletproof Glass (brittle JH-2 soda-lime/borosilicate)
+    [ 18e6,   32e6, 0.45, 0.025, 1.00, 298.0,  600.6,  129.0, 11340.0, 5.6e9],  # 26: Pure Lead (ultra-soft dense pancake metal)
+    [170e6,   40e6, 0.20, 0.012, 1.00, 298.0,  750.0, 1300.0, 1900.0, 6.5e9],   # 27: Cortical Bone (brittle skeletal insert)
+    [ 55e6,   25e6, 0.30, 0.015, 1.00, 298.0,  620.0, 1700.0,  750.0, 4.2e9],   # 28: Oak Hardwood Timber (fibrous grain-splitting wood)
+    [ 12e6,    5e6, 0.20, 0.010, 1.00, 258.0, 273.15, 2090.0,  917.0, 3.5e9],   # 29: Crystalline Ice (brittle + 273 K pressure-melting)
 ], dtype=np.float32)
 
 # ---------------------------------------------------------------------------
@@ -672,6 +712,11 @@ MAT_EOS_PARAMS = np.array([
     [1480.0, 1.98, 0.28,  373.2],  # 22: Liquid Water (Hugoniot)
     [1400.0, 1.40, 0.60,  750.0],  # 23: Woven Burlap / Canvas Fabric
     [1520.0, 1.92, 0.30,  373.2],  # 24: 10% Ballistic Gelatin (water-like shock Hugoniot)
+    [5100.0, 1.15, 0.65, 2500.0],  # 25: Bulletproof Glass (silica Hugoniot)
+    [2050.0, 1.46, 2.77, 2022.0],  # 26: Pure Lead (Marsh/LASL Hugoniot)
+    [3100.0, 1.35, 0.60, 1200.0],  # 27: Cortical Bone
+    [2200.0, 1.30, 0.50,  750.0],  # 28: Oak Hardwood Timber
+    [3200.0, 1.40, 0.40,  373.2],  # 29: Crystalline Ice
 ], dtype=np.float32)
 
 # Dynamic Spall / Tensile Failure Strength (Pa)
@@ -701,6 +746,11 @@ MAT_SPALL_STRENGTH = np.array([
     0.0,     # 22: Liquid Water (instant tensile cavitation, p >= 0)
     0.045e9, # 23: Woven Burlap / Canvas Fabric (~45 MPa tensile rip threshold)
     0.015e9, # 24: Ballistic Gelatin (~15 MPa dynamic cavitation & tear threshold)
+    0.045e9, # 25: Bulletproof Glass (~45 MPa brittle tensile shatter cone)
+    0.120e9, # 26: Pure Lead (ductile soft-metal cohesion)
+    0.110e9, # 27: Cortical Bone (~110 MPa brittle skeletal snap)
+    0.035e9, # 28: Oak Hardwood Timber (~35 MPa fibrous tear/splinter)
+    0.0022e9,# 29: Crystalline Ice (~2.2 MPa brittle tensile shatter)
 ], dtype=np.float32)
 
 # Johnson-Cook Damage Parameters: [D1, D2, D3, D4, D5]
@@ -731,6 +781,11 @@ MAT_DAMAGE_PARAMS = np.array([
     [0.00,  1.00,  0.00, 0.000, 0.00],  # 22: Liquid Water (fluid cavitation branch, no solid damage)
     [0.05,  0.30, -0.50, 0.010, 0.50],  # 23: Woven Burlap / Canvas Fabric (stretches briefly then rips)
     [0.15,  0.85, -0.40, 0.010, 0.30],  # 24: Ballistic Gelatin (dramatic temporary cavity stretch then clean tear)
+    [0.00,  0.015,-0.30, 0.000, 0.00],  # 25: Bulletproof Glass (brittle conoidal shatter + frosted powder)
+    [0.65,  2.40, -1.50, 0.015, 1.00],  # 26: Pure Lead (extreme ductile mushrooming / pancake splatter)
+    [0.01,  0.035,-0.40, 0.002, 0.00],  # 27: Cortical Bone (clean brittle snap into secondary splinters)
+    [0.04,  0.18, -0.50, 0.005, 0.20],  # 28: Oak Hardwood Timber (fibrous crushing & directional splintering)
+    [0.00,  0.012,-0.35, 0.000, 0.00],  # 29: Crystalline Ice (brittle shatter + shock melt slush)
 ], dtype=np.float32)
 
 # ---------------------------------------------------------------------------
@@ -768,6 +823,11 @@ MAT_PYRO_PARAMS = np.array([
     [   0.0,    0.0,    0.0,   0.0],  # 22: Liquid Water
     [   0.0,    0.0,    0.0,   0.0],  # 23: Woven Burlap / Canvas Fabric
     [   0.0,    0.0,    0.0,   0.0],  # 24: Ballistic Gelatin
+    [   0.0,    0.0,    0.0,   0.0],  # 25: Bulletproof Glass
+    [   0.0,    0.0,    0.0,   0.0],  # 26: Pure Lead
+    [   0.0,    0.0,    0.0,   0.0],  # 27: Cortical Bone
+    [   0.0,    0.0,    0.0,   0.0],  # 28: Oak Hardwood Timber
+    [   0.0,    0.0,    0.0,   0.0],  # 29: Crystalline Ice
 ], dtype=np.float32)
 
 # ---------------------------------------------------------------------------
@@ -802,6 +862,11 @@ MAT_WEIBULL_PARAMS = np.array([
     [0.00, 0.015],  # 22: Liquid Water (smooth hydrodynamic splash)
     [0.16, 0.024],  # 23: Woven Burlap / Canvas Fabric (torn cloth strips)
     [0.10, 0.020],  # 24: Ballistic Gelatin (coherent wobbly gel chunks)
+    [0.34, 0.018],  # 25: Bulletproof Glass (sharp radial/conoidal glass shards)
+    [0.10, 0.025],  # 26: Pure Lead (ductile coherent pancake petals)
+    [0.30, 0.016],  # 27: Cortical Bone (discrete secondary bone splinters)
+    [0.28, 0.028],  # 28: Oak Hardwood Timber (elongated fibrous wood splinters)
+    [0.32, 0.022],  # 29: Crystalline Ice (sharp glacial chunks + slush)
 ], dtype=np.float32)
 
 

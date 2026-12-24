@@ -251,7 +251,18 @@
 
     <div class="release latest">
       <div class="rel-top">
-        <div class="rel-ver">v9.3.0 <span class="pill-new" style="margin-left:8px;vertical-align:middle;">Current</span></div>
+        <div class="rel-ver">v9.4.0 <span class="pill-new" style="margin-left:8px;vertical-align:middle;">Current</span></div>
+        <div class="rel-date">Dec 24, 2026</div>
+      </div>
+      <ul class="rel-list">
+        <li><strong>🧪 5 New Constitutive Materials (30-Material Library, Full CUDA GPU + CPU Parity):</strong> Added <strong>Bulletproof Glass</strong> (<code>MAT_GLASS = 25</code>, JH-2 brittle shatter cones &amp; frosted PBR craze), <strong>Pure Lead</strong> (<code>MAT_LEAD = 26</code>, soft heavy-metal pancake ductility + selectable projectile core), <strong>Cortical Bone</strong> (<code>MAT_BONE = 27</code>, brittle skeletal fragments for ballistic gel torsos), <strong>Oak Hardwood Timber</strong> (<code>MAT_WOOD = 28</code>, fibrous crushing &amp; splintering), and <strong>Crystalline Ice</strong> (<code>MAT_ICE = 29</code>, initialized at <code>258 K</code> with <code>273.15 K</code> shock pressure-melting into slush).</li>
+        <li><strong>⚡ Pure-NumPy 3D STL Voxelizer &amp; Live Console Logs:</strong> Replaced the Python STL mesh loop with a vectorized NumPy scanline solid voxelizer (<code>0.07 s</code> for 1.02M torso particles, zero Numba/OpenBLAS DLL deadlock) plus live flushed spawn/GPU progress logs and console auto-scroll in the Desktop App.</li>
+      </ul>
+    </div>
+
+    <div class="release">
+      <div class="rel-top">
+        <div class="rel-ver">v9.3.0</div>
         <div class="rel-date">Dec 23, 2026</div>
       </div>
       <ul class="rel-list">

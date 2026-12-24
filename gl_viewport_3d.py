@@ -57,6 +57,11 @@ MAT_RGB_LUT = np.array([
     [ 46, 158, 235],  # 22: Liquid Water (Cavitation Fluid)
     [148, 112,  69],  # 23: Woven Burlap / Canvas Fabric
     [235, 173,  71],  # 24: Ballistic Gelatin (10% Ordnance Gel)
+    [125, 211, 252],  # 25: Bulletproof Glass (Laminated)
+    [ 87,  99, 117],  # 26: Pure Lead (Pb)
+    [240, 232, 214],  # 27: Cortical Bone
+    [148,  99,  56],  # 28: Oak Hardwood Timber
+    [194, 232, 252],  # 29: Crystalline Ice (H2O)
 ], dtype=np.uint8)
 
 

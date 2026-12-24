@@ -1438,15 +1438,23 @@ def render_screen_space_smooth_surface_numba(
             # Material metallic/roughness properties (V9.1.2 ANSYS-grade PBR material finishes)
             dmg_c = min(1.0, max(0.0, dmg_buf[py, px])) if apply_phys_fx == 1 else 0.0
             is_water = (m_c == 22 or m_c == 24)
+            is_crystal = (m_c == 25 or m_c == 29)
             is_gold = (m_c == 20)
-            is_mineral = (m_c == 19 or m_c == 21 or m_c == 23)
+            is_lead = (m_c == 26)
+            is_mineral = (m_c == 19 or m_c == 21 or m_c == 23 or m_c == 27 or m_c == 28)
             is_matte = (m_c == 8 or m_c == 10 or m_c == 3 or m_c == 6 or is_mineral)
             if is_water:
                 metallic = 0.14
                 spec_gain = 0.68
+            elif is_crystal:
+                metallic = 0.18 * (1.0 - 0.65 * dmg_c)
+                spec_gain = 0.72 * (1.0 - 0.55 * dmg_c)
             elif is_gold:
                 metallic = 0.90 * (1.0 - 0.35 * dmg_c)
                 spec_gain = 0.56 * (1.0 - 0.30 * dmg_c)
+            elif is_lead:
+                metallic = 0.38 * (1.0 - 0.40 * dmg_c)
+                spec_gain = 0.16 * (1.0 - 0.40 * dmg_c)
             elif is_mineral:
                 metallic = 0.03
                 spec_gain = 0.04
@@ -1459,6 +1467,12 @@ def render_screen_space_smooth_surface_numba(
             ar = (r_buf[py, px] / 255.0)
             ag = (g_buf[py, px] / 255.0)
             ab = (b_buf[py, px] / 255.0)
+            # Frosted white-blue shatter craze on fractured bulletproof glass & ice
+            if is_crystal and dmg_c > 0.25:
+                frost = min(0.70, (dmg_c - 0.25) * 0.95)
+                ar = ar + (0.93 - ar) * frost
+                ag = ag + (0.97 - ag) * frost
+                ab = ab + (1.00 - ab) * frost
             ar *= ar; ag *= ag; ab *= ab
 
             # Phase 3: World-Locked Procedural Rolled-Steel Micro-Grain & Exposed Raw Fractured Metal

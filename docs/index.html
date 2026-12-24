@@ -183,7 +183,7 @@
   <!-- Hero -->
   <section class="hero" style="border-bottom: 1px solid var(--border);">
     <div>
-      <span class="badge">V9.3.0 • NVIDIA CUDA + OpenGL 3.3 Desktop Suite</span>
+      <span class="badge">V9.4.0 • NVIDIA CUDA + OpenGL 3.3 Desktop Suite</span>
       <h1>3D GPU Hydrocode &amp; Terminal Ballistics Lab</h1>
       <p class="lead">
         Simulate modern APFSDS, tandem-charge HEAT, HESH, and WWII APHE impacts against multi-layer composite, ceramic, and ERA armor in full 3D — powered by a persistent warm Taichi CUDA solver and a 60–144 FPS OpenGL viewport.
@@ -197,7 +197,7 @@
         <a class="btn btn-secondary" href="https://github.com/yatsumho1208-boop/Armor-Penetration-Sim" target="_blank">View Source on GitHub</a>
       </div>
       <div class="stats">
-        <div class="stat"><strong>25</strong><span>Materials</span></div>
+        <div class="stat"><strong>30</strong><span>Materials</span></div>
         <div class="stat"><strong>4-Field</strong><span>Bardenhagen Contact</span></div>
         <div class="stat"><strong>144 FPS</strong><span>OpenGL 3.3 GPU</span></div>
         <div class="stat"><strong>Multi-Hit</strong><span>Full-State Follow-Up</span></div>
@@ -243,9 +243,9 @@
 
   <!-- Materials -->
   <section id="materials">
-    <h2>25-Material Constitutive Library</h2>
+    <h2>30-Material Constitutive Library</h2>
     <p class="sub">Search all materials calibrated in <code>material_models_3d.py</code> and <code>simulation_config.json</code>.</p>
-    <input class="search-bar" id="mat-search" type="text" placeholder="Filter materials (e.g. Ceramic, Steel, DU, Kevlar, Gelatin, Sand)..." oninput="filterMats()" />
+    <input class="search-bar" id="mat-search" type="text" placeholder="Filter materials (e.g. Ceramic, Glass, Lead, Bone, Wood, Ice, Gelatin)..." oninput="filterMats()" />
     <div class="table-wrap">
       <table id="mat-table">
         <thead>
@@ -333,6 +333,11 @@ python aps_desktop_app.py</pre>
     [22, "MAT_WATER", "Liquid Water (Inviscid Cavitation Fluid)", "1,000", "0", "—"],
     [23, "MAT_FABRIC", "Woven Burlap / Canvas Fabric", "650", "5†", "—"],
     [24, "MAT_JELLY", "10% Ordnance Ballistic Gelatin", "1,060", "0.8‡", "—"],
+    [25, "MAT_GLASS", "Bulletproof / Laminated Glass (JH-2)", "2,500", "900", "550 HB"],
+    [26, "MAT_LEAD", "Pure Lead (Pb, Ductile Heavy Metal)", "11,340", "18", "5 HB"],
+    [27, "MAT_BONE", "Cortical Bone (Brittle Skeletal Insert)", "1,900", "170", "45 HB"],
+    [28, "MAT_WOOD", "Oak Hardwood Timber (Fibrous Wood)", "750", "55", "12 HB"],
+    [29, "MAT_ICE", "Crystalline Ice (H2O, Shock-Melting)", "917", "12", "4 HB"],
   ];
 
   function renderMats(list) {

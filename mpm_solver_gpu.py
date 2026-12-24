@@ -38,7 +38,8 @@ from material_models_3d import (
     MAT_RHA, MAT_TUNGSTEN, MAT_AL, MAT_EXPLOSIVE, MAT_SOFT_STEEL, MAT_COPPER,
     MAT_FUZE, MAT_DU, MAT_CERAMIC, MAT_PROJECTILE_STEEL, MAT_RUBBER, MAT_TITANIUM,
     MAT_FHA, MAT_WC, MAT_KEVLAR, MAT_AL_FOAM, MAT_TEXTOLITE,
-    MAT_CONCRETE, MAT_GOLD, MAT_SAND, MAT_WATER, MAT_FABRIC, MAT_JELLY, DENSITY_MAP,
+    MAT_CONCRETE, MAT_GOLD, MAT_SAND, MAT_WATER, MAT_FABRIC, MAT_JELLY,
+    MAT_GLASS, MAT_LEAD, MAT_BONE, MAT_WOOD, MAT_ICE, DENSITY_MAP,
     FUZE_CONTACT, FUZE_INERTIAL_DECEL, FUZE_CRUSH, FUZE_TIME_DELAY,
     LINER_CONE, HESH_PLASTIC_HE, SUBCALIBRE_CORE, SACRIFICIAL_JACKET, THIN_WINDSCREEN
 )
@@ -1243,6 +1244,14 @@ def g2p_and_constitutive_kernel_cpu(
         elif mid == MAT_CONCRETE and p_val > 0.0:
             # Drucker-Prager confined concrete hardening (40 MPa unconfined -> up to 240 MPa confined)
             flow_stress = min(240.0e6, flow_stress + 0.45 * p_val * (1.0 - 0.65 * damage[p]))
+        elif mid == MAT_GLASS and p_val > 0.0:
+            # JH-2 brittle glass: strong intact compressive confinement -> catastrophic softening on shatter
+            p_star_gl = p_val / 2.5e9
+            flow_stress = min(2.2e9, flow_stress * (1.0 + 0.85 * (p_star_gl ** 0.65))) * (1.0 - 0.80 * damage[p])
+        elif mid == MAT_BONE and p_val > 0.0:
+            flow_stress = min(320.0e6, flow_stress + 0.20 * p_val * (1.0 - 0.70 * damage[p]))
+        elif mid == MAT_WOOD and p_val > 0.0:
+            flow_stress = min(140.0e6, flow_stress + 0.12 * p_val)
         elif mid == MAT_SAND and p_val > 0.0:
             # Granular silica sand Mohr-Coulomb confinement resistance (caps ~45 MPa, hydrodynamic drag dominates)
             flow_stress = min(45.0e6, flow_stress + 0.35 * p_val)
@@ -1385,7 +1394,17 @@ def g2p_and_constitutive_kernel_cpu(
         elif mid == MAT_FABRIC:
             eps_f_max = 0.35
         elif mid == MAT_JELLY:
-            eps_f_max = 0.85   # Woven burlap stretches briefly then rips open cleanly
+            eps_f_max = 0.85   # Ballistic gelatin temporary cavity stretch then clean tear
+        elif mid == MAT_GLASS:
+            eps_f_max = 0.025  # Ultra-brittle Hertzian shatter cones
+        elif mid == MAT_LEAD:
+            eps_f_max = 2.20   # Ultra-ductile heavy metal pancake/mushroom splatter
+        elif mid == MAT_BONE:
+            eps_f_max = 0.05   # Brittle cortical bone snap into secondary fragments
+        elif mid == MAT_WOOD:
+            eps_f_max = 0.28   # Fibrous hardwood crushing & splintering
+        elif mid == MAT_ICE:
+            eps_f_max = 0.02   # Brittle crystalline shatter
         else:
             eps_f_max = 1.25   # Standard ductile metals (RHA, Steel, Al, Cu)
 
@@ -1451,7 +1470,7 @@ def g2p_and_constitutive_kernel_cpu(
                 pressure[p] = p_pyro
 
         # V8.16 True Hypervelocity Metal Vaporisation (strictly gated at T > T_vapor, smooth ramp)
-        if temp[p] >= T_vapor and mid != MAT_WATER and mid != MAT_JELLY:
+        if temp[p] >= T_vapor and mid != MAT_WATER and mid != MAT_JELLY and mid != MAT_ICE:
             damage[p] = 1.0
             p_vap = min(4.0e9, 0.15 * rho_p * Cp * max(0.0, temp[p] - T_vapor) / max(1.0, j_new))
             if p_vap > pressure[p]:
@@ -1488,6 +1507,17 @@ def g2p_and_constitutive_kernel_cpu(
             # Smooth cavitation cutoff (-15 MPa) prevents soft-gel tensile clumping while allowing cavity stretch
             if pressure[p] < -15.0e6:
                 pressure[p] = -15.0e6
+        elif mid == MAT_ICE:
+            # Shock pressure-melting at 273.15 K -> inviscid meltwater slush; brittle tensile cap when frozen
+            if temp[p] >= 273.15:
+                if pressure[p] < 0.0:
+                    pressure[p] = 0.0
+                s00_new = 0.0; s11_new = 0.0; s22_new = 0.0
+                s01_new = 0.0; s02_new = 0.0; s12_new = 0.0
+                stress_eff[p] = 0.0
+                damage[p] = 1.0
+            elif pressure[p] < -3.0e6:
+                pressure[p] = -3.0e6
 
         # -----------------------------------------------------------------------
         # Phase 6: Optional Gradual Hull-Impedance Rim (active only when is_fixed > 0)
@@ -2716,9 +2746,16 @@ if TAICHI_CUDA_AVAILABLE:
                             flow_stress = ti.min(flow_stress, 5.0e6)
                         else:
                             flow_stress = ti.max(flow_stress, 45.0e6 * (1.0 - 0.6 * self.damage[p]))
+                    elif mid == MAT_GLASS and p_val > 0.0:
+                        p_star_gl = p_val / 2.5e9
+                        flow_stress = ti.min(2.2e9, flow_stress * (1.0 + 0.85 * (p_star_gl ** 0.65))) * (1.0 - 0.80 * self.damage[p])
+                    elif mid == MAT_BONE and p_val > 0.0:
+                        flow_stress = ti.min(320.0e6, flow_stress + 0.20 * p_val * (1.0 - 0.70 * self.damage[p]))
+                    elif mid == MAT_WOOD and p_val > 0.0:
+                        flow_stress = ti.min(140.0e6, flow_stress + 0.12 * p_val)
 
                     # V8.20 1-Pass Eulerian Grid Thermal Diffusion (smooths crater-rim thermal gradients)
-                    if mid != MAT_EXPLOSIVE:
+                    if mid != MAT_EXPLOSIVE and mid != MAT_ICE:
                         t_gx = ti.min(self.nx - 1, ti.max(0, b_x + 1))
                         t_gy = ti.min(self.ny - 1, ti.max(0, b_y + 1))
                         t_gz = ti.min(self.nz - 1, ti.max(0, b_z + 1))
@@ -2835,6 +2872,16 @@ if TAICHI_CUDA_AVAILABLE:
                         eps_f_max = 0.35
                     elif mid == MAT_JELLY:
                         eps_f_max = 0.85
+                    elif mid == MAT_GLASS:
+                        eps_f_max = 0.025
+                    elif mid == MAT_LEAD:
+                        eps_f_max = 2.20
+                    elif mid == MAT_BONE:
+                        eps_f_max = 0.05
+                    elif mid == MAT_WOOD:
+                        eps_f_max = 0.28
+                    elif mid == MAT_ICE:
+                        eps_f_max = 0.02
 
                     eps_f = ti.min(eps_f_max, ti.max(0.005, eps_f))
                     if f_m_p == 8:
@@ -2885,7 +2932,7 @@ if TAICHI_CUDA_AVAILABLE:
                             self.pressure[p] = p_pyro
 
                     # V8.16 True Hypervelocity Metal Vaporisation (strictly gated at T > T_vapor, smooth ramp)
-                    if self.temp[p] >= T_vapor and mid != MAT_WATER and mid != MAT_JELLY:
+                    if self.temp[p] >= T_vapor and mid != MAT_WATER and mid != MAT_JELLY and mid != MAT_ICE:
                         self.damage[p] = 1.0
                         p_vap = ti.min(4.0e9, 0.15 * rho_p * Cp * ti.max(0.0, self.temp[p] - T_vapor) / ti.max(1.0, j_new))
                         if p_vap > self.pressure[p]:
@@ -2921,6 +2968,17 @@ if TAICHI_CUDA_AVAILABLE:
                         # Smooth cavitation cutoff (-15 MPa) prevents soft-gel tensile clumping while allowing cavity stretch
                         if self.pressure[p] < -15.0e6:
                             self.pressure[p] = -15.0e6
+                    elif mid == MAT_ICE:
+                        # Shock pressure-melting at 273.15 K -> inviscid meltwater slush; brittle tensile cap when frozen
+                        if self.temp[p] >= 273.15:
+                            if self.pressure[p] < 0.0:
+                                self.pressure[p] = 0.0
+                            s00_new = 0.0; s11_new = 0.0; s22_new = 0.0
+                            s01_new = 0.0; s02_new = 0.0; s12_new = 0.0
+                            self.stress_eff[p] = 0.0
+                            self.damage[p] = 1.0
+                        elif self.pressure[p] < -3.0e6:
+                            self.pressure[p] = -3.0e6
 
                     # Phase 6: Optional Gradual Hull-Impedance Rim (active only when is_fixed > 0)
                     if self.is_fixed[p] > 0:
@@ -3126,6 +3184,8 @@ class MPMSolver3D:
         self.pressure = np.zeros(n, dtype=np.float32)
         self.damage = np.zeros(n, dtype=np.float32)
         self.temp = np.full(n, 298.0, dtype=np.float32)
+        if n > 0:
+            self.temp[self.mat_id == MAT_ICE] = 258.0  # -15 C frozen crystalline ice (melts at 273.15 K on shock!)
         self.ep_pl = np.zeros(n, dtype=np.float32)
         self.stress_eff = np.zeros(n, dtype=np.float32)
 

@@ -23,7 +23,8 @@ from material_models_3d import (
     MAT_RHA, MAT_TUNGSTEN, MAT_AL, MAT_EXPLOSIVE, MAT_SOFT_STEEL, MAT_COPPER,
     MAT_FUZE, MAT_DU, MAT_CERAMIC, MAT_PROJECTILE_STEEL, MAT_RUBBER, MAT_TITANIUM,
     MAT_FHA, MAT_WC, MAT_KEVLAR, MAT_AL_FOAM, MAT_TEXTOLITE, MAT_CHA, MAT_HHS,
-    MAT_CONCRETE, MAT_GOLD, MAT_SAND, MAT_WATER, MAT_FABRIC, MAT_JELLY, MAT_COMPOSITE, DENSITY_MAP,
+    MAT_CONCRETE, MAT_GOLD, MAT_SAND, MAT_WATER, MAT_FABRIC, MAT_JELLY,
+    MAT_GLASS, MAT_LEAD, MAT_BONE, MAT_WOOD, MAT_ICE, MAT_COMPOSITE, DENSITY_MAP,
     SHELL_AP, SHELL_HE, SHELL_APHE, SHELL_APC, SHELL_APCBC, SHELL_APCR,
     SHELL_APFSDS, SHELL_HEAT, SHELL_HESH, SHELL_CUSTOM, SHELL_APCR_HOLLOW,
     SHELL_APHECBC, SHELL_HVAP, SHELL_NAME_MAP, get_default_fuze_delay, compute_apfsds_geometry,
@@ -888,6 +889,10 @@ def create_3d_shell_projectile(solver, proj_dict, spacing, target_pos=(0.9, 0.5,
         "WC": MAT_WC,
         "MAT_PROJECTILE_STEEL": MAT_PROJECTILE_STEEL,
         "STEEL": MAT_PROJECTILE_STEEL,
+        "MAT_LEAD": MAT_LEAD,
+        "LEAD": MAT_LEAD,
+        "MAT_GOLD": MAT_GOLD,
+        "GOLD": MAT_GOLD,
     }
     pname_up = str(proj_dict.get("name", "")).upper()
     if core_mat_key in core_mat_lookup:
@@ -1726,7 +1731,7 @@ def create_3d_shell_projectile(solver, proj_dict, spacing, target_pos=(0.9, 0.5,
                         if x_axial >= length_m * 0.08 and x_axial <= length_m * 0.18 and r > radius_m * 0.86:
                             mat_curr = MAT_COPPER  # Authentic copper driving band
                         else:
-                            mat_curr = MAT_PROJECTILE_STEEL
+                            mat_curr = explicit_core_mat if explicit_core_mat is not None else MAT_PROJECTILE_STEEL
 
                 if in_projectile:
                     rho = DENSITY_MAP.get(mat_curr, 7850.0)
