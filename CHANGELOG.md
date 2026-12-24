@@ -10,7 +10,8 @@ Format adheres to [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) and [
 
 | Version | Release Date | Primary Highlights | Status |
 | :--- | :--- | :--- | :--- |
-| **[v9.4.0](#940---2026-12-24)** | Dec 24, 2026 | 🧪 **5 New Constitutive Materials (`NUM_MATERIALS = 30`: `MAT_GLASS` Bulletproof Laminated Glass w/ JH-2 Brittle Shatter Cones & Frosted PBR, `MAT_LEAD` Pure Lead w/ Soft Pancake/Mushroom Ductility & Projectile Core Support, `MAT_BONE` Cortical Bone for Ballistic Gel Skeletal Inserts, `MAT_WOOD` Oak Hardwood Timber w/ Fibrous Crushing, and `MAT_ICE` Crystalline Ice w/ `258 K → 273 K` Shock Pressure-Melting Slush)**, ⚡ **Pure-NumPy Scanline Solid & Shell STL Voxelizer (`simulator_v8.py`: 300× Faster & Immune to Taichi/OpenBLAS DLL Deadlock)** | **Current** |
+| **[v9.5.0](#950---2026-12-24)** | Dec 24, 2026 | 🔮 **2-Layer Depth-Accurate Translucent Gel / Glass / Water PBR Mode (`render_3d_batch.py`, `frame_viewer_3d.py`: Independent Opaque/Translucent Early-Z + Alpha-Blended Fresnel Pass Letting You Watch Bullets & Bone Ribcages Inside See-Through Amber Ballistic Gel Without Cutaways)**, 🚀 **Calibre-Sorted Expandable Tank & Gun Ammunition Arsenal (`armor_builder_3d.py`: Accordion Groups by Calibre & Tank Cannon from `.50 BMG` → `183mm FV4005`, Live Search, Expand/Collapse All + 19 New Heavy MG & Tank Shell Presets)**, 🧍 **1-Click Special Target Presets (`🧍 + Ballistic Dummy` Torso+Ribcage, `🪟 + Bulletproof Glass`, `🪵 + Oak Timber`, `🧊 + Ice Wall`) & Directional Oak Wood-Grain Anisotropy (`mpm_solver_gpu.py`)** | **Current** |
+| **[v9.4.0](#940---2026-12-24)** | Dec 24, 2026 | 🧪 **5 New Constitutive Materials (`NUM_MATERIALS = 30`: `MAT_GLASS` Bulletproof Laminated Glass w/ JH-2 Brittle Shatter Cones & Frosted PBR, `MAT_LEAD` Pure Lead w/ Soft Pancake/Mushroom Ductility & Projectile Core Support, `MAT_BONE` Cortical Bone for Ballistic Gel Skeletal Inserts, `MAT_WOOD` Oak Hardwood Timber w/ Fibrous Crushing, and `MAT_ICE` Crystalline Ice w/ `258 K → 273 K` Shock Pressure-Melting Slush)**, ⚡ **Pure-NumPy Scanline Solid & Shell STL Voxelizer (`simulator_v8.py`: 300× Faster & Immune to Taichi/OpenBLAS DLL Deadlock)** | Verified |
 | **[v9.3.0](#930---2026-12-23)** | Dec 23, 2026 | 🍮 **10% Ordnance Ballistic Gelatin (`MAT_JELLY = 24`, `NUM_MATERIALS = 25`: Soft Tearable Hydrogel `1,060 kg/m³` With Water-Like Shock Hugoniot, Dramatic Expanding Temporary Cavity, Smooth `-15 MPa` Cavitation Cutoff, Glossy Amber-Honey Wet PBR Finish & 1-Click `🍮 + Ballistic Gel` Button)**, 📊 **Armor Priority & Boolean Overlap Carving (`armor_builder_3d.py` + `simulator_v8.py`: Drag-and-Drop + `▲`/`▼` Priority Reordering in Plates List + Vectorized `int64` 3D Voxel Carving So Higher-Priority Pieces Own Overlapping Space With Zero `2×`-Density Explosions)** | Verified |
 | **[v9.2.6](#926---2026-12-23)** | Dec 23, 2026 | 🔥 **HEAT / RPG / Panzerfaust Numerical Overhaul (`simulator_v8.py`, `mpm_solver_gpu.py`: Decoupled Casing, Collar & Hollow Probe Tube into Field 2 `SACRIFICIAL_JACKET`/`THIN_WINDSCREEN` So Jets Never Self-Drag, Fixed RPG/Panzerfaust Rear Wall & Open Centerline, Removed Unphysical `jet_keep` Target Velocity Injection, Tightened HEAT CFL Wave Speed to `13,500 m/s` to Prevent Thin-ERA Tunneling, and Preset-Scaled Jet Tip Velocity `0.72×/0.88×/1.0×` — HESH 100% Untouched)** | Verified |
 | **[v9.2.5](#925---2026-12-23)** | Dec 23, 2026 | 🛡️ **AP / APCBC / APHE / APHECBC Realism Overhaul (`mpm_solver_gpu.py`, `simulator_v8.py`: Authentic APHE Base-Fuze Setback Sensitivity Requiring `≥ 1.5%` of Hardened Steel Body Shocked `> 1.4 GPa` So Thin 5–10 mm Skirts Over-Penetrate Without Arming, Beefier `13% L` Blunt Soft-Steel Penetrative Cap on `APCBC`/`APHECBC`, Decoupled `SACRIFICIAL_JACKET` Driving Band & Guaranteed Fuze-to-Cavity Contact on `SHELL_APHE`)** | Verified |
@@ -52,6 +53,22 @@ Format adheres to [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) and [
 | **[v8.4.1](#841---2026-10-27)** | Oct 27, 2026 | 🎯 **Terminal Ballistics Physics Recalibration**, 🛡️ **Armor Over-Strength Fixed**, 📉 **Compressive Failure Strain Capped**, ⛰️ **Failed Rubble Shear Limits** | Verified |
 | **[v8.4.0](#840---2026-10-27)** | Oct 27, 2026 | 🔄 **Complete BHN Hardness Removal & Revert**, 🎯 **3D Shell Nose-Tip Coordinate Alignment**, 🌐 **Arena Domain Resizing & Persistence**, 📦 **3D Domain Constraint Wireframe Box**, 📥 **3D CAD Model Importer (.stl/.obj)** | Verified |
 | **[v8.3.0](#830---2026-10-27)** | Oct 27, 2026 | 🎨 **Complete Dark Theme Overhaul** (Zero White Backgrounds), ⏱️ **HESH Fuze Delay Halved** | Verified |
+
+---
+
+## [9.5.0] - 2026-12-24
+
+### Added
+- **2-Layer Depth-Accurate Translucent Gel / Glass / Water PBR Mode (`render_3d_batch.py`, `frame_viewer_3d.py`):**
+  - New `Translucent Gel / Glass / Water (X-Ray Interior)` checkbox in Frame Viewer (`translucent_media=True`).
+  - Runs Early-Z culling independently on opaque solids (`Bone`, `Steel`, `Lead`, `Shell`) vs. translucent media (`MAT_JELLY`, `MAT_GLASS`, `MAT_WATER`, `MAT_ICE`), then depth-compares and alpha-blends translucent surfaces over deeper solids while keeping closer foreground shells 100% opaque.
+- **Calibre-Sorted, Expandable Tank & Cannon Ammunition Arsenal (`armor_builder_3d.py`):**
+  - Replaced the flat ammo popup with an expandable accordion sorted by calibre (`12.7 mm → 183 mm`) and grouped by Tank / Gun platform, complete with live Search filter and `Expand All` / `Collapse All`.
+  - Added 19 new Heavy MG, Autocannon, and historical Tank presets (`.50 BMG M2 Ball (Lead)` & `M2 AP`, `14.5mm B-32`, `20mm M53`, `50mm PzGr 39`, `75mm M61`, `88mm KwK 36`, `90mm M82/T33`, `100mm BR-412D`, `105mm M735`, `120mm M829A3`, `122mm BR-471D`, `125mm 3BM60`, `128mm PzGr 43`, `152mm BR-540B`).
+- **1-Click Special & Target Presets (`armor_builder_3d.py`):**
+  - Replaced `🍮 + Ballistic Gel` with **`🧍 + Ballistic Dummy`** (auto-spawns `low_poly_ribcage.stl` as `MAT_BONE` at Priority `#1` + `low_poly_torso.stl` as `MAT_JELLY` at Priority `#2` at matching coordinates).
+  - Added **`🪟 + Bulletproof Glass`** (62mm 5-layer laminated Glass + Rubber), **`🪵 + Oak Timber`**, and **`🧊 + Ice Wall`** to the Targets preset bar.
+- **Directional Oak Wood-Grain Anisotropy (`mpm_solver_gpu.py`):** Stretches 3D Weibull flaw correlation `3×` along the vertical `Y` grain axis for `MAT_WOOD` so timber splits into realistic elongated vertical splinters at zero GPU runtime cost.
 
 ---
 

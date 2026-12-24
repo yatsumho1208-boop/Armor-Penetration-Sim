@@ -1282,7 +1282,14 @@ class ArmorBuilder3DApp:
         ttk.Label(btn_row3c, text="Special:", font=("Segoe UI", 8), foreground="#90A4AE").pack(side=tk.LEFT, padx=(2, 4))
         ttk.Button(btn_row3c, text="🧱 + Sandbag", command=lambda: self.add_plate_preset("sandbag")).pack(side=tk.LEFT, padx=2)
         ttk.Button(btn_row3c, text="💧 + Water Tank", command=lambda: self.add_plate_preset("water_tank")).pack(side=tk.LEFT, padx=2)
-        ttk.Button(btn_row3c, text="🍮 + Ballistic Gel", command=lambda: self.add_plate_preset("ballistic_gel")).pack(side=tk.LEFT, padx=2)
+        ttk.Button(btn_row3c, text="🧍 + Ballistic Dummy", command=lambda: self.add_plate_preset("ballistic_dummy")).pack(side=tk.LEFT, padx=2)
+
+        btn_row3d = ttk.Frame(card_list, style="CardInner.TFrame")
+        btn_row3d.pack(fill=tk.X, pady=(3, 0))
+        ttk.Label(btn_row3d, text="Targets:", font=("Segoe UI", 8), foreground="#90A4AE").pack(side=tk.LEFT, padx=(2, 4))
+        ttk.Button(btn_row3d, text="🪟 + Bulletproof Glass", command=lambda: self.add_plate_preset("bulletproof_glass")).pack(side=tk.LEFT, padx=2)
+        ttk.Button(btn_row3d, text="🪵 + Oak Timber", command=lambda: self.add_plate_preset("oak_timber")).pack(side=tk.LEFT, padx=2)
+        ttk.Button(btn_row3d, text="🧊 + Ice Wall", command=lambda: self.add_plate_preset("ice_wall")).pack(side=tk.LEFT, padx=2)
 
         btn_row4 = ttk.Frame(card_list, style="CardInner.TFrame")
         btn_row4.pack(fill=tk.X, pady=(4, 0))
@@ -3192,26 +3199,108 @@ class ArmorBuilder3DApp:
             self.selected_plate_idx = len(self.config["plates"]) - 1
             self.refresh_ui()
             return
-        if preset_key == "ballistic_gel":
-            # V9.3.0 Standard FBI / NATO 10% Ordnance Ballistic Gelatin Block (400 x 250 x 250 mm)
-            x_pos, y_pos, z_pos = 80.0, 0.0, 0.0
+        if preset_key in ("ballistic_dummy", "ballistic_gel"):
+            # V9.5.0 Ballistic Dummy (1:1 Low-Poly Cortical Bone Ribcage [#1] inside Ballistic Gel Torso [#2])
+            x_pos, y_pos, z_pos = 140.0, 0.0, 0.0
             plates = self.config.get("plates", [])
             if 0 <= self.selected_plate_idx < len(plates):
                 ref = plates[self.selected_plate_idx]
                 ref_thick = sum(float(l.get("thickness", 50.0)) for l in ref.get("layers", []))
-                x_pos = round(float(ref.get("x", 0.0)) + 0.5 * (ref_thick + 400.0) + 15.0, 1)
+                x_pos = round(float(ref.get("x", 0.0)) + 0.5 * (ref_thick + 223.0) + 40.0, 1)
                 y_pos = round(float(ref.get("y", 0.0)), 1)
                 z_pos = round(float(ref.get("z", 0.0)), 1)
-            gel_block = {
-                "name": "Ballistic Gelatin Block (400mm 10% Gel)",
+            rib_plate = {
+                "name": "Ribcage & Spine (Cortical Bone)",
+                "type": "mesh",
+                "mesh_file": "presets/low_poly_ribcage.stl",
+                "x": x_pos, "y": y_pos, "z": z_pos,
+                "pitch": 0.0, "yaw": 0.0, "roll": 0.0,
+                "height": 392.0, "width": 336.0,
+                "layers": [{"material": "MAT_BONE", "thickness": 100.0}],
+                "is_fixed": False, "anchor_mode": "free",
+            }
+            torso_plate = {
+                "name": "Ballistic Gel Torso (10% Gel)",
+                "type": "mesh",
+                "mesh_file": "presets/low_poly_torso.stl",
+                "x": x_pos, "y": y_pos, "z": z_pos,
+                "pitch": 0.0, "yaw": 0.0, "roll": 0.0,
+                "height": 560.0, "width": 440.0,
+                "layers": [{"material": "MAT_JELLY", "thickness": 120.0}],
+                "is_fixed": False, "anchor_mode": "free",
+            }
+            # Ensure Ribcage sits BEFORE Torso in priority order so Bone carves cleanly out of Gel!
+            self.config.setdefault("plates", []).append(rib_plate)
+            self.config["plates"].append(torso_plate)
+            self.selected_plate_idx = len(self.config["plates"]) - 1
+            self.refresh_ui()
+            return
+        if preset_key == "bulletproof_glass":
+            # V9.5.0 Laminated Bulletproof Windshield (Glass + Rubber + Glass + Rubber + Glass = 62mm)
+            x_pos, y_pos, z_pos = 0.0, 0.0, 0.0
+            plates = self.config.get("plates", [])
+            if 0 <= self.selected_plate_idx < len(plates):
+                ref = plates[self.selected_plate_idx]
+                ref_thick = sum(float(l.get("thickness", 50.0)) for l in ref.get("layers", []))
+                x_pos = round(float(ref.get("x", 0.0)) - 0.5 * (ref_thick + 62.0) - 20.0, 1)
+                y_pos = round(float(ref.get("y", 0.0)), 1)
+                z_pos = round(float(ref.get("z", 0.0)), 1)
+            bp_glass = {
+                "name": "Laminated Bulletproof Glass (62mm)",
                 "type": "box",
                 "x": x_pos, "y": y_pos, "z": z_pos,
                 "pitch": 0.0, "yaw": 0.0, "roll": 0.0,
-                "height": 250.0, "width": 250.0,
-                "layers": [{"material": "MAT_JELLY", "thickness": 400.0}],
+                "height": 340.0, "width": 340.0,
+                "layers": [
+                    {"material": "MAT_GLASS", "thickness": 18.0},
+                    {"material": "MAT_RUBBER", "thickness": 4.0},
+                    {"material": "MAT_GLASS", "thickness": 18.0},
+                    {"material": "MAT_RUBBER", "thickness": 4.0},
+                    {"material": "MAT_GLASS", "thickness": 18.0},
+                ],
                 "is_fixed": False, "anchor_mode": "free",
             }
-            self.config.setdefault("plates", []).append(gel_block)
+            self.config.setdefault("plates", []).append(bp_glass)
+            self.selected_plate_idx = len(self.config["plates"]) - 1
+            self.refresh_ui()
+            return
+        if preset_key == "oak_timber":
+            x_pos, y_pos, z_pos = 0.0, 0.0, 0.0
+            plates = self.config.get("plates", [])
+            if 0 <= self.selected_plate_idx < len(plates):
+                ref = plates[self.selected_plate_idx]
+                ref_thick = sum(float(l.get("thickness", 50.0)) for l in ref.get("layers", []))
+                x_pos = round(float(ref.get("x", 0.0)) - 0.5 * (ref_thick + 120.0) - 15.0, 1)
+            oak_blk = {
+                "name": "Oak Hardwood Timber Wall (120mm)",
+                "type": "box",
+                "x": x_pos, "y": y_pos, "z": z_pos,
+                "pitch": 0.0, "yaw": 0.0, "roll": 0.0,
+                "height": 360.0, "width": 360.0,
+                "layers": [{"material": "MAT_WOOD", "thickness": 120.0}],
+                "is_fixed": False, "anchor_mode": "free",
+            }
+            self.config.setdefault("plates", []).append(oak_blk)
+            self.selected_plate_idx = len(self.config["plates"]) - 1
+            self.refresh_ui()
+            return
+        if preset_key == "ice_wall":
+            x_pos, y_pos, z_pos = 0.0, 0.0, 0.0
+            plates = self.config.get("plates", [])
+            if 0 <= self.selected_plate_idx < len(plates):
+                ref = plates[self.selected_plate_idx]
+                ref_thick = sum(float(l.get("thickness", 50.0)) for l in ref.get("layers", []))
+                x_pos = round(float(ref.get("x", 0.0)) - 0.5 * (ref_thick + 150.0) - 15.0, 1)
+            ice_blk = {
+                "name": "Crystalline Ice Block (150mm, -15°C)",
+                "type": "box",
+                "x": x_pos, "y": y_pos, "z": z_pos,
+                "pitch": 0.0, "yaw": 0.0, "roll": 0.0,
+                "height": 360.0, "width": 360.0,
+                "layers": [{"material": "MAT_ICE", "thickness": 150.0}],
+                "is_fixed": False, "anchor_mode": "free",
+            }
+            self.config.setdefault("plates", []).append(ice_blk)
             self.selected_plate_idx = len(self.config["plates"]) - 1
             self.refresh_ui()
             return
@@ -4040,18 +4129,27 @@ class ArmorBuilder3DApp:
 
     def open_proj_presets_menu(self):
         dlg = tk.Toplevel(self.root)
-        dlg.title("🚀 Authentic Ammunition Arsenal")
-        dlg.geometry("500x520")
-        dlg.minsize(420, 380)
+        dlg.title("🚀 Authentic Ammunition Arsenal (Calibre & Gun Grouped)")
+        dlg.geometry("580x620")
+        dlg.minsize(480, 440)
         dlg.configure(bg="#111722")
 
-        ttk.Label(dlg, text="Select Authentic Military Munition:", font=("Segoe UI", 11, "bold"), foreground="#00E5FF").pack(anchor="w", padx=16, pady=(12, 6))
+        hdr = tk.Frame(dlg, bg="#111722")
+        hdr.pack(fill=tk.X, padx=14, pady=(10, 4))
+        ttk.Label(hdr, text="Authentic Ammunition Arsenal (Sorted by Calibre)", font=("Segoe UI", 11, "bold"), foreground="#00E5FF").pack(side=tk.LEFT)
 
-        # Dynamic read from simulation_config.json
+        # Search + Expand/Collapse toolbar
+        bar = tk.Frame(dlg, bg="#111722")
+        bar.pack(fill=tk.X, padx=14, pady=(2, 6))
+        ttk.Label(bar, text="Filter:", font=("Segoe UI", 9), foreground="#94A3B8").pack(side=tk.LEFT, padx=(0, 6))
+        var_q = tk.StringVar()
+        ent_q = tk.Entry(bar, textvariable=var_q, bg="#1E293B", fg="#E2E8F0", insertbackground="#00E5FF", relief="solid", bd=1)
+        ent_q.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(0, 8))
+
+        # Dynamic read from simulation_config.json + presets/ammunition/*.json + V9.5.0 Expanded Arsenal
         from material_models_3d import load_simulation_config
         cfg = load_simulation_config()
-        ammo_presets = cfg.get("ammunition_presets", {})
-        ammo_presets = dict(ammo_presets)
+        ammo_presets = dict(cfg.get("ammunition_presets", {}))
         ammo_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'presets', 'ammunition')
         if os.path.exists(ammo_dir):
             for f in glob.glob(os.path.join(ammo_dir, '*.json')):
@@ -4063,11 +4161,100 @@ class ArmorBuilder3DApp:
                 except Exception:
                     pass
 
+        # V9.5.0 Built-in Expanded Tank & Heavy MG Arsenal (merged without overwriting custom files)
+        builtin_extra = {
+            "50bmg_m2_ball_lead": {"name": ".50 BMG M2 Ball (Lead Core)", "type": "AP", "calibre": 12.7, "length_mm": 58.0, "speed": 890.0, "core_material": "MAT_LEAD", "platform": "12.7mm — M2 Browning Heavy MG"},
+            "50bmg_m2_ap": {"name": ".50 BMG M2 AP (Hardened Steel)", "type": "AP", "calibre": 12.7, "length_mm": 58.0, "speed": 885.0, "core_material": "MAT_PROJECTILE_STEEL", "platform": "12.7mm — M2 Browning Heavy MG"},
+            "14_5mm_b32_api": {"name": "14.5mm B-32 API (Steel Core)", "type": "AP", "calibre": 14.5, "length_mm": 66.0, "speed": 1000.0, "core_material": "MAT_PROJECTILE_STEEL", "platform": "14.5mm — KPV Heavy MG (BTR-80 / PTRS)"},
+            "20mm_m53_api": {"name": "20mm M53 AP-I (Autocannon)", "type": "AP", "calibre": 20.0, "length_mm": 78.0, "speed": 1030.0, "core_material": "MAT_PROJECTILE_STEEL", "platform": "20mm — M61 Vulcan / 2cm KwK 38"},
+            "37mm_pzgr39_aphe": {"name": "37mm PzGr 39 APHE", "type": "APHE", "calibre": 37.0, "length_mm": 99.0, "speed": 745.0, "he_filler_g": 13.0, "he_type": "TNT", "fuze_delay": 0.0004, "platform": "37mm — 3.7cm KwK 36 (Pz.III E / Pak 36)"},
+            "50mm_pzgr39_apcbc": {"name": "50mm PzGr 39 APCBC-HE", "type": "APHECBC", "calibre": 50.0, "length_mm": 165.0, "speed": 835.0, "he_filler_g": 18.0, "he_type": "FP02", "fuze_delay": 0.0003, "platform": "50mm — 5cm KwK 39 L/60 (Pz.III L/M)"},
+            "75mm_m61_apcbc": {"name": "75mm M61 APCBC-HE", "type": "APHECBC", "calibre": 75.0, "length_mm": 265.0, "speed": 619.0, "he_filler_g": 65.0, "he_type": "EXPLOSIVE_D", "fuze_delay": 0.0004, "platform": "75mm — M3 L/40 (M4 Sherman)"},
+            "75mm_pzgr39_kwk42": {"name": "75mm PzGr 39/42 APCBC-HE", "type": "APHECBC", "calibre": 75.0, "length_mm": 270.0, "speed": 935.0, "he_filler_g": 18.0, "he_type": "FP02", "fuze_delay": 0.0003, "platform": "75mm — 7.5cm KwK 42 L/70 (Panther)"},
+            "85mm_br365a_aphe": {"name": "85mm BR-365A APHEBC", "type": "APHE", "calibre": 85.0, "length_mm": 285.0, "speed": 792.0, "he_filler_g": 164.0, "he_type": "TNT", "fuze_delay": 0.0004, "platform": "85mm — ZiS-S-53 / D-5T (T-34-85)"},
+            "88mm_pzgr39_kwk36": {"name": "88mm PzGr 39 APCBC-HE (KwK 36)", "type": "APHECBC", "calibre": 88.0, "length_mm": 310.0, "speed": 773.0, "he_filler_g": 59.0, "he_type": "FP02", "fuze_delay": 0.0003, "platform": "88mm — 8.8cm KwK 36 L/56 (Tiger I)"},
+            "90mm_m82_apcbc": {"name": "90mm M82 APCBC-HE", "type": "APHECBC", "calibre": 90.0, "length_mm": 325.0, "speed": 853.0, "he_filler_g": 140.0, "he_type": "EXPLOSIVE_D", "fuze_delay": 0.0004, "platform": "90mm — M3 / T15E1 (M26 Pershing / Super Pershing)"},
+            "90mm_t33_ap": {"name": "90mm T33 AP-T (High-Velocity)", "type": "AP", "calibre": 90.0, "length_mm": 320.0, "speed": 975.0, "platform": "90mm — M3 / T15E1 (M26 Pershing / Super Pershing)"},
+            "100mm_br412d_apcbc": {"name": "100mm BR-412D APCBC-HE", "type": "APHECBC", "calibre": 100.0, "length_mm": 360.0, "speed": 887.0, "he_filler_g": 61.0, "he_type": "A_IX_2", "fuze_delay": 0.0004, "platform": "100mm — D-10T (T-54 / T-55 / SU-100)"},
+            "105mm_m735_apfsds": {"name": "105mm M735 APFSDS (WHA)", "type": "APFSDS", "calibre": 105.0, "speed": 1501.0, "core_material": "MAT_TUNGSTEN", "platform": "105mm — Royal Ordnance L7 / M68 (Centurion / Leopard 1 / M60)"},
+            "120mm_m829a3_apfsds": {"name": "120mm M829A3 APFSDS (DU)", "type": "APFSDS", "calibre": 120.0, "speed": 1555.0, "core_material": "MAT_DU", "platform": "120mm — Rh120 L/44-L/55 & M256 (Leopard 2A6 / M1A2 Abrams)"},
+            "122mm_br471d_apcbc": {"name": "122mm BR-471D APCBC-HE", "type": "APHECBC", "calibre": 122.0, "length_mm": 435.0, "speed": 795.0, "he_filler_g": 156.0, "he_type": "A_IX_2", "fuze_delay": 0.0004, "platform": "122mm — D-25T (IS-2 / IS-3)"},
+            "125mm_3bm60_svinets": {"name": "125mm 3BM60 Svinets-2 APFSDS (WHA)", "type": "APFSDS", "calibre": 125.0, "speed": 1660.0, "core_material": "MAT_TUNGSTEN", "platform": "125mm — 2A46M (T-72B3 / T-80U / T-90M)"},
+            "128mm_pzgr43_apcbc": {"name": "128mm PzGr 43 APCBC-HE", "type": "APHECBC", "calibre": 128.0, "length_mm": 460.0, "speed": 920.0, "he_filler_g": 550.0, "he_type": "FP02", "fuze_delay": 0.0004, "platform": "128mm — 12.8cm PaK 44 L/55 (Jagdtiger / Maus)"},
+            "152mm_br540b_aphe": {"name": "152mm BR-540B APHEBC", "type": "APHE", "calibre": 152.0, "length_mm": 510.0, "speed": 600.0, "he_filler_g": 660.0, "he_type": "TNT", "fuze_delay": 0.0005, "platform": "152mm — ML-20S / M-10T (ISU-152 / KV-2)"},
+        }
+        for k_b, v_b in builtin_extra.items():
+            if k_b not in ammo_presets:
+                ammo_presets[k_b] = v_b
+
+        def _classify_gun_group(p_info):
+            if p_info.get("platform"):
+                return float(p_info.get("calibre", 75.0)), str(p_info["platform"])
+            cal = float(p_info.get("calibre", 75.0))
+            nm = str(p_info.get("name", "")).upper()
+            if cal <= 13.5:
+                return cal, "12.7mm — M2 Browning Heavy MG"
+            if cal <= 16.0:
+                return cal, "14.5mm — KPV Heavy MG (BTR-80 / PTRS)"
+            if cal <= 22.0:
+                return cal, "20mm — M61 Vulcan / 2cm KwK 38"
+            if cal <= 32.0:
+                return cal, "30mm — 2A42 / Bushmaster II Autocannon (BMP-2 / Bradley)"
+            if cal <= 40.0:
+                return cal, "37mm — 3.7cm KwK 36 (Pz.III E / Pak 36)"
+            if cal <= 55.0:
+                return cal, "50mm — 5cm KwK 39 L/60 (Pz.III L/M)"
+            if abs(cal - 75.0) < 0.8:
+                if "KWK 42" in nm or "39/42" in nm or "PANTHER" in nm:
+                    return 75.2, "75mm — 7.5cm KwK 42 L/70 (Panther)"
+                if "M61" in nm or "SHERMAN" in nm:
+                    return 75.0, "75mm — M3 L/40 (M4 Sherman)"
+                return 75.1, "75mm — 7.5cm KwK 40 L/48 (Pz.IV G/H / StuG III)"
+            if abs(cal - 76.0) < 1.2:
+                if "MK." in nm or "17" in nm or "FIREFLY" in nm:
+                    return 76.2, "76.2mm — QF 17-Pounder (Sherman Firefly / Centurion)"
+                return 76.0, "76mm — M1A2 (M4A3E8 Sherman / M18 Hellcat)"
+            if abs(cal - 85.0) < 1.5:
+                return 85.0, "85mm — ZiS-S-53 / D-5T (T-34-85)"
+            if abs(cal - 88.0) < 1.5:
+                if "43" in nm or "KING" in nm or "TIGER II" in nm or float(p_info.get("speed", 0)) >= 900:
+                    return 88.1, "88mm — 8.8cm KwK 43 L/71 (Tiger II / Jagdpanther)"
+                return 88.0, "88mm — 8.8cm KwK 36 L/56 (Tiger I)"
+            if abs(cal - 90.0) < 1.5:
+                return 90.0, "90mm — M3 / T15E1 (M26 Pershing / Super Pershing)"
+            if abs(cal - 100.0) < 1.5:
+                return 100.0, "100mm — D-10T (T-54 / T-55 / SU-100)"
+            if abs(cal - 105.0) < 1.5:
+                return 105.0, "105mm — Royal Ordnance L7 / M68 (Centurion / Leopard 1 / M60)"
+            if abs(cal - 120.0) < 1.5:
+                return 120.0, "120mm — Rh120 L/44-L/55 & M256 (Leopard 2A6 / M1A2 Abrams)"
+            if abs(cal - 122.0) < 1.5:
+                return 122.0, "122mm — D-25T (IS-2 / IS-3)"
+            if abs(cal - 125.0) < 1.5:
+                return 125.0, "125mm — 2A46M (T-72B3 / T-80U / T-90M)"
+            if abs(cal - 128.0) < 1.5:
+                return 128.0, "128mm — 12.8cm PaK 44 L/55 (Jagdtiger / Maus)"
+            if abs(cal - 152.0) < 2.0:
+                return 152.0, "152mm — ML-20S / M-10T (ISU-152 / KV-2)"
+            if cal >= 175.0:
+                return cal, f"{cal:.0f}mm — L4 Heavy Demolition Gun (FV4005 Stage II)"
+            return cal, f"{cal:.0f}mm — Heavy Ordnance"
+
+        grouped = {}
+        for p_id, p_info in ammo_presets.items():
+            p_type = str(p_info.get("type", "AP")).strip().upper()
+            if "HEAT" in p_type:
+                continue
+            sort_cal, grp_name = _classify_gun_group(p_info)
+            grouped.setdefault((sort_cal, grp_name), []).append((p_id, p_info))
+
+        sorted_groups = sorted(grouped.items(), key=lambda kv: (kv[0][0], kv[0][1]))
+
         container = tk.Frame(dlg, bg="#111722")
-        container.pack(fill=tk.BOTH, expand=True, padx=12, pady=6)
+        container.pack(fill=tk.BOTH, expand=True, padx=12, pady=4)
         canvas = tk.Canvas(container, bg="#111722", highlightthickness=0)
         vscroll = ttk.Scrollbar(container, orient=tk.VERTICAL, command=canvas.yview)
-        sub_frame = ttk.Frame(canvas, style="TFrame")
+        sub_frame = tk.Frame(canvas, bg="#111722")
         sub_frame.bind("<Configure>", lambda e: canvas.configure(scrollregion=canvas.bbox("all")))
         win_id = canvas.create_window((0, 0), window=sub_frame, anchor="nw")
         container.bind("<Configure>", lambda e: canvas.itemconfig(win_id, width=e.width - 20))
@@ -4075,16 +4262,74 @@ class ArmorBuilder3DApp:
         canvas.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
         vscroll.pack(side=tk.RIGHT, fill=tk.Y)
 
-        for p_id, p_info in ammo_presets.items():
-            p_type = str(p_info.get("type", "AP")).strip().upper()
-            if "HEAT" in p_type:
-                continue
-            name = p_info.get("name", p_id)
-            sp = p_info.get("speed", 1000)
-            cal = p_info.get("calibre", 75)
-            btn_txt = f"{name} ({sp:.0f} m/s | ø{cal:.0f}mm)"
-            btn = ttk.Button(sub_frame, text=btn_txt, command=lambda p=p_info, d=dlg: [self._apply_proj_preset_from_dict(p), d.destroy()])
-            btn.pack(fill=tk.X, pady=2, padx=4)
+        def _on_wheel(ev):
+            canvas.yview_scroll(int(-1 * (ev.delta / 120)), "units")
+        canvas.bind_all("<MouseWheel>", _on_wheel)
+        dlg.bind("<Destroy>", lambda e: canvas.unbind_all("<MouseWheel>") if e.widget is dlg else None)
+
+        expanded_state = {grp_name: False for (_, grp_name), _ in sorted_groups}
+
+        def _render_groups(*_args):
+            for w in sub_frame.winfo_children():
+                w.destroy()
+            q = var_q.get().strip().lower()
+            for (_scal, grp_name), items in sorted_groups:
+                items_sorted = sorted(items, key=lambda kv: (str(kv[1].get("type", "")), float(kv[1].get("speed", 0))))
+                if q:
+                    grp_match = q in grp_name.lower()
+                    filtered = items_sorted if grp_match else [
+                        kv for kv in items_sorted
+                        if q in str(kv[1].get("name", kv[0])).lower()
+                        or q in str(kv[1].get("type", "")).lower()
+                        or q in f"{kv[1].get('calibre', '')}"
+                    ]
+                    if not filtered:
+                        continue
+                    is_open = True
+                else:
+                    filtered = items_sorted
+                    is_open = expanded_state.get(grp_name, False)
+
+                arrow = "▾" if is_open else "▸"
+                hdr_btn = tk.Button(
+                    sub_frame,
+                    text=f" {arrow}  {grp_name}   ({len(filtered)} round{'s' if len(filtered)!=1 else ''})",
+                    anchor="w",
+                    font=("Segoe UI", 9, "bold"),
+                    bg="#1E293B" if is_open else "#162032",
+                    fg="#38BDF8" if is_open else "#CBD5E1",
+                    activebackground="#273549",
+                    activeforeground="#7DD3FC",
+                    relief="flat",
+                    padx=8, pady=5,
+                    cursor="hand2",
+                    command=lambda g=grp_name: [expanded_state.__setitem__(g, not expanded_state.get(g, False)), _render_groups()]
+                )
+                hdr_btn.pack(fill=tk.X, pady=(3, 1), padx=2)
+
+                if is_open:
+                    body = tk.Frame(sub_frame, bg="#0F172A")
+                    body.pack(fill=tk.X, padx=(16, 4), pady=(0, 3))
+                    for p_id, p_info in filtered:
+                        name = p_info.get("name", p_id)
+                        sp = float(p_info.get("speed", 1000))
+                        cal = float(p_info.get("calibre", 75))
+                        pt = str(p_info.get("type", "AP")).upper()
+                        he_g = p_info.get("he_filler_g")
+                        extra = f" | {he_g:.0f}g HE" if he_g else ""
+                        btn_txt = f"• {name}  [{pt} | {sp:.0f} m/s | ø{cal:g}mm{extra}]"
+                        b = ttk.Button(body, text=btn_txt, command=lambda p=p_info, d=dlg: [self._apply_proj_preset_from_dict(p), d.destroy()])
+                        b.pack(fill=tk.X, pady=1, padx=4)
+
+        def _set_all(val: bool):
+            for k in expanded_state:
+                expanded_state[k] = val
+            _render_groups()
+
+        ttk.Button(bar, text="Expand All", width=10, command=lambda: _set_all(True)).pack(side=tk.LEFT, padx=2)
+        ttk.Button(bar, text="Collapse All", width=11, command=lambda: _set_all(False)).pack(side=tk.LEFT, padx=2)
+        var_q.trace_add("write", _render_groups)
+        _render_groups()
 
     def _apply_proj_preset_from_dict(self, p_data):
         projs = self.config.get("projectiles", [])

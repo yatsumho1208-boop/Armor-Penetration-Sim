@@ -3288,7 +3288,10 @@ class MPMSolver3D:
             return ((hv & 0xFFFF).astype(np.float32) / 32767.5) - 1.0  # [-1, +1]
 
         gx = self.pos[:, 0] / scale_m
-        gy = self.pos[:, 1] / scale_m
+        # V9.5.0 Directional Wood-Grain Anisotropy: stretch Weibull correlation 3x along vertical Y grain
+        # so Oak Hardwood splits into realistic elongated vertical splinters at zero GPU runtime cost.
+        scale_y = np.where(self.mat_id == MAT_WOOD, scale_m * 3.0, scale_m)
+        gy = self.pos[:, 1] / scale_y
         gz = self.pos[:, 2] / scale_m
         ix = np.floor(gx).astype(np.int64)
         iy = np.floor(gy).astype(np.int64)

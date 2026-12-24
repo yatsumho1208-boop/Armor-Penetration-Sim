@@ -80,6 +80,7 @@ class FrameViewer3DApp:
         self.proj_radius_scale = 0.20
         self.spall_scale = 0.38
         self.hide_spall_dust = True
+        self.translucent_media = False
         self.cinema_fx = True
         self.light_theme = False
         self.temporal_interp = bool(smooth_surface_default)
@@ -518,6 +519,15 @@ class FrameViewer3DApp:
             command=self._on_smooth_settings_changed
         )
         chk_hide_dust.pack(anchor="w", pady=(2, 2))
+
+        self.var_translucent_media = tk.BooleanVar(value=self.translucent_media)
+        chk_trans = ttk.Checkbutton(
+            smooth_card,
+            text="Translucent Gel / Glass / Water (X-Ray Interior)",
+            variable=self.var_translucent_media,
+            command=self._on_smooth_settings_changed
+        )
+        chk_trans.pack(anchor="w", pady=(2, 2))
 
         self.var_temporal_interp = tk.BooleanVar(value=self.temporal_interp)
         chk_interp = ttk.Checkbutton(
@@ -996,6 +1006,8 @@ class FrameViewer3DApp:
             self.lbl_spall_scale.config(text=f"Broken Spall Size: {sp_pct}%" + (" (Hidden)" if sp_pct == 0 else ""))
         if hasattr(self, "var_hide_spall_dust"):
             self.hide_spall_dust = bool(self.var_hide_spall_dust.get())
+        if hasattr(self, "var_translucent_media"):
+            self.translucent_media = bool(self.var_translucent_media.get())
         if hasattr(self, "var_temporal_interp"):
             self.temporal_interp = bool(self.var_temporal_interp.get())
         self.load_frame(self.current_frame_idx)
@@ -1126,7 +1138,7 @@ class FrameViewer3DApp:
             round(self.zoom, 2), round(self.pan_x, 1), round(self.pan_y, 1), subsample,
             self.smooth_surface, self.smooth_iters, round(self.radius_scale, 2),
             round(self.proj_radius_scale, 2), round(self.spall_scale, 2), bool(self.hide_spall_dust),
-            self.cinema_fx, bool(self.light_theme),
+            bool(self.translucent_media), self.cinema_fx, bool(self.light_theme),
             bool(self.follow_shell), bool(self.follow_armor), tuple(sorted(self.material_color_overrides.items())), vp_w, vp_h
         )
 
@@ -1220,6 +1232,7 @@ class FrameViewer3DApp:
             proj_radius_scale=self.proj_radius_scale,
             spall_scale=self.spall_scale,
             hide_spall_dust=self.hide_spall_dust,
+            translucent_media=self.translucent_media,
             cinema_fx=(self.cinema_fx and subsample == 1),
             ref_num_pts=self._seq_ref_pts,
             material_color_overrides=self.material_color_overrides or None,
@@ -1852,6 +1865,7 @@ class FrameViewer3DApp:
                     proj_radius_scale=self.proj_radius_scale,
                     spall_scale=self.spall_scale,
                     hide_spall_dust=self.hide_spall_dust,
+                    translucent_media=self.translucent_media,
                     cinema_fx=self.cinema_fx,
                     ref_num_pts=self._seq_ref_pts,
                     material_color_overrides=self.material_color_overrides or None,
@@ -1864,7 +1878,7 @@ class FrameViewer3DApp:
                     round(self.zoom, 2), round(self.pan_x, 1), round(self.pan_y, 1), 1,
                     self.smooth_surface, self.smooth_iters, round(self.radius_scale, 2),
                     round(self.proj_radius_scale, 2), round(self.spall_scale, 2), bool(self.hide_spall_dust),
-                    self.cinema_fx, bool(self.light_theme),
+                    bool(self.translucent_media), self.cinema_fx, bool(self.light_theme),
                     bool(self.follow_shell), bool(self.follow_armor), tuple(sorted(self.material_color_overrides.items())), vp_w, vp_h
                 )
                 with self._lock:

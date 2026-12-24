@@ -2035,6 +2035,37 @@ def filter_detached_spall_numba(pos, dmg, spd, is_proj):
     return keep
 
 
+@nb.njit(cache=True)
+def _splat_depth_mask_numba(sx, sy, depth_arr, mats, dmg, radius, width, height):
+    """Fast per-pixel frontmost depth, material ID, and damage buffer for 2-layer translucent compositing."""
+    z_buf = np.full((height, width), -1e9, dtype=np.float32)
+    m_buf = np.full((height, width), -1, dtype=np.int32)
+    d_buf = np.zeros((height, width), dtype=np.float32)
+    r2 = radius * radius
+    n = sx.shape[0]
+    for i in range(n):
+        cx = int(sx[i])
+        cy = int(sy[i])
+        z_i = depth_arr[i]
+        m_i = mats[i]
+        dg_i = dmg[i]
+        y0 = max(0, cy - radius)
+        y1 = min(height - 1, cy + radius)
+        x0 = max(0, cx - radius)
+        x1 = min(width - 1, cx + radius)
+        for py in range(y0, y1 + 1):
+            dy = py - cy
+            dy2 = dy * dy
+            for px in range(x0, x1 + 1):
+                dx = px - cx
+                if dx * dx + dy2 <= r2:
+                    if z_i > z_buf[py, px]:
+                        z_buf[py, px] = z_i
+                        m_buf[py, px] = m_i
+                        d_buf[py, px] = dg_i
+    return z_buf, m_buf, d_buf
+
+
 def fast_render_3d_viewport(pos, data_dict, visual_mode="mat_id", azimuth=45.0, elevation=0.0,
                             slice_mode="none", plane_pos=0.0, invert_slice=False,
                             thickness=0.05,
@@ -2044,7 +2075,8 @@ def fast_render_3d_viewport(pos, data_dict, visual_mode="mat_id", azimuth=45.0, 
                             smooth_surface=False, smooth_iters=3, radius_scale=1.0,
                             cinema_fx=True, ref_num_pts=None, spall_scale=0.38,
                             proj_radius_scale=0.0, material_color_overrides=None,
-                            light_theme=False, hide_spall_dust=False):
+                            light_theme=False, hide_spall_dust=False,
+                            translucent_media=False):
     """
     High-end 3D terminal ballistics viewport renderer.
     Supports both multi-core parallel 3D Blinn-Phong sphere splatting and parallel
@@ -2166,15 +2198,46 @@ def fast_render_3d_viewport(pos, data_dict, visual_mode="mat_id", azimuth=45.0, 
 
         # Fused Multi-Core Parallel Projection + Early-Z Interior Particle Cull:
         # Culls 85-95% of hidden interior particles in registers BEFORE coloring, sorting, or splatting!
+        # V9.5.0: When translucent_media=True, run Early-Z separately on Opaque vs Translucent layers so
+        # outer Gel/Glass/Water never Early-Z-culls internal Bone/Shell/Steel particles behind it!
         z_margin = depth_scale_world * (0.95 if smooth_surface else 0.55)
-        surv_idx, sx, sy, d_val = fused_project_and_zcull_numba(
-            pos_cut, np.float32(cx), np.float32(cy), np.float32(cz),
-            np.float32(rot_cam[0, 0]), np.float32(rot_cam[0, 1]), np.float32(rot_cam[0, 2]),
-            np.float32(rot_cam[1, 0]), np.float32(rot_cam[1, 1]), np.float32(rot_cam[1, 2]),
-            np.float32(rot_cam[2, 0]), np.float32(rot_cam[2, 1]), np.float32(rot_cam[2, 2]),
-            np.float32(scale), np.float32(cx_screen), np.float32(cy_screen),
-            int(radius), int(width), int(height), int(step_sub), np.float32(z_margin)
-        )
+        m_pre_all = data_cut.get("mat_id") if (translucent_media and smooth_surface and visual_mode == "mat_id") else None
+        is_tr_all = (
+            (m_pre_all == 22) | (m_pre_all == 24) | (m_pre_all == 25) | (m_pre_all == 29)
+        ) if (m_pre_all is not None and len(m_pre_all) == num_pts) else None
+
+        if is_tr_all is not None and np.any(is_tr_all) and np.any(~is_tr_all):
+            op_all_idx = np.where(~is_tr_all)[0]
+            tr_all_idx = np.where(is_tr_all)[0]
+            s_op, sx_op, sy_op, dv_op = fused_project_and_zcull_numba(
+                np.ascontiguousarray(pos_cut[op_all_idx]), np.float32(cx), np.float32(cy), np.float32(cz),
+                np.float32(rot_cam[0, 0]), np.float32(rot_cam[0, 1]), np.float32(rot_cam[0, 2]),
+                np.float32(rot_cam[1, 0]), np.float32(rot_cam[1, 1]), np.float32(rot_cam[1, 2]),
+                np.float32(rot_cam[2, 0]), np.float32(rot_cam[2, 1]), np.float32(rot_cam[2, 2]),
+                np.float32(scale), np.float32(cx_screen), np.float32(cy_screen),
+                int(radius), int(width), int(height), int(step_sub), np.float32(z_margin)
+            )
+            s_tr, sx_tr, sy_tr, dv_tr = fused_project_and_zcull_numba(
+                np.ascontiguousarray(pos_cut[tr_all_idx]), np.float32(cx), np.float32(cy), np.float32(cz),
+                np.float32(rot_cam[0, 0]), np.float32(rot_cam[0, 1]), np.float32(rot_cam[0, 2]),
+                np.float32(rot_cam[1, 0]), np.float32(rot_cam[1, 1]), np.float32(rot_cam[1, 2]),
+                np.float32(rot_cam[2, 0]), np.float32(rot_cam[2, 1]), np.float32(rot_cam[2, 2]),
+                np.float32(scale), np.float32(cx_screen), np.float32(cy_screen),
+                int(radius), int(width), int(height), int(step_sub), np.float32(z_margin)
+            )
+            surv_idx = np.concatenate([op_all_idx[s_op], tr_all_idx[s_tr]])
+            sx = np.concatenate([sx_op, sx_tr])
+            sy = np.concatenate([sy_op, sy_tr])
+            d_val = np.concatenate([dv_op, dv_tr])
+        else:
+            surv_idx, sx, sy, d_val = fused_project_and_zcull_numba(
+                pos_cut, np.float32(cx), np.float32(cy), np.float32(cz),
+                np.float32(rot_cam[0, 0]), np.float32(rot_cam[0, 1]), np.float32(rot_cam[0, 2]),
+                np.float32(rot_cam[1, 0]), np.float32(rot_cam[1, 1]), np.float32(rot_cam[1, 2]),
+                np.float32(rot_cam[2, 0]), np.float32(rot_cam[2, 1]), np.float32(rot_cam[2, 2]),
+                np.float32(scale), np.float32(cx_screen), np.float32(cy_screen),
+                int(radius), int(width), int(height), int(step_sub), np.float32(z_margin)
+            )
 
         if len(sx) > 0:
             # Fast LUT colormap extraction on surviving surface particles ONLY!
@@ -2267,13 +2330,82 @@ def fast_render_3d_viewport(pos, data_dict, visual_mode="mat_id", azimuth=45.0, 
                         dtype=np.uint8
                     )
                 iters = max(1, int(smooth_iters)) if step_sub == 1 else max(1, int(smooth_iters) - 1)
-                render_screen_space_smooth_surface_numba(
-                    img_arr, sx, sy, d_val, colors_rgb, surv_mats, surv_dmg, surv_tmp,
-                    surv_wpos, vx_scr, vy_scr, spd_arr, surv_is_proj,
-                    int(radius), int(radius_proj), np.float32(depth_scale_world), int(width), int(height),
-                    int(iters), int(phys_fx), int(use_cin), np.float32(spall_scale), int(1 if light_theme else 0),
-                    int(1 if hide_spall_dust else 0)
-                )
+                is_trans_mask = (
+                    (surv_mats == 22) | (surv_mats == 24) | (surv_mats == 25) | (surv_mats == 29)
+                ) if (translucent_media and visual_mode == "mat_id") else None
+                if is_trans_mask is not None and np.any(is_trans_mask) and np.any(~is_trans_mask):
+                    # V9.5.0 Depth-Accurate 2-Layer Translucent Media Pass:
+                    # Renders opaque solids (Bone/Steel/Lead/Shell) first, then alpha-blends
+                    # Gel/Glass/Water/Ice over deeper solids while keeping closer solids 100% opaque!
+                    op_idx = np.where(~is_trans_mask)[0]
+                    tr_idx = np.where(is_trans_mask)[0]
+
+                    def _slice_opt(arr, idx_arr):
+                        return np.ascontiguousarray(arr[idx_arr]) if len(arr) == len(sx) else arr
+
+                    # Pass A: Opaque solids into img_arr
+                    render_screen_space_smooth_surface_numba(
+                        img_arr,
+                        np.ascontiguousarray(sx[op_idx]), np.ascontiguousarray(sy[op_idx]),
+                        np.ascontiguousarray(d_val[op_idx]), np.ascontiguousarray(colors_rgb[op_idx]),
+                        np.ascontiguousarray(surv_mats[op_idx]), np.ascontiguousarray(surv_dmg[op_idx]),
+                        np.ascontiguousarray(surv_tmp[op_idx]), np.ascontiguousarray(surv_wpos[op_idx]),
+                        _slice_opt(vx_scr, op_idx), _slice_opt(vy_scr, op_idx), _slice_opt(spd_arr, op_idx),
+                        np.ascontiguousarray(surv_is_proj[op_idx]),
+                        int(radius), int(radius_proj), np.float32(depth_scale_world), int(width), int(height),
+                        int(iters), int(phys_fx), int(use_cin), np.float32(spall_scale), int(1 if light_theme else 0),
+                        int(1 if hide_spall_dust else 0)
+                    )
+                    # Pass B: Translucent media (Gel / Glass / Water / Ice) into separate RGBA canvas
+                    img_tr = _get_studio_bg(width, height, light_theme=light_theme)
+                    render_screen_space_smooth_surface_numba(
+                        img_tr,
+                        np.ascontiguousarray(sx[tr_idx]), np.ascontiguousarray(sy[tr_idx]),
+                        np.ascontiguousarray(d_val[tr_idx]), np.ascontiguousarray(colors_rgb[tr_idx]),
+                        np.ascontiguousarray(surv_mats[tr_idx]), np.ascontiguousarray(surv_dmg[tr_idx]),
+                        np.ascontiguousarray(surv_tmp[tr_idx]), np.ascontiguousarray(surv_wpos[tr_idx]),
+                        _slice_opt(vx_scr, tr_idx), _slice_opt(vy_scr, tr_idx), _slice_opt(spd_arr, tr_idx),
+                        np.ascontiguousarray(surv_is_proj[tr_idx]),
+                        int(radius), int(radius_proj), np.float32(depth_scale_world), int(width), int(height),
+                        int(iters), int(phys_fx), int(use_cin), np.float32(spall_scale), int(1 if light_theme else 0),
+                        int(1 if hide_spall_dust else 0)
+                    )
+                    # Depth-compare opaque vs translucent surfaces
+                    z_op, m_op, _ = _splat_depth_mask_numba(
+                        np.ascontiguousarray(sx[op_idx]), np.ascontiguousarray(sy[op_idx]),
+                        np.ascontiguousarray(d_val[op_idx]), np.ascontiguousarray(surv_mats[op_idx]),
+                        np.ascontiguousarray(surv_dmg[op_idx]), int(max(radius, radius_proj)), int(width), int(height)
+                    )
+                    z_tr, m_tr, d_tr = _splat_depth_mask_numba(
+                        np.ascontiguousarray(sx[tr_idx]), np.ascontiguousarray(sy[tr_idx]),
+                        np.ascontiguousarray(d_val[tr_idx]), np.ascontiguousarray(surv_mats[tr_idx]),
+                        np.ascontiguousarray(surv_dmg[tr_idx]), int(radius), int(width), int(height)
+                    )
+                    has_tr = m_tr >= 0
+                    has_op = m_op >= 0
+                    tr_in_front = has_tr & ((~has_op) | (z_tr >= z_op - depth_scale_world * 0.25))
+                    if np.any(tr_in_front):
+                        # Material-specific opacity: see-through over internal solids, richer over sky
+                        alpha_map = np.full((height, width), 0.48, dtype=np.float32)
+                        alpha_map[m_tr == 22] = 0.44  # Water
+                        alpha_map[m_tr == 24] = 0.46  # Ballistic Gelatin (amber see-through)
+                        alpha_map[m_tr == 25] = np.clip(0.38 + 0.52 * d_tr[m_tr == 25], 0.38, 0.90)  # Glass -> frosted
+                        alpha_map[m_tr == 29] = np.clip(0.54 + 0.36 * d_tr[m_tr == 29], 0.54, 0.90)  # Ice -> slush
+                        # Boost opacity slightly over empty sky so outer silhouette reads richly
+                        over_sky = tr_in_front & (~has_op)
+                        alpha_map[over_sky] = np.minimum(0.86, alpha_map[over_sky] + 0.28)
+                        a3 = alpha_map[tr_in_front, None]
+                        bg_rgb = img_arr[tr_in_front, :3].astype(np.float32)
+                        fg_rgb = img_tr[tr_in_front, :3].astype(np.float32)
+                        img_arr[tr_in_front, :3] = np.clip(fg_rgb * a3 + bg_rgb * (1.0 - a3), 0.0, 255.0).astype(np.uint8)
+                else:
+                    render_screen_space_smooth_surface_numba(
+                        img_arr, sx, sy, d_val, colors_rgb, surv_mats, surv_dmg, surv_tmp,
+                        surv_wpos, vx_scr, vy_scr, spd_arr, surv_is_proj,
+                        int(radius), int(radius_proj), np.float32(depth_scale_world), int(width), int(height),
+                        int(iters), int(phys_fx), int(use_cin), np.float32(spall_scale), int(1 if light_theme else 0),
+                        int(1 if hide_spall_dust else 0)
+                    )
             else:
                 z_buf = np.full((height, width), -1e9, dtype=np.float32)
                 if len(sx) > 8000:
