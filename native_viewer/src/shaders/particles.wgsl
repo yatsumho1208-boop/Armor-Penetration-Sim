@@ -14,7 +14,7 @@ struct Uniforms {
     particle_count: u32,
     _pad0: u32,
     _pad1: u32,
-};
+}
 
 struct ParticleGpu {
     pos: vec3<f32>,
@@ -22,7 +22,7 @@ struct ParticleGpu {
     color_alpha: vec4<f32>,
     // p_meta.x = temp_k, p_meta.y = damage, p_meta.z = is_proj, p_meta.w = radius_mul
     p_meta: vec4<f32>,
-};
+}
 
 @group(0) @binding(0) var<uniform> u: Uniforms;
 @group(0) @binding(1) var<storage, read> particles: array<ParticleGpu>;
@@ -32,7 +32,7 @@ struct VsOut {
     @location(0) uv: vec2<f32>,
     @location(1) color: vec4<f32>,
     @location(2) v_meta: vec4<f32>,
-};
+}
 
 const QUAD: array<vec2<f32>, 6> = array<vec2<f32>, 6>(
     vec2<f32>(-1.0, -1.0),
@@ -111,7 +111,8 @@ fn vs_main(@builtin(vertex_index) vid: u32, @builtin(instance_index) iid: u32) -
         r_mul = r_mul * u.params.y;
     }
     let rad = u.params.x * r_mul * select(1.0, min(1.35, sqrt(f32(stride))), stride > 1u);
-    let corner = QUAD[vid];
+    var quad = QUAD;
+    let corner = quad[vid];
     let world = pos + (u.cam_right.xyz * corner.x + u.cam_up.xyz * corner.y) * rad;
 
     out.clip_pos = u.view_proj * vec4<f32>(world, 1.0);
@@ -122,14 +123,14 @@ fn vs_main(@builtin(vertex_index) vid: u32, @builtin(instance_index) iid: u32) -
 }
 
 @fragment
-fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
-    let r2 = dot(in.uv, in.uv);
+fn fs_main(v_in: VsOut) -> @location(0) vec4<f32> {
+    let r2 = dot(v_in.uv, v_in.uv);
     if (r2 > 1.0) {
         discard;
     }
     let nz = sqrt(max(0.0, 1.0 - r2));
     // View-space spherical normal
-    let n = normalize(vec3<f32>(in.uv.x, in.uv.y, nz));
+    let n = normalize(vec3<f32>(v_in.uv.x, v_in.uv.y, nz));
     let light_dir = normalize(vec3<f32>(0.45, 0.72, 0.53));
     let view_dir = vec3<f32>(0.0, 0.0, 1.0);
     let half_vec = normalize(light_dir + view_dir);
@@ -139,18 +140,18 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     let spec = pow(max(0.0, dot(n, half_vec)), 28.0) * 0.38;
     let fresnel = pow(1.0 - nz, 3.0);
 
-    var base = in.color.rgb;
+    let base = v_in.color.rgb;
     var lit = base * (0.28 + 0.78 * ndl + fill) + vec3<f32>(spec);
 
     // Subtle emissive thermal glow for hot particles
-    let temp_k = in.v_meta.x;
+    let temp_k = v_in.v_meta.x;
     if (temp_k > 850.0) {
         let glow = clamp((temp_k - 850.0) / 2400.0, 0.0, 1.0);
         let ember = mix(vec3<f32>(1.0, 0.30, 0.05), vec3<f32>(1.0, 0.92, 0.65), glow);
         lit = mix(lit, ember, glow * 0.75);
     }
 
-    var alpha = in.color.a;
+    var alpha = v_in.color.a;
     if (alpha < 0.99) {
         // Glass/gel/water edge Fresnel highlight
         lit = lit + vec3<f32>(0.65, 0.85, 1.0) * fresnel * 0.35;
