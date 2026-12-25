@@ -177,10 +177,10 @@ fn run_self_test(dir: &PathBuf) {
         light_theme: false,
         has_translucent: has_trans,
         smooth_surface: true,
-        smooth_iters: 3,
-        armor_radius_scale: 1.25,
-        proj_radius_scale: 1.35,
-        hide_spall_dust: false,
+        smooth_iters: 1,
+        armor_radius_scale: 0.40,
+        proj_radius_scale: 0.40,
+        hide_spall_dust: true,
         cinema_fx: true,
         fx_shadows: true,
         fx_bloom: true,
@@ -188,6 +188,7 @@ fn run_self_test(dir: &PathBuf) {
         fx_exposure: 1.0,
         is_material_mode: true,
         is_dragging: false,
+        mat_palette: materials::MAT_RGB,
     });
     println!(
         "[SELF-TEST PASS] Adapter='{}' ({:?}) | {} pts | decode={:.2}ms | upload={:.2}ms | translucent={}",

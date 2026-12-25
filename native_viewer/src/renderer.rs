@@ -50,11 +50,12 @@ pub struct UniformsGpu {
     pub slice_max: [f32; 4],
     pub domain_center: [f32; 4],
     pub params: [f32; 4],    // point_radius_m, spall_scale, hide_he, pass_mode
-    pub extra: [u32; 4],     // lod_stride, slice_mode, hide_spall_dust, light_theme
+    pub extra: [u32; 4],     // lod_stride, slice_mode, hide_spall_dust, is_material_mode
     pub mat_vis_mask: u32,
     pub particle_count: u32,
     pub _pad0: u32,
     pub _pad1: u32,
+    pub mat_colors: [[f32; 4]; 32],
 }
 
 #[repr(C)]
@@ -121,6 +122,7 @@ pub struct RenderParams {
     pub fx_exposure: f32,
     pub is_material_mode: bool,
     pub is_dragging: bool,
+    pub mat_palette: [[u8; 3]; crate::materials::NUM_MATERIALS],
 }
 
 struct OffscreenTargets {
@@ -192,6 +194,7 @@ pub struct SceneRenderer {
     target_size: [u32; 2],
     pub egui_tex_id: Option<egui::TextureId>,
     pub upload_ms: f32,
+    pub present_mat_mask: u32,
     last_domain: [f32; 3],
     last_light: bool,
 }
@@ -793,6 +796,7 @@ impl SceneRenderer {
             target_size: [0, 0],
             egui_tex_id: None,
             upload_ms: 0.0,
+            present_mat_mask: 0,
             last_domain: default_dom,
             last_light: false,
         }
@@ -891,6 +895,7 @@ impl SceneRenderer {
         if n == 0 {
             self.particle_count = 0;
             self.upload_stride = 1;
+            self.present_mat_mask = 0;
             return false;
         }
 
@@ -995,10 +1000,22 @@ impl SceneRenderer {
             });
         }
 
+        let present_mat_mask: u32 = (0..upload_n)
+            .into_par_iter()
+            .fold(
+                || 0u32,
+                |acc, k| {
+                    let m = mats[k * upload_stride] as u32;
+                    if m < 32 { acc | (1u32 << m) } else { acc }
+                },
+            )
+            .reduce(|| 0u32, |a, b| a | b);
+
         self.queue
             .write_buffer(&self.particle_vb, 0, bytemuck::cast_slice(&gpu_pts));
         self.particle_count = upload_n as u32;
         self.upload_stride = upload_stride as u32;
+        self.present_mat_mask = present_mat_mask;
         self.upload_ms = t0.elapsed().as_secs_f32() * 1000.0;
         has_trans
     }
@@ -1130,6 +1147,11 @@ impl SceneRenderer {
                 1.0
             };
 
+        let mut mat_colors = [[0.6f32, 0.6, 0.6, 1.0]; 32];
+        for (i, c) in params.mat_palette.iter().enumerate() {
+            mat_colors[i] = [c[0] as f32 / 255.0, c[1] as f32 / 255.0, c[2] as f32 / 255.0, 1.0];
+        }
+
         let make_u = |pass_mode: f32| UniformsGpu {
             view_proj: params.view_proj.to_cols_array_2d(),
             cam_right: [params.cam_right.x, params.cam_right.y, params.cam_right.z, 0.0],
@@ -1155,12 +1177,13 @@ impl SceneRenderer {
                 stride,
                 if params.slice_quarter { 1 } else { 0 },
                 if params.hide_spall_dust { 1 } else { 0 },
-                if params.light_theme { 1 } else { 0 },
+                if params.is_material_mode { 1 } else { 0 },
             ],
             mat_vis_mask: params.mat_vis_mask,
             particle_count: self.particle_count,
             _pad0: 0,
             _pad1: 0,
+            mat_colors,
         };
 
         self.queue.write_buffer(&self.uniform_opaque, 0, bytemuck::bytes_of(&make_u(0.0)));

@@ -102,6 +102,8 @@ pub struct FrameViewerApp {
     fx_vignette: bool,
     fx_exposure: f32,
     mat_vis_mask: u32,
+    mat_palette: [[u8; 3]; NUM_MATERIALS],
+    show_only_present_mats: bool,
     slice_preset: SlicePreset,
     slice_min_n: [f32; 3],
     slice_max_n: [f32; 3],
@@ -176,18 +178,20 @@ impl FrameViewerApp {
             translucent_xray: true,
             hide_he: false,
             point_radius_mm: 5.0,
-            spall_scale: 0.55,
-            armor_radius_scale: 1.25,
-            proj_radius_scale: 1.35,
-            hide_spall_dust: false,
+            spall_scale: 0.10,
+            armor_radius_scale: 0.40,
+            proj_radius_scale: 0.40,
+            hide_spall_dust: true,
             smooth_surface: true,
-            smooth_iters: 3,
+            smooth_iters: 1,
             cinema_fx: true,
             fx_shadows: true,
             fx_bloom: true,
             fx_vignette: true,
             fx_exposure: 1.0,
             mat_vis_mask: u32::MAX,
+            mat_palette: MAT_RGB,
+            show_only_present_mats: true,
             slice_preset: SlicePreset::None,
             slice_min_n: [0.0, 0.0, 0.0],
             slice_max_n: [1.0, 1.0, 1.0],
@@ -236,17 +240,17 @@ impl FrameViewerApp {
             "studio_metal" => {
                 self.visual_mode = VisualMode::Material;
                 self.smooth_surface = true;
-                self.smooth_iters = 3;
+                self.smooth_iters = 1;
                 self.cinema_fx = true;
                 self.fx_shadows = true;
                 self.fx_bloom = true;
                 self.fx_vignette = true;
                 self.fx_exposure = 1.0;
                 self.translucent_xray = true;
-                self.hide_spall_dust = false;
-                self.armor_radius_scale = 1.25;
-                self.proj_radius_scale = 1.35;
-                self.spall_scale = 0.55;
+                self.hide_spall_dust = true;
+                self.armor_radius_scale = 0.40;
+                self.proj_radius_scale = 0.40;
+                self.spall_scale = 0.10;
             }
             "thermal_stress" => {
                 self.visual_mode = VisualMode::Temperature;
@@ -884,9 +888,9 @@ impl eframe::App for FrameViewerApp {
                             self.smooth_surface,
                             egui::Slider::new(&mut self.smooth_iters, 1..=6).text("Smooth Passes"),
                         );
-                        ui.add(egui::Slider::new(&mut self.armor_radius_scale, 0.4..=2.2).text("Armor Overlap"));
-                        ui.add(egui::Slider::new(&mut self.proj_radius_scale, 0.4..=2.2).text("Shell Overlap"));
-                        if ui.add(egui::Slider::new(&mut self.spall_scale, 0.1..=1.2).text("Broken Spall Size")).changed() {
+                        ui.add(egui::Slider::new(&mut self.armor_radius_scale, 0.2..=2.2).text("Armor Overlap"));
+                        ui.add(egui::Slider::new(&mut self.proj_radius_scale, 0.2..=2.2).text("Shell Overlap"));
+                        if ui.add(egui::Slider::new(&mut self.spall_scale, 0.05..=1.2).text("Broken Spall Size")).changed() {
                             self.request_around_current();
                         }
                         if ui.checkbox(&mut self.hide_spall_dust, "Hide Pulverized Spall Dust").changed() {
@@ -984,7 +988,7 @@ impl eframe::App for FrameViewerApp {
                         }
 
                         ui.separator();
-                        ui.collapsing("Materials Visibility (30)", |ui| {
+                        ui.collapsing("Materials & Colors", |ui| {
                             ui.horizontal(|ui| {
                                 if ui.button("All").clicked() {
                                     self.mat_vis_mask = u32::MAX;
@@ -992,14 +996,28 @@ impl eframe::App for FrameViewerApp {
                                 if ui.button("None").clicked() {
                                     self.mat_vis_mask = 0;
                                 }
+                                if ui.button("↺ Reset Colors").clicked() {
+                                    self.mat_palette = MAT_RGB;
+                                }
                             });
+                            ui.checkbox(&mut self.show_only_present_mats, "In Run Only");
+                            if self.visual_mode != VisualMode::Material {
+                                ui.label(
+                                    RichText::new("Custom colors apply in Material Types mode.")
+                                        .size(10.5)
+                                        .color(Color32::from_rgb(251, 191, 36)),
+                                );
+                            }
+                            let mask = self.renderer.present_mat_mask;
                             for mid in 0..NUM_MATERIALS {
                                 let bit = 1u32 << mid;
+                                if self.show_only_present_mats && mask != 0 && (mask & bit) == 0 {
+                                    continue;
+                                }
                                 let mut vis = (self.mat_vis_mask & bit) != 0;
-                                let c = MAT_RGB[mid];
                                 ui.horizontal(|ui| {
-                                    let (r, _) = ui.allocate_exact_size(Vec2::splat(11.0), Sense::hover());
-                                    ui.painter().rect_filled(r, 2.0, Color32::from_rgb(c[0], c[1], c[2]));
+                                    ui.color_edit_button_srgb(&mut self.mat_palette[mid])
+                                        .on_hover_text("Click to change material color");
                                     if ui.checkbox(&mut vis, MAT_NAMES[mid]).changed() {
                                         if vis {
                                             self.mat_vis_mask |= bit;
@@ -1084,6 +1102,7 @@ impl eframe::App for FrameViewerApp {
                     fx_exposure: self.fx_exposure,
                     is_material_mode: self.visual_mode == VisualMode::Material,
                     is_dragging: self.dragging_cam,
+                    mat_palette: self.mat_palette,
                 };
                 self.renderer.render(&params);
 

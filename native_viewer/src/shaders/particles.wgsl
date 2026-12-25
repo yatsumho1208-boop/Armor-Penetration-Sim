@@ -12,12 +12,14 @@ struct Uniforms {
     domain_center: vec4<f32>,
     // params.x = point_radius_m, params.y = spall_scale, params.z = hide_he (0/1), params.w = pass_mode (0=opaque, 1=translucent)
     params: vec4<f32>,
-    // extra.x = lod_stride, extra.y = slice_mode (0=box,1=quarter), extra.z = hide_spall_dust (0/1), extra.w = light_theme (0/1)
+    // extra.x = lod_stride, extra.y = slice_mode (0=box,1=quarter), extra.z = hide_spall_dust (0/1), extra.w = is_material_mode (0/1)
     extra: vec4<u32>,
     mat_vis_mask: u32,
     particle_count: u32,
     _pad0: u32,
     _pad1: u32,
+    // Live RGB overrides per material ID (0..31) applied zero-upload in Material mode
+    mat_colors: array<vec4<f32>, 32>,
 }
 
 struct ParticleGpu {
@@ -130,9 +132,10 @@ fn vs_main(@builtin(vertex_index) vid: u32, @builtin(instance_index) iid: u32) -
     let world = pos + (u.cam_right.xyz * corner.x + u.cam_up.xyz * corner.y) * rad;
 
     var o: VsOut;
+    let base_rgb = select(color_alpha.rgb, u.mat_colors[min(31u, mat_id)].rgb, u.extra.w == 1u);
     o.clip_pos = u.view_proj * vec4<f32>(world, 1.0);
     o.uv = corner;
-    o.color = color_alpha;
+    o.color = vec4<f32>(base_rgb, color_alpha.a);
     o.v_meta = vec4<f32>(p.temp_k, dmg, z_center, rad);
     o.v_flags = (mat_id & 31u) | (is_spall << 5u) | (is_proj_u << 6u) | 128u;
     return o;
