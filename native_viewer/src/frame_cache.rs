@@ -1,7 +1,7 @@
 //! Bounded async LRU frame loader & prefetcher tailored for low-RAM / dual-core
 //! devices like Surface Pro 5.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
@@ -21,6 +21,7 @@ struct CacheRequest {
 struct SharedState {
     generation: u64,
     queue: VecDeque<CacheRequest>,
+    in_flight: HashSet<(u64, usize, u32)>,
     completed: VecDeque<(u64, usize, Result<DecodedFrame, String>)>,
     quit: bool,
 }
@@ -42,6 +43,7 @@ impl AsyncFrameCache {
             Mutex::new(SharedState {
                 generation: 0,
                 queue: VecDeque::new(),
+                in_flight: HashSet::new(),
                 completed: VecDeque::new(),
                 quit: false,
             }),
@@ -60,12 +62,18 @@ impl AsyncFrameCache {
                     if st.quit {
                         return;
                     }
-                    st.queue.pop_front()
+                    let r = st.queue.pop_front();
+                    if let Some(ref item) = r {
+                        st.in_flight.insert((item.generation, item.frame_pos, item.needed.0));
+                    }
+                    r
                 };
                 let Some(req) = req else { continue };
+                let key = (req.generation, req.frame_pos, req.needed.0);
                 let res = load_frame_npz(&req.path, req.frame_idx, req.needed, req.meta.as_ref());
                 let (lock, _) = &*sh;
                 let mut st = lock.lock().unwrap();
+                st.in_flight.remove(&key);
                 if req.generation == st.generation {
                     st.completed.push_back((req.generation, req.frame_pos, res));
                 }
@@ -93,6 +101,7 @@ impl AsyncFrameCache {
         let mut st = lock.lock().unwrap();
         st.generation = self.generation;
         st.queue.clear();
+        st.in_flight.clear();
         st.completed.clear();
     }
 
@@ -123,11 +132,57 @@ impl AsyncFrameCache {
         self.lru.len()
     }
 
+    pub fn avg_frame_bytes(&self) -> Option<usize> {
+        if self.lru.is_empty() {
+            None
+        } else {
+            Some((self.total_bytes / self.lru.len()).max(1))
+        }
+    }
+
+    pub fn pending_count(&self) -> usize {
+        let (lock, _) = &*self.shared;
+        let st = lock.lock().unwrap();
+        st.queue.len() + st.in_flight.len()
+    }
+
+    pub fn clear_queue(&self) {
+        let (lock, _) = &*self.shared;
+        let mut st = lock.lock().unwrap();
+        st.queue.clear();
+    }
+
+    pub fn prune_queue_except(&self, keep_positions: &[usize]) {
+        let (lock, _) = &*self.shared;
+        let mut st = lock.lock().unwrap();
+        let gen = self.generation;
+        st.queue
+            .retain(|r| r.generation == gen && keep_positions.contains(&r.frame_pos));
+    }
+
     pub fn request(&self, frame_pos: usize, frame_idx: usize, path: PathBuf, needed: NeededFields, high_priority: bool) {
         if let Some(f) = self.lru.get(&frame_pos) {
             if (f.fields.0 & needed.0) == needed.0 {
                 return;
             }
+        }
+        let key = (self.generation, frame_pos, needed.0);
+        let (lock, cv) = &*self.shared;
+        let mut st = lock.lock().unwrap();
+        if st.in_flight.contains(&key) {
+            return;
+        }
+        if let Some(idx) = st
+            .queue
+            .iter()
+            .position(|r| r.generation == self.generation && r.frame_pos == frame_pos && r.needed == needed)
+        {
+            if high_priority {
+                if let Some(existing) = st.queue.remove(idx) {
+                    st.queue.push_front(existing);
+                }
+            }
+            return;
         }
         let req = CacheRequest {
             generation: self.generation,
@@ -137,11 +192,6 @@ impl AsyncFrameCache {
             needed,
             meta: self.meta.clone(),
         };
-        let (lock, cv) = &*self.shared;
-        let mut st = lock.lock().unwrap();
-        if st.queue.iter().any(|r| r.generation == self.generation && r.frame_pos == frame_pos && r.needed == needed) {
-            return;
-        }
         if high_priority {
             st.queue.push_front(req);
         } else {

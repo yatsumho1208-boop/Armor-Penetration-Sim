@@ -136,7 +136,7 @@ impl FrameViewerApp {
         };
 
         let workers = std::thread::available_parallelism()
-            .map(|n| (n.get() / 2).clamp(1, 3))
+            .map(|n| (n.get() / 2).clamp(1, 6))
             .unwrap_or(2);
         let cache_budget_mb = 512usize;
         let cache = AsyncFrameCache::new(cache_budget_mb, workers);
@@ -347,21 +347,45 @@ impl FrameViewerApp {
             return;
         }
         let needed = self.needed_fields();
-        let (idx, path) = &self.frame_files[self.cur_pos];
-        self.cache.request(self.cur_pos, *idx, path.clone(), needed, true);
-        // Prefetch next 4 frames in playback direction
+        let max_fit = self
+            .cache
+            .avg_frame_bytes()
+            .map(|b| (self.cache.max_bytes / b).max(1))
+            .unwrap_or(8);
+        let ahead = max_fit.saturating_sub(1).min(6);
         let step = if self.play_dir >= 0 { 1isize } else { -1isize };
-        for k in 1..=4isize {
-            let p = (self.cur_pos as isize + step * k).rem_euclid(n as isize) as usize;
+        let mut window = Vec::with_capacity(ahead + 1);
+        window.push(self.cur_pos);
+        for k in 1..=ahead {
+            let p = (self.cur_pos as isize + step * k as isize).rem_euclid(n as isize) as usize;
+            if !window.contains(&p) {
+                window.push(p);
+            }
+        }
+        self.cache.prune_queue_except(&window);
+        for (i, &p) in window.iter().enumerate() {
             let (fi, fp) = &self.frame_files[p];
-            self.cache.request(p, *fi, fp.clone(), needed, false);
+            self.cache.request(p, *fi, fp.clone(), needed, i == 0);
         }
     }
 
     fn prefetch_all(&self) {
+        let n = self.frame_files.len();
+        if n == 0 {
+            return;
+        }
         let needed = self.needed_fields();
-        for (p, (fi, fp)) in self.frame_files.iter().enumerate() {
-            self.cache.request(p, *fi, fp.clone(), needed, false);
+        self.cache.clear_queue();
+        let max_cacheable = self
+            .cache
+            .avg_frame_bytes()
+            .map(|b| (self.cache.max_bytes / b).max(1))
+            .unwrap_or(16)
+            .min(n);
+        for k in 0..max_cacheable {
+            let p = (self.cur_pos + k) % n;
+            let (fi, fp) = &self.frame_files[p];
+            self.cache.request(p, *fi, fp.clone(), needed, k == 0);
         }
     }
 
@@ -547,37 +571,13 @@ impl eframe::App for FrameViewerApp {
         for (pos, res) in self.cache.poll_completed(self.cur_pos) {
             if let Err(e) = res {
                 self.status_err = Some(format!("Frame {pos}: {e}"));
-            }
-        }
-
-        // Playback advance (base 20 FPS * play_speed)
-        if self.playing && !self.frame_files.is_empty() {
-            self.play_accum += dt * (20.0 * self.play_speed);
-            if self.play_accum >= 1.0 {
-                let steps = self.play_accum.floor() as isize;
-                self.play_accum -= steps as f32;
-                let n = self.frame_files.len() as isize;
-                let mut next = self.cur_pos as isize + self.play_dir as isize * steps;
-                if self.ping_pong {
-                    if next >= n {
-                        next = (n - 1).max(0);
-                        self.play_dir = -1;
-                    } else if next < 0 {
-                        next = 0;
-                        self.play_dir = 1;
-                    }
-                } else {
-                    next = next.rem_euclid(n);
+                if pos == self.cur_pos {
+                    self.playing = false;
                 }
-                self.cur_pos = next as usize;
-                self.request_around_current();
             }
-            ctx.request_repaint_after(Duration::from_millis(16));
-        } else if self.cache.cached_count() < self.frame_files.len() {
-            ctx.request_repaint_after(Duration::from_millis(40));
         }
 
-        // Upload active frame if changed
+        // Upload active frame if changed (check readiness before advancing playback)
         let needed = self.needed_fields();
         let wanted_key = (
             self.cache.generation,
@@ -614,6 +614,37 @@ impl eframe::App for FrameViewerApp {
                 let (fi, fp) = &self.frame_files[self.cur_pos];
                 self.cache.request(self.cur_pos, *fi, fp.clone(), needed, true);
             }
+        }
+        let current_ready = self.uploaded_key == Some(wanted_key);
+
+        // Playback advance: hold playhead until current frame finishes decoding & uploading
+        if self.playing && !self.frame_files.is_empty() {
+            if current_ready {
+                self.play_accum += dt * (20.0 * self.play_speed);
+                if self.play_accum >= 1.0 {
+                    self.play_accum = (self.play_accum - 1.0).min(0.5);
+                    let n = self.frame_files.len() as isize;
+                    let mut next = self.cur_pos as isize + self.play_dir as isize;
+                    if self.ping_pong {
+                        if next >= n {
+                            next = (n - 1).max(0);
+                            self.play_dir = -1;
+                        } else if next < 0 {
+                            next = 0;
+                            self.play_dir = 1;
+                        }
+                    } else {
+                        next = next.rem_euclid(n);
+                    }
+                    self.cur_pos = next as usize;
+                    self.request_around_current();
+                }
+            } else {
+                self.play_accum = 0.0;
+            }
+            ctx.request_repaint_after(Duration::from_millis(16));
+        } else if (!current_ready && !self.frame_files.is_empty()) || self.cache.pending_count() > 0 {
+            ctx.request_repaint_after(Duration::from_millis(16));
         }
 
         // --- Bottom Video-Editor Transport Bar (always visible even in Zen mode) ---
@@ -680,6 +711,13 @@ impl eframe::App for FrameViewerApp {
                     }
 
                     ui.label(format!("{:04}/{:04}", self.cur_pos + usize::from(n > 0), n));
+                    if !current_ready && n > 0 {
+                        ui.label(
+                            RichText::new("⏳ Loading...")
+                                .color(Color32::from_rgb(251, 191, 36))
+                                .size(11.0),
+                        );
+                    }
                     egui::ComboBox::from_id_salt("speed_cb")
                         .width(56.0)
                         .selected_text(format!("{}x", self.play_speed))
@@ -689,7 +727,7 @@ impl eframe::App for FrameViewerApp {
                             }
                         });
                     ui.checkbox(&mut self.ping_pong, "Bounce");
-                    if ui.button("⚡ Cache All").on_hover_text("Prefetch frames into RAM cache").clicked() {
+                    if ui.button("⚡ Cache All").on_hover_text("Prefetch frames into RAM cache (up to Cache MB budget)").clicked() {
                         self.prefetch_all();
                     }
                 });
@@ -915,7 +953,7 @@ impl eframe::App for FrameViewerApp {
                                 ui.selectable_value(&mut self.drag_lod_mode, m, l);
                             }
                         });
-                        if ui.add(egui::Slider::new(&mut self.cache_budget_mb, 128..=2048).text("Cache MB")).changed() {
+                        if ui.add(egui::Slider::new(&mut self.cache_budget_mb, 128..=8192).text("Cache MB")).changed() {
                             self.cache.set_max_mb(self.cache_budget_mb);
                         }
                         ui.label(
