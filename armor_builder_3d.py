@@ -1287,9 +1287,10 @@ class ArmorBuilder3DApp:
         btn_row3d = ttk.Frame(card_list, style="CardInner.TFrame")
         btn_row3d.pack(fill=tk.X, pady=(3, 0))
         ttk.Label(btn_row3d, text="Targets:", font=("Segoe UI", 8), foreground="#90A4AE").pack(side=tk.LEFT, padx=(2, 4))
-        ttk.Button(btn_row3d, text="🪟 + Bulletproof Glass", command=lambda: self.add_plate_preset("bulletproof_glass")).pack(side=tk.LEFT, padx=2)
-        ttk.Button(btn_row3d, text="🪵 + Oak Timber", command=lambda: self.add_plate_preset("oak_timber")).pack(side=tk.LEFT, padx=2)
-        ttk.Button(btn_row3d, text="🧊 + Ice Wall", command=lambda: self.add_plate_preset("ice_wall")).pack(side=tk.LEFT, padx=2)
+        ttk.Button(btn_row3d, text="🦺 + SAPI Vest", command=lambda: self.add_plate_preset("sapi_vest")).pack(side=tk.LEFT, padx=2)
+        ttk.Button(btn_row3d, text="🪟 + BP Glass", command=lambda: self.add_plate_preset("bulletproof_glass")).pack(side=tk.LEFT, padx=2)
+        ttk.Button(btn_row3d, text="🪵 + Oak", command=lambda: self.add_plate_preset("oak_timber")).pack(side=tk.LEFT, padx=2)
+        ttk.Button(btn_row3d, text="🧊 + Ice", command=lambda: self.add_plate_preset("ice_wall")).pack(side=tk.LEFT, padx=2)
 
         btn_row4 = ttk.Frame(card_list, style="CardInner.TFrame")
         btn_row4.pack(fill=tk.X, pady=(4, 0))
@@ -3235,6 +3236,34 @@ class ArmorBuilder3DApp:
             self.selected_plate_idx = len(self.config["plates"]) - 1
             self.refresh_ui()
             return
+        if preset_key == "sapi_vest":
+            # V9.7.0 Contoured Level IV SAPI Chest Plate (12mm SiC Ceramic + 12mm Kevlar) hugging Ballistic Dummy chest!
+            x_pos, y_pos, z_pos = -140.0, 65.0, 0.0
+            plates = self.config.get("plates", [])
+            for p_ex in plates:
+                if "torso" in str(p_ex.get("mesh_file", "")).lower():
+                    x_pos = round(float(p_ex.get("x", 0.0)) - 138.0, 1)
+                    y_pos = round(float(p_ex.get("y", 0.0)) + 65.0, 1)
+                    z_pos = round(float(p_ex.get("z", 0.0)), 1)
+                    break
+            sapi_plate = {
+                "name": "Level IV SAPI Chest Plate (SiC + Kevlar)",
+                "type": "mesh",
+                "mesh_file": "presets/sapi_chest_plate.stl",
+                "x": x_pos, "y": y_pos, "z": z_pos,
+                "pitch": 0.0, "yaw": 0.0, "roll": 0.0,
+                "height": 300.0, "width": 250.0,
+                "layers": [
+                    {"material": "MAT_CERAMIC", "thickness": 12.0},
+                    {"material": "MAT_KEVLAR", "thickness": 12.0},
+                ],
+                "is_fixed": False, "anchor_mode": "free",
+            }
+            # Insert at Priority #1 so SAPI plate claims chest space cleanly
+            self.config.setdefault("plates", []).insert(0, sapi_plate)
+            self.selected_plate_idx = 0
+            self.refresh_ui()
+            return
         if preset_key == "bulletproof_glass":
             # V9.5.0 Laminated Bulletproof Windshield (Glass + Rubber + Glass + Rubber + Glass = 62mm)
             x_pos, y_pos, z_pos = 0.0, 0.0, 0.0
@@ -4163,10 +4192,12 @@ class ArmorBuilder3DApp:
 
         # V9.5.0 Built-in Expanded Tank & Heavy MG Arsenal (merged without overwriting custom files)
         builtin_extra = {
-            "50bmg_m2_ball_lead": {"name": ".50 BMG M2 Ball (Lead Core)", "type": "AP", "calibre": 12.7, "length_mm": 58.0, "speed": 890.0, "core_material": "MAT_LEAD", "platform": "12.7mm — M2 Browning Heavy MG"},
-            "50bmg_m2_ap": {"name": ".50 BMG M2 AP (Hardened Steel)", "type": "AP", "calibre": 12.7, "length_mm": 58.0, "speed": 885.0, "core_material": "MAT_PROJECTILE_STEEL", "platform": "12.7mm — M2 Browning Heavy MG"},
-            "14_5mm_b32_api": {"name": "14.5mm B-32 API (Steel Core)", "type": "AP", "calibre": 14.5, "length_mm": 66.0, "speed": 1000.0, "core_material": "MAT_PROJECTILE_STEEL", "platform": "14.5mm — KPV Heavy MG (BTR-80 / PTRS)"},
+            "50bmg_m2_ball_fmj": {"name": ".50 BMG M2 Ball (Copper FMJ + Lead)", "type": "FMJ", "calibre": 12.7, "length_mm": 58.0, "speed": 890.0, "core_material": "MAT_LEAD", "platform": "12.7mm — M2 Browning Heavy MG"},
+            "50bmg_jhp_expanding": {"name": ".50 BMG JHP (Hollow-Point Expanding)", "type": "JHP", "calibre": 12.7, "length_mm": 54.0, "speed": 870.0, "core_material": "MAT_LEAD", "platform": "12.7mm — M2 Browning Heavy MG"},
+            "50bmg_m2_ap": {"name": ".50 BMG M2 AP (FMJ + Hardened Steel)", "type": "FMJ", "calibre": 12.7, "length_mm": 58.0, "speed": 885.0, "core_material": "MAT_PROJECTILE_STEEL", "platform": "12.7mm — M2 Browning Heavy MG"},
+            "14_5mm_b32_api": {"name": "14.5mm B-32 API (FMJ + Steel Core)", "type": "FMJ", "calibre": 14.5, "length_mm": 66.0, "speed": 1000.0, "core_material": "MAT_PROJECTILE_STEEL", "platform": "14.5mm — KPV Heavy MG (BTR-80 / PTRS)"},
             "20mm_m53_api": {"name": "20mm M53 AP-I (Autocannon)", "type": "AP", "calibre": 20.0, "length_mm": 78.0, "speed": 1030.0, "core_material": "MAT_PROJECTILE_STEEL", "platform": "20mm — M61 Vulcan / 2cm KwK 38"},
+            "20mm_jhp_demo": {"name": "20mm Copper-Jacketed Hollow-Point (Lead)", "type": "JHP", "calibre": 20.0, "length_mm": 76.0, "speed": 920.0, "core_material": "MAT_LEAD", "platform": "20mm — M61 Vulcan / 2cm KwK 38"},
             "37mm_pzgr39_aphe": {"name": "37mm PzGr 39 APHE", "type": "APHE", "calibre": 37.0, "length_mm": 99.0, "speed": 745.0, "he_filler_g": 13.0, "he_type": "TNT", "fuze_delay": 0.0004, "platform": "37mm — 3.7cm KwK 36 (Pz.III E / Pak 36)"},
             "50mm_pzgr39_apcbc": {"name": "50mm PzGr 39 APCBC-HE", "type": "APHECBC", "calibre": 50.0, "length_mm": 165.0, "speed": 835.0, "he_filler_g": 18.0, "he_type": "FP02", "fuze_delay": 0.0003, "platform": "50mm — 5cm KwK 39 L/60 (Pz.III L/M)"},
             "75mm_m61_apcbc": {"name": "75mm M61 APCBC-HE", "type": "APHECBC", "calibre": 75.0, "length_mm": 265.0, "speed": 619.0, "he_filler_g": 65.0, "he_type": "EXPLOSIVE_D", "fuze_delay": 0.0004, "platform": "75mm — M3 L/40 (M4 Sherman)"},

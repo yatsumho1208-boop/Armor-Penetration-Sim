@@ -333,9 +333,13 @@ SHELL_CUSTOM = 9
 SHELL_APCR_HOLLOW = 10
 SHELL_APHECBC = 11
 SHELL_HVAP = 12
+SHELL_FMJ = 13
+SHELL_JHP = 14
 
 SHELL_NAME_MAP = {
     "AP": SHELL_AP,
+    "FMJ": SHELL_FMJ,
+    "JHP": SHELL_JHP,
     "HE": SHELL_HE,
     "APHE": SHELL_APHE,
     "APC": SHELL_APC,
@@ -368,6 +372,8 @@ DEFAULT_SHELL_FUZE_DELAYS = {
     SHELL_HEAT: 0.0,
     SHELL_HESH: 0.00015,
     SHELL_CUSTOM: 0.0,
+    SHELL_FMJ: 0.0,
+    SHELL_JHP: 0.0,
 }
 
 
@@ -675,10 +681,10 @@ MAT_PARAMS = np.array([
     [ 2.5e6,   0.0, 1.00, 0.010, 1.00, 298.0, 1980.0,  830.0, 1650.0, 0.85e9], # 21: Silica Sand / Sandbag (low bag cohesion -> granular)
     [   0.0,   0.0, 1.00, 0.000, 1.00, 298.0,  373.2, 4184.0, 1000.0, 1.0e6],  # 22: Liquid Water (inviscid cavitation fluid branch)
     [ 5.0e6, 15.0e6, 0.40, 0.015, 1.00, 298.0,  580.0, 1340.0,  650.0, 0.60e9], # 23: Woven Burlap / Canvas Fabric (soft compression, 45 MPa tear)
-    [ 0.8e6,  2.5e6, 0.45, 0.025, 1.00, 298.0,  355.0, 3800.0, 1060.0, 0.08e9], # 24: 10% Ballistic Gelatin (soft viscoelastic hydrogel)
+    [0.12e6, 0.25e6, 0.45, 0.025, 1.00, 298.0,  355.0, 3800.0, 1060.0, 1.5e6],   # 24: 10% Ballistic Gelatin (authentic soft viscoelastic hydrogel)
     [900e6,  350e6, 0.15, 0.005, 1.00, 298.0, 1400.0,  840.0, 2500.0,  28e9],   # 25: Bulletproof Glass (brittle JH-2 soda-lime/borosilicate)
     [ 18e6,   32e6, 0.45, 0.025, 1.00, 298.0,  600.6,  129.0, 11340.0, 5.6e9],  # 26: Pure Lead (ultra-soft dense pancake metal)
-    [170e6,   40e6, 0.20, 0.012, 1.00, 298.0,  750.0, 1300.0, 1900.0, 6.5e9],   # 27: Cortical Bone (brittle skeletal insert)
+    [ 75e6,   20e6, 0.20, 0.012, 1.00, 298.0,  750.0, 1300.0, 1900.0, 4.5e9],   # 27: Cortical Bone (authentic rib/sternum brittle skeletal insert)
     [ 55e6,   25e6, 0.30, 0.015, 1.00, 298.0,  620.0, 1700.0,  750.0, 4.2e9],   # 28: Oak Hardwood Timber (fibrous grain-splitting wood)
     [ 12e6,    5e6, 0.20, 0.010, 1.00, 258.0, 273.15, 2090.0,  917.0, 3.5e9],   # 29: Crystalline Ice (brittle + 273 K pressure-melting)
 ], dtype=np.float32)
@@ -745,10 +751,10 @@ MAT_SPALL_STRENGTH = np.array([
     0.0005e9,# 21: Silica Sand / Sandbag (~0.5 MPa bag skin rupture -> granular)
     0.0,     # 22: Liquid Water (instant tensile cavitation, p >= 0)
     0.045e9, # 23: Woven Burlap / Canvas Fabric (~45 MPa tensile rip threshold)
-    0.015e9, # 24: Ballistic Gelatin (~15 MPa dynamic cavitation & tear threshold)
+    0.0008e9,# 24: Ballistic Gelatin (~0.8 MPa authentic cavitation & wound-track tear threshold)
     0.045e9, # 25: Bulletproof Glass (~45 MPa brittle tensile shatter cone)
-    0.120e9, # 26: Pure Lead (ductile soft-metal cohesion)
-    0.110e9, # 27: Cortical Bone (~110 MPa brittle skeletal snap)
+    0.350e9, # 26: Pure Lead (ductile soft-metal cohesion — mushrooms instead of dusting!)
+    0.040e9, # 27: Cortical Bone (~40 MPa crisp brittle rib/sternum snap)
     0.035e9, # 28: Oak Hardwood Timber (~35 MPa fibrous tear/splinter)
     0.0022e9,# 29: Crystalline Ice (~2.2 MPa brittle tensile shatter)
 ], dtype=np.float32)
@@ -780,10 +786,10 @@ MAT_DAMAGE_PARAMS = np.array([
     [0.00,  0.04, -0.25, 0.000, 0.00],  # 21: Silica Sand / Sandbag (instant bag rupture -> granular flow)
     [0.00,  1.00,  0.00, 0.000, 0.00],  # 22: Liquid Water (fluid cavitation branch, no solid damage)
     [0.05,  0.30, -0.50, 0.010, 0.50],  # 23: Woven Burlap / Canvas Fabric (stretches briefly then rips)
-    [0.15,  0.85, -0.40, 0.010, 0.30],  # 24: Ballistic Gelatin (dramatic temporary cavity stretch then clean tear)
+    [0.08,  0.45, -0.40, 0.010, 0.30],  # 24: Ballistic Gelatin (dramatic temporary cavity stretch then clean permanent channel)
     [0.00,  0.015,-0.30, 0.000, 0.00],  # 25: Bulletproof Glass (brittle conoidal shatter + frosted powder)
     [0.65,  2.40, -1.50, 0.015, 1.00],  # 26: Pure Lead (extreme ductile mushrooming / pancake splatter)
-    [0.01,  0.035,-0.40, 0.002, 0.00],  # 27: Cortical Bone (clean brittle snap into secondary splinters)
+    [0.005, 0.020,-0.40, 0.001, 0.00],  # 27: Cortical Bone (clean brittle snap into secondary splinters)
     [0.04,  0.18, -0.50, 0.005, 0.20],  # 28: Oak Hardwood Timber (fibrous crushing & directional splintering)
     [0.00,  0.012,-0.35, 0.000, 0.00],  # 29: Crystalline Ice (brittle shatter + shock melt slush)
 ], dtype=np.float32)

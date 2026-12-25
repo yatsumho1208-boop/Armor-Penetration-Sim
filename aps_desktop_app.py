@@ -773,6 +773,11 @@ class APSDesktopApp(QMainWindow):
         self.chk_hide_he.toggled.connect(self.viewport.set_hide_he)
         vis_form.addRow(self.chk_hide_he)
 
+        self.chk_gl_trans = QCheckBox("Translucent Gel / Glass (X-Ray)")
+        self.chk_gl_trans.setChecked(True)
+        self.chk_gl_trans.toggled.connect(self.viewport.set_translucent_media)
+        vis_form.addRow(self.chk_gl_trans)
+
         self.chk_box = QCheckBox("Show Domain Box & Grid")
         self.chk_box.setChecked(True)
         self.chk_box.toggled.connect(self._on_box_toggled)
@@ -1220,7 +1225,7 @@ class APSDesktopApp(QMainWindow):
         # Map active GPU cutaway sliders & Hide Explosive toggle to exact Frame Viewer export kwargs
         vis_mats = None
         if self.chk_hide_he.isChecked():
-            vis_mats = [m for m in range(19) if m != 3]
+            vis_mats = [m for m in range(30) if m != 3]
         sl_mode, pl_pos, inv_sl = "none", 0.0, False
         if self.sld_zmax.value() < 100 or self.sld_zmin.value() > 0:
             sl_mode = "side"

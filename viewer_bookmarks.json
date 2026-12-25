@@ -1,5 +1,12 @@
 {
   "1": {
+    "azimuth": 0.0,
+    "elevation": 0.0,
+    "zoom": 1.0,
+    "pan_x": 0.0,
+    "pan_y": 0.0
+  },
+  "2": {
     "azimuth": 51.6,
     "elevation": 39.5,
     "zoom": 1.0,

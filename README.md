@@ -1,6 +1,6 @@
-# APS 3D Terminal Ballistics Lab — V9.5
+# APS 3D Terminal Ballistics Lab — V9.7
 
-[![Version](https://img.shields.io/badge/version-9.5.0-0ea5e9.svg)](#)
+[![Version](https://img.shields.io/badge/version-9.7.0-0ea5e9.svg)](#)
 [![Engine](https://img.shields.io/badge/compute-NVIDIA%20CUDA%20%2B%20Numba%20CPU-10b981.svg)](#)
 [![UI](https://img.shields.io/badge/desktop-PySide6%20%2B%20OpenGL%203.3-6366f1.svg)](#)
 [![Python](https://img.shields.io/badge/python-3.12-f59e0b.svg)](#)
@@ -205,7 +205,7 @@ v8_simulator/
 ├── simulation_config.json   # Master physics & material parameters
 ├── armor_config_3d.json     # Active armor & projectile matchup configuration
 ├── presets/                 # Armor presets, ammunition presets, scenarios & STL meshes
-├── CHANGELOG.md             # Full release history (V8.3 -> V9.5.0)
+├── CHANGELOG.md             # Full release history (V8.3 -> V9.6.0)
 └── requirements.txt         # Python dependencies
 ```
 

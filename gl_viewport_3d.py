@@ -79,6 +79,7 @@ uniform mat4 uMV;
 uniform float uPointScale;
 uniform vec3 uSliceMin;
 uniform vec3 uSliceMax;
+uniform int uPass;
 
 out vec3 vColor;
 out float vClipped;
@@ -87,7 +88,13 @@ void main() {
     if (aPos.x < uSliceMin.x || aPos.x > uSliceMax.x ||
         aPos.y < uSliceMin.y || aPos.y > uSliceMax.y ||
         aPos.z < uSliceMin.z || aPos.z > uSliceMax.z ||
-        aScale <= 0.01) {
+        abs(aScale) <= 0.01) {
+        vClipped = 1.0;
+        gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+        gl_PointSize = 0.0;
+        return;
+    }
+    if ((uPass == 0 && aScale <= 0.0) || (uPass == 1 && aScale >= 0.0)) {
         vClipped = 1.0;
         gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
         gl_PointSize = 0.0;
@@ -98,7 +105,7 @@ void main() {
     vec4 eyePos = uMV * vec4(aPos, 1.0);
     float dist = max(0.15, -eyePos.z);
     gl_Position = uMVP * vec4(aPos, 1.0);
-    gl_PointSize = clamp((uPointScale * aScale) / dist, 1.5, 26.0);
+    gl_PointSize = clamp((uPointScale * abs(aScale)) / dist, 1.5, 26.0);
 }
 """
 
@@ -106,6 +113,7 @@ PARTICLE_FRAG_SRC = """
 #version 330 core
 in vec3 vColor;
 in float vClipped;
+uniform float uAlpha;
 
 out vec4 FragColor;
 
@@ -132,7 +140,7 @@ void main() {
     // Subtle edge ambient occlusion for depth readability
     float ao = mix(0.76, 1.0, z);
     vec3 col = vColor * (0.28 + 0.72 * diff1 + diff2) * ao + vec3(spec) + vec3(0.18, 0.28, 0.38) * rim;
-    FragColor = vec4(clamp(col, 0.0, 1.0), 1.0);
+    FragColor = vec4(clamp(col, 0.0, 1.0), uAlpha);
 }
 """
 
@@ -357,6 +365,7 @@ class GPUViewport3D(QOpenGLWidget):
         self.point_size_mult = 1.0
         self.spall_size_scale = 0.55
         self.hide_he = False
+        self.translucent_media = True
         self.follow_shell = False
         self.follow_armor = False
         self.show_box = True
@@ -509,7 +518,7 @@ class GPUViewport3D(QOpenGLWidget):
     def _vram_key(self, frame_key: str):
         if not frame_key:
             return None
-        return (frame_key, self.color_mode, round(float(self.spall_size_scale), 2), bool(self.hide_he))
+        return (frame_key, self.color_mode, round(float(self.spall_size_scale), 2), bool(self.hide_he), bool(self.translucent_media))
 
     def try_bind_vram_frame(self, frame_key: str) -> bool:
         """Instant 0-ms GPU VRAM hit: switches directly to a cached VAO without touching CPU/disk."""
@@ -576,6 +585,11 @@ class GPUViewport3D(QOpenGLWidget):
             mat_id = self._data.get("mat_id")
             if mat_id is not None:
                 scales[mat_id == 3] = 0.0
+        if getattr(self, "translucent_media", False):
+            mat_id = self._data.get("mat_id")
+            if mat_id is not None:
+                is_tr = (mat_id == 22) | (mat_id == 24) | (mat_id == 25) | (mat_id == 29)
+                scales[is_tr] = -np.abs(scales[is_tr])
 
         est_b = pos.nbytes + cols.nbytes + scales.nbytes
         if vk is not None and est_b <= self._vram_cache_limit // 2:
@@ -711,7 +725,22 @@ class GPUViewport3D(QOpenGLWidget):
             GL.glUniform3f(GL.glGetUniformLocation(self._p_prog, "uSliceMax"), float(smax[0]), float(smax[1]), float(smax[2]))
 
             GL.glBindVertexArray(draw_vao)
+            # Pass 0: Opaque solids (depth write ON)
+            GL.glUniform1i(GL.glGetUniformLocation(self._p_prog, "uPass"), 0)
+            GL.glUniform1f(GL.glGetUniformLocation(self._p_prog, "uAlpha"), 1.0)
+            GL.glDisable(GL.glBlend if hasattr(GL, "glBlend") else GL.GL_BLEND)
+            GL.glDepthMask(GL.GL_TRUE)
             GL.glDrawArrays(GL.GL_POINTS, 0, self._num_particles)
+            # Pass 1: Translucent Gel / Glass / Water / Ice (alpha-blended, depth write OFF)
+            if getattr(self, "translucent_media", False):
+                GL.glUniform1i(GL.glGetUniformLocation(self._p_prog, "uPass"), 1)
+                GL.glUniform1f(GL.glGetUniformLocation(self._p_prog, "uAlpha"), 0.22)
+                GL.glEnable(GL.GL_BLEND)
+                GL.glBlendFunc(GL.GL_SRC_ALPHA, GL.GL_ONE_MINUS_SRC_ALPHA)
+                GL.glDepthMask(GL.GL_FALSE)
+                GL.glDrawArrays(GL.GL_POINTS, 0, self._num_particles)
+                GL.glDepthMask(GL.GL_TRUE)
+                GL.glDisable(GL.GL_BLEND)
             GL.glBindVertexArray(0)
 
         # Track live FPS
@@ -775,6 +804,12 @@ class GPUViewport3D(QOpenGLWidget):
 
     def set_hide_he(self, hide: bool):
         self.hide_he = bool(hide)
+        if self._pos is not None:
+            self._dirty_gpu = True
+            self.update()
+
+    def set_translucent_media(self, enabled: bool):
+        self.translucent_media = bool(enabled)
         if self._pos is not None:
             self._dirty_gpu = True
             self.update()

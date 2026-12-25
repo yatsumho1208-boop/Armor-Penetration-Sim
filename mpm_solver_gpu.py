@@ -1249,7 +1249,7 @@ def g2p_and_constitutive_kernel_cpu(
             p_star_gl = p_val / 2.5e9
             flow_stress = min(2.2e9, flow_stress * (1.0 + 0.85 * (p_star_gl ** 0.65))) * (1.0 - 0.80 * damage[p])
         elif mid == MAT_BONE and p_val > 0.0:
-            flow_stress = min(320.0e6, flow_stress + 0.20 * p_val * (1.0 - 0.70 * damage[p]))
+            flow_stress = min(135.0e6, flow_stress + 0.14 * p_val * (1.0 - 0.75 * damage[p]))
         elif mid == MAT_WOOD and p_val > 0.0:
             flow_stress = min(140.0e6, flow_stress + 0.12 * p_val)
         elif mid == MAT_SAND and p_val > 0.0:
@@ -1394,13 +1394,13 @@ def g2p_and_constitutive_kernel_cpu(
         elif mid == MAT_FABRIC:
             eps_f_max = 0.35
         elif mid == MAT_JELLY:
-            eps_f_max = 0.85   # Ballistic gelatin temporary cavity stretch then clean tear
+            eps_f_max = 0.55   # Ballistic gelatin temporary cavity stretch then clean permanent channel
         elif mid == MAT_GLASS:
             eps_f_max = 0.025  # Ultra-brittle Hertzian shatter cones
         elif mid == MAT_LEAD:
             eps_f_max = 2.20   # Ultra-ductile heavy metal pancake/mushroom splatter
         elif mid == MAT_BONE:
-            eps_f_max = 0.05   # Brittle cortical bone snap into secondary fragments
+            eps_f_max = 0.035  # Brittle cortical bone snap into secondary fragments
         elif mid == MAT_WOOD:
             eps_f_max = 0.28   # Fibrous hardwood crushing & splintering
         elif mid == MAT_ICE:
@@ -1449,8 +1449,8 @@ def g2p_and_constitutive_kernel_cpu(
             spall_rate = min(8.0e5, 3.0e5 * (1.0 + overstress * overstress)) * crack_loc
             if is_proj[p] > 0 and (mid == MAT_TUNGSTEN or mid == MAT_DU or mid == MAT_PROJECTILE_STEEL):
                 spall_rate *= 0.05
-            elif is_proj[p] > 0 and mid == MAT_WC:
-                spall_rate *= 0.12
+            elif is_proj[p] > 0 and (mid == MAT_WC or mid == MAT_LEAD):
+                spall_rate *= 0.10
             damage[p] += spall_rate * dt
 
         # V8.16 Multi-Metal Pyrophoric Ignition & Aerosolization (DU ember flash, Ti white-hot sparks, Al spall-flash)
@@ -1504,9 +1504,9 @@ def g2p_and_constitutive_kernel_cpu(
             stress_eff[p] = 0.0
             damage[p] = 0.0
         elif mid == MAT_JELLY:
-            # Smooth cavitation cutoff (-15 MPa) prevents soft-gel tensile clumping while allowing cavity stretch
-            if pressure[p] < -15.0e6:
-                pressure[p] = -15.0e6
+            # Authentic 10% ballistic gelatin cavitation cutoff (-1.2 MPa): allows massive temporary cavity expansion!
+            if pressure[p] < -1.2e6:
+                pressure[p] = -1.2e6
         elif mid == MAT_ICE:
             # Shock pressure-melting at 273.15 K -> inviscid meltwater slush; brittle tensile cap when frozen
             if temp[p] >= 273.15:
@@ -2750,7 +2750,7 @@ if TAICHI_CUDA_AVAILABLE:
                         p_star_gl = p_val / 2.5e9
                         flow_stress = ti.min(2.2e9, flow_stress * (1.0 + 0.85 * (p_star_gl ** 0.65))) * (1.0 - 0.80 * self.damage[p])
                     elif mid == MAT_BONE and p_val > 0.0:
-                        flow_stress = ti.min(320.0e6, flow_stress + 0.20 * p_val * (1.0 - 0.70 * self.damage[p]))
+                        flow_stress = ti.min(135.0e6, flow_stress + 0.14 * p_val * (1.0 - 0.75 * self.damage[p]))
                     elif mid == MAT_WOOD and p_val > 0.0:
                         flow_stress = ti.min(140.0e6, flow_stress + 0.12 * p_val)
 
@@ -2871,13 +2871,13 @@ if TAICHI_CUDA_AVAILABLE:
                     elif mid == MAT_FABRIC:
                         eps_f_max = 0.35
                     elif mid == MAT_JELLY:
-                        eps_f_max = 0.85
+                        eps_f_max = 0.55
                     elif mid == MAT_GLASS:
                         eps_f_max = 0.025
                     elif mid == MAT_LEAD:
                         eps_f_max = 2.20
                     elif mid == MAT_BONE:
-                        eps_f_max = 0.05
+                        eps_f_max = 0.035
                     elif mid == MAT_WOOD:
                         eps_f_max = 0.28
                     elif mid == MAT_ICE:
@@ -2913,8 +2913,8 @@ if TAICHI_CUDA_AVAILABLE:
                         spall_rate = ti.min(8.0e5, 3.0e5 * (1.0 + overstress * overstress)) * crack_loc
                         if self.is_proj[p] > 0 and (mid == MAT_TUNGSTEN or mid == MAT_DU or mid == MAT_PROJECTILE_STEEL):
                             spall_rate *= 0.05
-                        elif self.is_proj[p] > 0 and mid == MAT_WC:
-                            spall_rate *= 0.12
+                        elif self.is_proj[p] > 0 and (mid == MAT_WC or mid == MAT_LEAD):
+                            spall_rate *= 0.10
                         self.damage[p] += spall_rate * dt
 
                     # V8.16 Multi-Metal Pyrophoric Ignition & Aerosolization (DU ember flash, Ti white-hot sparks, Al spall-flash)
@@ -2965,9 +2965,9 @@ if TAICHI_CUDA_AVAILABLE:
                         self.stress_eff[p] = 0.0
                         self.damage[p] = 0.0
                     elif mid == MAT_JELLY:
-                        # Smooth cavitation cutoff (-15 MPa) prevents soft-gel tensile clumping while allowing cavity stretch
-                        if self.pressure[p] < -15.0e6:
-                            self.pressure[p] = -15.0e6
+                        # Authentic 10% ballistic gelatin cavitation cutoff (-1.2 MPa): allows massive temporary cavity expansion!
+                        if self.pressure[p] < -1.2e6:
+                            self.pressure[p] = -1.2e6
                     elif mid == MAT_ICE:
                         # Shock pressure-melting at 273.15 K -> inviscid meltwater slush; brittle tensile cap when frozen
                         if self.temp[p] >= 273.15:

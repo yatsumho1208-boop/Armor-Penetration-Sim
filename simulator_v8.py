@@ -27,7 +27,7 @@ from material_models_3d import (
     MAT_GLASS, MAT_LEAD, MAT_BONE, MAT_WOOD, MAT_ICE, MAT_COMPOSITE, DENSITY_MAP,
     SHELL_AP, SHELL_HE, SHELL_APHE, SHELL_APC, SHELL_APCBC, SHELL_APCR,
     SHELL_APFSDS, SHELL_HEAT, SHELL_HESH, SHELL_CUSTOM, SHELL_APCR_HOLLOW,
-    SHELL_APHECBC, SHELL_HVAP, SHELL_NAME_MAP, get_default_fuze_delay, compute_apfsds_geometry,
+    SHELL_APHECBC, SHELL_HVAP, SHELL_FMJ, SHELL_JHP, SHELL_NAME_MAP, get_default_fuze_delay, compute_apfsds_geometry,
     EXPLOSIVE_TYPES, DEFAULT_EXPLOSIVE_BY_SHELL, compute_aphe_cavity_geometry,
     eval_curved_plate_surface,
     FUZE_CONTACT, FUZE_INERTIAL_DECEL, FUZE_CRUSH, FUZE_TIME_DELAY,
@@ -545,7 +545,28 @@ def create_3d_armor_plate(solver, plate_dict, spacing, target_pos=(0.9, 0.5, 0.4
                         (pos_np[:, 2] >= margin) & (pos_np[:, 2] <= lz - margin)
                     )
                     pos_np = pos_np[in_b]
-                mat_np = np.full(len(pos_np), int(primary_m_id), dtype=np.int32)
+                if len(layers) > 1 and len(pos_np) > 0:
+                    # V9.7.0 Multi-Layer Solid STL Support (e.g. Contoured SAPI SiC + Kevlar Chest Plate):
+                    # Assign layer material by depth behind each (Y, Z) ray's front entry surface!
+                    local_p = (pos_np - base_pt[None, :]) @ rot_f32
+                    # Approximate curved front face x_min per (Y, Z) bin cleanly via rounded (iy, iz)
+                    yz_keys = np.rint(local_p[:, 1] / spacing).astype(np.int64) * 100000 + np.rint(local_p[:, 2] / spacing).astype(np.int64)
+                    uniq_yz, inv_yz = np.unique(yz_keys, return_inverse=True)
+                    x_min_per_ray = np.full(len(uniq_yz), 1e9, dtype=np.float32)
+                    np.minimum.at(x_min_per_ray, inv_yz, local_p[:, 0])
+                    depth_from_front = local_p[:, 0] - x_min_per_ray[inv_yz]
+                    mat_np = np.empty(len(pos_np), dtype=np.int32)
+                    cum_t = 0.0
+                    mat_np.fill(int(primary_m_id))
+                    for lyr_i in layers:
+                        t_m = float(lyr_i.get("thickness", 10.0)) / 1000.0
+                        m_name = str(lyr_i.get("material", "MAT_RHA")).upper()
+                        m_id_l = int(globals().get(m_name, MAT_RHA))
+                        in_l = (depth_from_front >= cum_t - 1e-5) & (depth_from_front <= cum_t + t_m + 1e-5)
+                        mat_np[in_l] = m_id_l
+                        cum_t += t_m
+                else:
+                    mat_np = np.full(len(pos_np), int(primary_m_id), dtype=np.int32)
         else:
             world_cents = base_pt[None, :] + (v_cents @ rot_f32.T)
             if lx is not None:
@@ -938,6 +959,8 @@ def create_3d_shell_projectile(solver, proj_dict, spacing, target_pos=(0.9, 0.5,
         ld_ratio = 3.5
     elif shell_type == SHELL_HESH:
         ld_ratio = 3.4
+    elif shell_type in [SHELL_FMJ, SHELL_JHP]:
+        ld_ratio = 4.2
     else:
         ld_ratio = 3.5
 
@@ -1715,7 +1738,38 @@ def create_3d_shell_projectile(solver, proj_dict, spacing, target_pos=(0.9, 0.5,
                             mat_curr = MAT_EXPLOSIVE
 
                 # =========================================================================
-                # 10. AP: Standard Solid Shot Kinetic Projectile (v7.2.3)
+                # 10. FMJ / JHP: Copper-Jacketed Lead/Steel Core & Hollow-Point Bullets (V9.7.0)
+                # =========================================================================
+                elif shell_type in (SHELL_FMJ, SHELL_JHP):
+                    # Spitzer rifle / heavy-MG boat-tail + ogive profile
+                    if x_axial < length_m * 0.12:
+                        bt = x_axial / max(1e-9, length_m * 0.12)
+                        core_r = radius_m * (0.82 + 0.18 * bt)
+                    elif x_axial <= length_m * 0.48:
+                        core_r = radius_m
+                    else:
+                        og = (x_axial - length_m * 0.48) / max(1e-9, length_m * 0.52)
+                        if shell_type == SHELL_JHP:
+                            core_r = radius_m * max(0.38, 1.0 - 0.62 * (og ** 1.45))
+                        else:
+                            core_r = radius_m * max(0.0, 1.0 - (og ** 1.65))
+
+                    if r <= core_r:
+                        # Hollow-point conical nose cavity (expands & mushrooms dramatically in Ballistic Gel!)
+                        is_hp_cav = (shell_type == SHELL_JHP) and (x_axial >= length_m * 0.72) and (r <= core_r * 0.56)
+                        if not is_hp_cav:
+                            in_projectile = True
+                            jkt_thk = max(1.05 * p_spacing, 0.18 * radius_m)
+                            is_jacket = (r >= core_r - jkt_thk) or (shell_type == SHELL_FMJ and x_axial >= length_m * 0.88)
+                            if is_jacket:
+                                mat_curr = MAT_COPPER
+                                f_mode = SACRIFICIAL_JACKET  # Field 2: authentic copper jacket peeling/stripping!
+                            else:
+                                mat_curr = explicit_core_mat if explicit_core_mat is not None else MAT_LEAD
+                                f_mode = SUBCALIBRE_CORE     # Field 1: primary dense core
+
+                # =========================================================================
+                # 11. AP: Standard Solid Shot Kinetic Projectile (v7.2.3)
                 # =========================================================================
                 else:
                     head_len = length_m * 0.45

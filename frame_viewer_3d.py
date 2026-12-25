@@ -80,7 +80,12 @@ class FrameViewer3DApp:
         self.proj_radius_scale = 0.20
         self.spall_scale = 0.38
         self.hide_spall_dust = True
-        self.translucent_media = False
+        self.translucent_media = True
+        self.show_hud = True
+        self.sidebar_visible = True
+        self._telemetry_csv_map = {}
+        self._refine_job = None
+        self._precache_running = False
         self.cinema_fx = True
         self.light_theme = False
         self.temporal_interp = bool(smooth_surface_default)
@@ -176,9 +181,15 @@ class FrameViewer3DApp:
         self.root.bind("S", lambda e: self._viewer_hotkey(self._toggle_smooth_surface_quick))
         self.root.bind("r", lambda e: self._viewer_hotkey(self.reset_camera_view))
         self.root.bind("R", lambda e: self._viewer_hotkey(self.reset_camera_view))
-        self.root.bind("1", lambda e: self._viewer_hotkey(lambda: self._load_camera_bookmark(1)))
-        self.root.bind("2", lambda e: self._viewer_hotkey(lambda: self._load_camera_bookmark(2)))
-        self.root.bind("3", lambda e: self._viewer_hotkey(lambda: self._load_camera_bookmark(3)))
+        self.root.bind("h", lambda e: self._viewer_hotkey(self._toggle_hud))
+        self.root.bind("H", lambda e: self._viewer_hotkey(self._toggle_hud))
+        self.root.bind("t", lambda e: self._viewer_hotkey(self._toggle_translucent_quick))
+        self.root.bind("T", lambda e: self._viewer_hotkey(self._toggle_translucent_quick))
+        self.root.bind("<Tab>", lambda e: self._viewer_hotkey(self._toggle_sidebar_zen))
+        self.root.bind("<F11>", lambda e: self._viewer_hotkey(self._toggle_sidebar_zen))
+        self.root.bind("1", lambda e: self._viewer_hotkey(lambda: self._load_camera_bookmark(1, silent=True)))
+        self.root.bind("2", lambda e: self._viewer_hotkey(lambda: self._load_camera_bookmark(2, silent=True)))
+        self.root.bind("3", lambda e: self._viewer_hotkey(lambda: self._load_camera_bookmark(3, silent=True)))
 
     def _viewer_hotkey(self, action):
         """Runs a Frame Viewer keyboard shortcut unless a text input widget currently has focus."""
@@ -247,32 +258,42 @@ class FrameViewer3DApp:
 
     def _build_ui(self):
         # Main split container
-        main_pane = tk.PanedWindow(self.root, orient=tk.HORIZONTAL, bg="#0B0F17", sashwidth=4)
-        main_pane.pack(fill=tk.BOTH, expand=True)
+        self.main_pane = tk.PanedWindow(self.root, orient=tk.HORIZONTAL, bg="#0B0F17", sashwidth=4)
+        self.main_pane.pack(fill=tk.BOTH, expand=True)
 
         # Left Sidebar: Controls & Inspector
-        sidebar_frame = tk.Frame(main_pane, bg="#111722", width=380)
-        main_pane.add(sidebar_frame, minsize=340)
+        self.sidebar_frame = tk.Frame(self.main_pane, bg="#111722", width=360)
+        self.main_pane.add(self.sidebar_frame, minsize=320)
 
-        # Right Area: 3D Viewport Canvas
-        right_frame = tk.Frame(main_pane, bg="#0B0F17")
-        main_pane.add(right_frame, minsize=600)
+        # Right Area: 3D Viewport Canvas + Bottom Transport Bar
+        self.right_frame = tk.Frame(self.main_pane, bg="#0B0F17")
+        self.main_pane.add(self.right_frame, minsize=600)
 
-        # Scrollable container for sidebar
-        sb_canvas = tk.Canvas(sidebar_frame, bg="#111722", highlightthickness=0)
-        sb_scrollbar = ttk.Scrollbar(sidebar_frame, orient=tk.VERTICAL, command=sb_canvas.yview)
-        self.sb_content = ttk.Frame(sb_canvas, style="TFrame")
+        # Scrollable container for sidebar with smooth mouse-wheel scrolling
+        self.sb_canvas = tk.Canvas(self.sidebar_frame, bg="#111722", highlightthickness=0)
+        sb_scrollbar = ttk.Scrollbar(self.sidebar_frame, orient=tk.VERTICAL, command=self.sb_canvas.yview)
+        self.sb_content = ttk.Frame(self.sb_canvas, style="TFrame")
 
-        self.sb_content.bind("<Configure>", lambda e: sb_canvas.configure(scrollregion=sb_canvas.bbox("all")))
-        sb_window = sb_canvas.create_window((0, 0), window=self.sb_content, anchor="nw")
-        sidebar_frame.bind("<Configure>", lambda e: sb_canvas.itemconfig(sb_window, width=e.width - 20))
+        self.sb_content.bind("<Configure>", lambda e: self.sb_canvas.configure(scrollregion=self.sb_canvas.bbox("all")))
+        sb_window = self.sb_canvas.create_window((0, 0), window=self.sb_content, anchor="nw")
+        self.sidebar_frame.bind("<Configure>", lambda e: self.sb_canvas.itemconfig(sb_window, width=e.width - 20))
 
-        sb_canvas.configure(yscrollcommand=sb_scrollbar.set)
-        sb_canvas.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        self.sb_canvas.configure(yscrollcommand=sb_scrollbar.set)
+        self.sb_canvas.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
         sb_scrollbar.pack(side=tk.RIGHT, fill=tk.Y)
 
+        def _on_sb_wheel(ev):
+            self.sb_canvas.yview_scroll(int(-1 * (ev.delta / 120)), "units")
+            return "break"
+
+        def _bind_sb_wheel_recursive(widget):
+            widget.bind("<MouseWheel>", _on_sb_wheel, add="+")
+            for ch in widget.winfo_children():
+                _bind_sb_wheel_recursive(ch)
+
         self._populate_sidebar()
-        self._populate_viewport(right_frame)
+        self._populate_viewport(self.right_frame)
+        _bind_sb_wheel_recursive(self.sidebar_frame)
 
     def _populate_sidebar(self):
         c = self.sb_content
@@ -307,39 +328,8 @@ class FrameViewer3DApp:
         ttk.Button(info_row, text="🧹 Clean", width=7, command=self._clean_large_logs).pack(side=tk.RIGHT, padx=(2, 0))
         ttk.Button(info_row, text="💾 Archive", width=8, command=self._archive_current_run).pack(side=tk.RIGHT, padx=(2, 2))
 
-        # 2. Timeline & Playback Card (Collapsible)
-        sec_play = CollapsibleSection(c, title="⏱️ Simulation Timeline", collapsed=False)
-        sec_play.pack(fill=tk.X, **pad)
-        play_card = sec_play.body
-
-        self.lbl_current_frame = ttk.Label(play_card, text="Frame 0000 / 0000 (0.0 µs)", font=("Segoe UI", 9, "bold"), foreground="#00E5FF")
-        self.lbl_current_frame.pack(anchor="w", pady=(2, 2))
-
-        # V8.22 Interactive Timeline Marker Bar (Red = Peak Shock Pressure, Gold = Director Mode Keyframes)
-        self.timeline_markers_canvas = tk.Canvas(play_card, height=14, bg="#0B0F17", highlightthickness=0)
-        self.timeline_markers_canvas.pack(fill=tk.X, pady=(0, 1))
-        self._peak_pressure_frame = None
-
-        self.scale_frame = ttk.Scale(play_card, from_=0, to=1, orient=tk.HORIZONTAL, command=self._on_slider_scrub)
-        self.scale_frame.pack(fill=tk.X, pady=4)
-        self.scale_frame.bind("<MouseWheel>", self._on_mouse_wheel)
-        self.scale_frame.bind("<Button-4>", lambda e: self.step_frame(1))
-        self.scale_frame.bind("<Button-5>", lambda e: self.step_frame(-1))
-        play_card.bind("<MouseWheel>", self._on_mouse_wheel)
-
-        btn_row = ttk.Frame(play_card, style="TFrame")
-        btn_row.pack(fill=tk.X, pady=(4, 0))
-        ttk.Button(btn_row, text="⏮ First", width=6, command=lambda: self.load_frame(0)).pack(side=tk.LEFT, padx=2)
-        ttk.Button(btn_row, text="◀ -1", width=5, command=lambda: self.step_frame(-1)).pack(side=tk.LEFT, padx=2)
-        self.btn_play = ttk.Button(btn_row, text="▶ Play", style="Action.TButton", width=7, command=self.toggle_play)
-        self.btn_play.pack(side=tk.LEFT, padx=4)
-        ttk.Button(btn_row, text="+1 ▶", width=5, command=lambda: self.step_frame(1)).pack(side=tk.LEFT, padx=2)
-        ttk.Button(btn_row, text="Last ⏭", width=6, command=lambda: self.load_frame(len(self.files) - 1)).pack(side=tk.LEFT, padx=2)
-        self.var_ping_pong = tk.BooleanVar(value=False)
-        ttk.Checkbutton(play_card, text="🔁 Ping-Pong Bounce Playback", variable=self.var_ping_pong, command=lambda: setattr(self, "ping_pong", bool(self.var_ping_pong.get()))).pack(anchor="w", pady=(3, 0))
-
-        # 3. 3D Camera Controls Card (Collapsible)
-        sec_cam = CollapsibleSection(c, title="🎥 3D Camera Orientation & Zoom", collapsed=False)
+        # 2. 3D Camera Fine Controls Card (Collapsible - 1-click view presets live in Top Bar!)
+        sec_cam = CollapsibleSection(c, title="🎥 3D Camera Fine Controls & Bookmarks", collapsed=True)
         sec_cam.pack(fill=tk.X, **pad)
         cam_card = sec_cam.body
 
@@ -359,24 +349,11 @@ class FrameViewer3DApp:
         self.scale_zoom.set(100)
         self.scale_zoom.pack(fill=tk.X, pady=2)
 
-        preset_row = ttk.Frame(cam_card, style="TFrame")
-        preset_row.pack(fill=tk.X, pady=(4, 0))
-        ttk.Button(preset_row, text="Ballistic XZ", command=lambda: self.set_camera(0, 0)).pack(side=tk.LEFT, expand=True, fill=tk.X, padx=1)
-        ttk.Button(preset_row, text="Iso 3D", command=lambda: self.set_camera(45, 0)).pack(side=tk.LEFT, expand=True, fill=tk.X, padx=1)
-        ttk.Button(preset_row, text="Top XY", command=lambda: self.set_camera(0, 90)).pack(side=tk.LEFT, expand=True, fill=tk.X, padx=1)
-        ttk.Button(preset_row, text="Front YZ", command=lambda: self.set_camera(90, 0)).pack(side=tk.LEFT, expand=True, fill=tk.X, padx=1)
-
-        reset_split_row = ttk.Frame(cam_card, style="TFrame")
-        reset_split_row.pack(fill=tk.X, pady=(4, 0))
-        ttk.Button(reset_split_row, text="📐 Reset Tilt (0°)", command=self.reset_tilt_angle).pack(side=tk.LEFT, expand=True, fill=tk.X, padx=(0, 2))
-        ttk.Button(reset_split_row, text="🔍 Reset Zoom (100%)", command=self.reset_zoom_only).pack(side=tk.LEFT, expand=True, fill=tk.X, padx=(2, 0))
-
-        ttk.Button(cam_card, text="🎯 Reset View (Center View)", command=self.reset_camera_view).pack(fill=tk.X, pady=(3, 2))
         self.var_follow_shell = tk.BooleanVar(value=False)
         ttk.Checkbutton(
             cam_card, text="🎯 Follow Shell (Auto-Track Penetrator)",
             variable=self.var_follow_shell, command=self._on_follow_shell_toggled
-        ).pack(anchor="w", pady=(2, 1))
+        ).pack(anchor="w", pady=(4, 1))
         self.var_follow_armor = tk.BooleanVar(value=False)
         ttk.Checkbutton(
             cam_card, text="🛡️ Follow Armor (Auto-Track Target)",
@@ -385,7 +362,7 @@ class FrameViewer3DApp:
 
         bm_row = ttk.Frame(cam_card, style="TFrame")
         bm_row.pack(fill=tk.X, pady=(2, 2))
-        ttk.Label(bm_row, text="Views:", font=("Segoe UI", 8, "bold"), foreground="#90A4AE").pack(side=tk.LEFT, padx=(0, 3))
+        ttk.Label(bm_row, text="Views (1/2/3):", font=("Segoe UI", 8, "bold"), foreground="#90A4AE").pack(side=tk.LEFT, padx=(0, 3))
         for slot in ("1", "2", "3"):
             ttk.Button(bm_row, text=f"★{slot}", width=3, command=lambda s=slot: self._load_camera_bookmark(s)).pack(side=tk.LEFT, padx=1)
         ttk.Button(bm_row, text="💾1", width=3, command=lambda: self._save_camera_bookmark("1")).pack(side=tk.RIGHT, padx=1)
@@ -394,7 +371,7 @@ class FrameViewer3DApp:
 
         ttk.Label(
             cam_card,
-            text="💡 Drag: Orbit | Ctrl+Drag: Pan | Scroll: Zoom",
+            text="💡 Drag: Orbit | Ctrl/R-Drag: Pan | Ctrl+Scroll: Zoom | 1/2/3: Views",
             font=("Segoe UI", 8, "italic"),
             foreground="#80D8FF"
         ).pack(anchor="w", pady=(1, 0))
@@ -547,10 +524,10 @@ class FrameViewer3DApp:
         btn_gif.pack(fill=tk.X, pady=(4, 4))
         ttk.Button(gif_card, text="⚖️ A/B Split-Screen Compare...", command=self.open_ab_comparison_dialog).pack(fill=tk.X, pady=(0, 2))
 
-        # 7. Telemetry & Particle Stats Card (Collapsible - open by default)
-        sec_stats = CollapsibleSection(c, title="📈 Live Telemetry Readout", collapsed=False)
-        sec_stats.pack(fill=tk.X, **pad)
-        stats_card = sec_stats.body
+        # 7. Telemetry & Particle Stats Card (Collapsible - collapsed by default so Smooth/Translucent fits cleanly!)
+        self.sec_stats = CollapsibleSection(c, title="📈 Live Telemetry Readout", collapsed=True)
+        self.sec_stats.pack(fill=tk.X, **pad)
+        stats_card = self.sec_stats.body
 
         self.lbl_stats = ttk.Label(stats_card, text="Particles: 0\nAvg Penetrator Vel: 0 m/s\nMax Velocity: 0 m/s\nMax Pressure: 0 GPa\nMax Damage: 0.00",
                                    font=("Consolas", 8), foreground="#80D8FF", justify=tk.LEFT)
@@ -560,45 +537,94 @@ class FrameViewer3DApp:
         ttk.Button(stats_card, text="📄 Export HTML Ballistics Report...", command=self.export_html_report).pack(fill=tk.X, pady=(2, 0))
 
     def _populate_viewport(self, parent):
-        # Top quick-action camera bar above 3D viewport
+        # Top quick-action camera bar above 3D viewport (single source of truth — zero sidebar duplicates!)
         top_bar = tk.Frame(parent, bg="#161F30", height=38)
         top_bar.pack(fill=tk.X, side=tk.TOP, padx=6, pady=(6, 0))
 
-        ttk.Label(top_bar, text="Camera:").pack(side=tk.LEFT, padx=(8, 4), pady=4)
-        ttk.Button(top_bar, text="🎯 Reset Tilt & Zoom", command=self.reset_camera_view).pack(side=tk.LEFT, padx=3, pady=4)
-        ttk.Button(top_bar, text="📐 Reset Tilt (0°)", command=self.reset_tilt_angle).pack(side=tk.LEFT, padx=2, pady=4)
-        ttk.Button(top_bar, text="🔍 Reset Zoom (100%)", command=self.reset_zoom_only).pack(side=tk.LEFT, padx=2, pady=4)
-        ttk.Button(top_bar, text="Ballistic XZ", command=lambda: self.set_camera(0, 0)).pack(side=tk.LEFT, padx=(10, 2), pady=4)
-        ttk.Button(top_bar, text="Iso 3D", command=lambda: self.set_camera(45, 0)).pack(side=tk.LEFT, padx=2, pady=4)
-        ttk.Button(top_bar, text="Top XY", command=lambda: self.set_camera(0, 90)).pack(side=tk.LEFT, padx=2, pady=4)
-        ttk.Button(top_bar, text="Front YZ", command=lambda: self.set_camera(90, 0)).pack(side=tk.LEFT, padx=2, pady=4)
-        self.btn_add_kf = ttk.Button(top_bar, text="📌 + KF (0)", command=self._add_director_keyframe_current)
+        self.btn_zen = ttk.Button(top_bar, text="⛶ Zen", width=6, command=self._toggle_sidebar_zen)
+        self.btn_zen.pack(side=tk.LEFT, padx=(6, 4), pady=4)
+        ttk.Button(top_bar, text="🎯 Reset", width=7, command=self.reset_camera_view).pack(side=tk.LEFT, padx=2, pady=4)
+        ttk.Button(top_bar, text="0° Tilt", width=6, command=self.reset_tilt_angle).pack(side=tk.LEFT, padx=2, pady=4)
+        ttk.Button(top_bar, text="100%", width=5, command=self.reset_zoom_only).pack(side=tk.LEFT, padx=2, pady=4)
+        ttk.Button(top_bar, text="XZ", width=4, command=lambda: self.set_camera(0, 0)).pack(side=tk.LEFT, padx=(8, 1), pady=4)
+        ttk.Button(top_bar, text="Iso", width=4, command=lambda: self.set_camera(45, 0)).pack(side=tk.LEFT, padx=1, pady=4)
+        ttk.Button(top_bar, text="Top", width=4, command=lambda: self.set_camera(0, 90)).pack(side=tk.LEFT, padx=1, pady=4)
+        ttk.Button(top_bar, text="Front", width=5, command=lambda: self.set_camera(90, 0)).pack(side=tk.LEFT, padx=1, pady=4)
+        self.btn_add_kf = ttk.Button(top_bar, text="📌 +KF(0)", command=self._add_director_keyframe_current)
         self.btn_add_kf.pack(side=tk.LEFT, padx=(8, 2), pady=4)
         self.var_preview_director = tk.BooleanVar(value=False)
-        ttk.Checkbutton(top_bar, text="Preview KF", variable=self.var_preview_director, command=self._toggle_preview_director).pack(side=tk.LEFT, padx=2, pady=4)
-        self.btn_ruler = ttk.Button(top_bar, text="📏 Ruler: OFF", command=self._toggle_ruler_mode)
+        ttk.Checkbutton(top_bar, text="Prev KF", variable=self.var_preview_director, command=self._toggle_preview_director).pack(side=tk.LEFT, padx=2, pady=4)
+        self.btn_ruler = ttk.Button(top_bar, text="📏 Ruler", command=self._toggle_ruler_mode)
         self.btn_ruler.pack(side=tk.LEFT, padx=2, pady=4)
-        self.btn_probe = ttk.Button(top_bar, text="🔍 Probe: OFF", command=self._toggle_probe_mode)
+        self.btn_probe = ttk.Button(top_bar, text="🔍 Probe", command=self._toggle_probe_mode)
         self.btn_probe.pack(side=tk.LEFT, padx=2, pady=4)
-        ttk.Button(top_bar, text="📸 Snap PNG", command=self.save_quick_snapshot).pack(side=tk.LEFT, padx=2, pady=4)
+        ttk.Button(top_bar, text="📸 PNG", width=7, command=self.save_quick_snapshot).pack(side=tk.LEFT, padx=2, pady=4)
         self.btn_smooth_toggle = ttk.Button(
             top_bar,
-            text=("✨ Solid Plate/Shell" if self.smooth_surface else "⚪ Raw Particles"),
+            text=("✨ Solid" if self.smooth_surface else "⚪ Raw"),
             command=self._toggle_smooth_surface_quick
         )
-        self.btn_smooth_toggle.pack(side=tk.RIGHT, padx=(4, 8), pady=4)
+        self.btn_smooth_toggle.pack(side=tk.RIGHT, padx=(3, 6), pady=4)
         self.btn_cinema_toggle = ttk.Button(
             top_bar,
-            text=("🎬 Cinema FX: ON" if self.cinema_fx else "🎬 Cinema FX: OFF"),
+            text=("🎬 FX: ON" if self.cinema_fx else "🎬 FX: OFF"),
             command=self._toggle_cinema_fx
         )
-        self.btn_cinema_toggle.pack(side=tk.RIGHT, padx=4, pady=4)
+        self.btn_cinema_toggle.pack(side=tk.RIGHT, padx=3, pady=4)
+        self.btn_hud_toggle = ttk.Button(
+            top_bar,
+            text="HUD: ON",
+            width=8,
+            command=self._toggle_hud
+        )
+        self.btn_hud_toggle.pack(side=tk.RIGHT, padx=3, pady=4)
         self.btn_theme_toggle = ttk.Button(
             top_bar,
-            text=("🌙 Dark" if self.light_theme else "☀️ Light / Sky"),
+            text=("🌙 Dark" if self.light_theme else "☀️ Sky"),
+            width=7,
             command=self._toggle_light_theme
         )
-        self.btn_theme_toggle.pack(side=tk.RIGHT, padx=4, pady=4)
+        self.btn_theme_toggle.pack(side=tk.RIGHT, padx=3, pady=4)
+
+        # Bottom Transport & Timeline Bar (Video-Editor Ergonomics — Always Visible Even in Zen Mode!)
+        bot_bar = tk.Frame(parent, bg="#161F30")
+        bot_bar.pack(fill=tk.X, side=tk.BOTTOM, padx=6, pady=(0, 6))
+
+        # Top strip inside bottom bar: Timeline markers + Frame slider
+        self.timeline_markers_canvas = tk.Canvas(bot_bar, height=10, bg="#0B0F17", highlightthickness=0)
+        self.timeline_markers_canvas.pack(fill=tk.X, padx=8, pady=(4, 0))
+        self._peak_pressure_frame = None
+
+        self.scale_frame = ttk.Scale(bot_bar, from_=0, to=1, orient=tk.HORIZONTAL, command=self._on_slider_scrub)
+        self.scale_frame.pack(fill=tk.X, padx=8, pady=(1, 2))
+        self.scale_frame.bind("<MouseWheel>", self._on_mouse_wheel)
+        self.scale_frame.bind("<Button-4>", lambda e: self.step_frame(1))
+        self.scale_frame.bind("<Button-5>", lambda e: self.step_frame(-1))
+
+        ctrl_row = tk.Frame(bot_bar, bg="#161F30")
+        ctrl_row.pack(fill=tk.X, padx=8, pady=(0, 5))
+
+        ttk.Button(ctrl_row, text="⏮", width=3, command=lambda: self.load_frame(0)).pack(side=tk.LEFT, padx=1)
+        ttk.Button(ctrl_row, text="◀", width=3, command=lambda: self.step_frame(-1)).pack(side=tk.LEFT, padx=1)
+        self.btn_play = ttk.Button(ctrl_row, text="▶ Play", style="Action.TButton", width=8, command=self.toggle_play)
+        self.btn_play.pack(side=tk.LEFT, padx=4)
+        ttk.Button(ctrl_row, text="▶", width=3, command=lambda: self.step_frame(1)).pack(side=tk.LEFT, padx=1)
+        ttk.Button(ctrl_row, text="⏭", width=3, command=lambda: self.load_frame(len(self.files) - 1)).pack(side=tk.LEFT, padx=1)
+
+        self.lbl_current_frame = ttk.Label(ctrl_row, text="Frame 0000 / 0000 (0.0 µs)", font=("Segoe UI", 9, "bold"), foreground="#00E5FF")
+        self.lbl_current_frame.pack(side=tk.LEFT, padx=(12, 8))
+
+        self.btn_precache = ttk.Button(ctrl_row, text="⚡ Cache Playback", command=self._start_precache_all)
+        self.btn_precache.pack(side=tk.RIGHT, padx=(6, 0))
+
+        self.var_ping_pong = tk.BooleanVar(value=False)
+        ttk.Checkbutton(ctrl_row, text="🔁 Loop", variable=self.var_ping_pong, command=lambda: setattr(self, "ping_pong", bool(self.var_ping_pong.get()))).pack(side=tk.RIGHT, padx=6)
+
+        self.cbo_speed = ttk.Combobox(ctrl_row, state="readonly", width=6, values=["0.25x", "0.5x", "1.0x", "2.0x"])
+        self.cbo_speed.set("1.0x")
+        self.cbo_speed.pack(side=tk.RIGHT, padx=4)
+        self.cbo_speed.bind("<<ComboboxSelected>>", self._on_speed_changed)
+        ttk.Label(ctrl_row, text="Speed:", font=("Segoe UI", 8), foreground="#90A4AE").pack(side=tk.RIGHT, padx=(4, 2))
 
         # 3D Viewport canvas container
         self.canvas_container = tk.Frame(parent, bg="#0B0F17")
@@ -707,7 +733,34 @@ class FrameViewer3DApp:
                 pass
 
         self._rebuild_material_checklist(mat_counts)
+        self._load_telemetry_csv()
         self._detect_peak_pressure_frame()
+
+    def _load_telemetry_csv(self):
+        """V9.6.0 O(1) Telemetry Loader: parses telemetry.csv once so frame scrubbing never scans 2M particles."""
+        self._telemetry_csv_map = {}
+        csv_path = os.path.join(self.dir_path, "telemetry.csv")
+        if not os.path.exists(csv_path):
+            return
+        try:
+            with open(csv_path, "r", encoding="utf-8", errors="ignore") as f:
+                hdr = f.readline()
+                if not hdr:
+                    return
+                for line in f:
+                    parts = line.strip().split(",")
+                    if len(parts) >= 7:
+                        try:
+                            f_num = int(float(parts[0]))
+                            v_pen = float(parts[2])
+                            v_max = float(parts[3])
+                            d_max = float(parts[4])
+                            p_max = float(parts[6])
+                            self._telemetry_csv_map[f_num] = (v_max, f"{v_pen:6.1f} m/s", p_max, d_max)
+                        except Exception:
+                            pass
+        except Exception:
+            pass
         self._redraw_timeline_markers()
 
     def _detect_peak_pressure_frame(self):
@@ -1058,19 +1111,70 @@ class FrameViewer3DApp:
         return 2
 
     def _prefetch_frame_async(self, idx):
-        """Pre-decompresses the next .npz frame in a background thread so playback never stalls on disk I/O."""
+        """Pre-decompresses AND pre-renders the next frame in a background thread so playback stays silky smooth."""
         if not self.files or idx < 0 or idx >= len(self.files):
             return
         with self._lock:
-            if idx in self.parsed_cache:
-                return
             if getattr(self, "_prefetch_inflight", None) == idx:
                 return
             self._prefetch_inflight = idx
 
+        # Capture current view parameters on UI thread
+        vp_w = max(400, self.lbl_viewport.winfo_width())
+        vp_h = max(300, self.lbl_viewport.winfo_height())
+        snap = dict(
+            visual_mode=self.visual_mode, azimuth=self.azimuth, elevation=self.elevation,
+            slice_mode=self.slice_mode, plane_pos=self.plane_offset_m, invert_slice=self.invert_slice,
+            thickness=self.slab_thickness_m, domain_size=tuple(self.domain_size),
+            width=vp_w, height=vp_h, visible_materials=self.visible_materials,
+            zoom=self.zoom, pan_x=self.pan_x, pan_y=self.pan_y,
+            smooth_surface=self.smooth_surface, smooth_iters=self.smooth_iters,
+            radius_scale=self.radius_scale, proj_radius_scale=self.proj_radius_scale,
+            spall_scale=self.spall_scale, hide_spall_dust=self.hide_spall_dust,
+            translucent_media=self.translucent_media, cinema_fx=self.cinema_fx,
+            light_theme=self.light_theme, show_hud=self.show_hud,
+            follow_shell=bool(self.follow_shell), follow_armor=bool(self.follow_armor),
+            overrides=dict(self.material_color_overrides) if self.material_color_overrides else None,
+            ref_pts=self._seq_ref_pts, dt_us=self.dt_us,
+        )
+
         def _worker():
             try:
-                self._get_parsed_frame(idx)
+                ck = (
+                    idx, 0.0, snap["visual_mode"], round(snap["azimuth"], 1), round(snap["elevation"], 1),
+                    snap["slice_mode"], round(snap["plane_pos"], 3), round(snap["thickness"], 3),
+                    snap["invert_slice"], snap["visible_materials"],
+                    round(snap["zoom"], 2), round(snap["pan_x"], 1), round(snap["pan_y"], 1), 1,
+                    snap["smooth_surface"], snap["smooth_iters"], round(snap["radius_scale"], 2),
+                    round(snap["proj_radius_scale"], 2), round(snap["spall_scale"], 2), bool(snap["hide_spall_dust"]),
+                    bool(snap["translucent_media"]), snap["cinema_fx"], bool(snap["light_theme"]),
+                    bool(snap["show_hud"]), snap["follow_shell"], snap["follow_armor"],
+                    tuple(sorted((snap["overrides"] or {}).items())), snap["width"], snap["height"]
+                )
+                with self._lock:
+                    if ck in self.cache:
+                        return
+                pos, data = self._get_parsed_frame(idx)
+                if snap["follow_shell"] or snap["follow_armor"] or len(pos) == 0:
+                    return
+                im = fast_render_3d_viewport(
+                    pos, data, visual_mode=snap["visual_mode"], azimuth=snap["azimuth"], elevation=snap["elevation"],
+                    slice_mode=snap["slice_mode"], plane_pos=snap["plane_pos"], invert_slice=snap["invert_slice"],
+                    thickness=snap["thickness"], domain_size=snap["domain_size"],
+                    width=snap["width"], height=snap["height"], frame_idx=idx + 1,
+                    sim_time_us=(idx + 1) * snap["dt_us"], visible_materials=snap["visible_materials"],
+                    zoom=snap["zoom"], pan_x=snap["pan_x"], pan_y=snap["pan_y"], subsample=1,
+                    smooth_surface=snap["smooth_surface"], smooth_iters=snap["smooth_iters"],
+                    radius_scale=snap["radius_scale"], proj_radius_scale=snap["proj_radius_scale"],
+                    spall_scale=snap["spall_scale"], hide_spall_dust=snap["hide_spall_dust"],
+                    translucent_media=snap["translucent_media"], cinema_fx=snap["cinema_fx"],
+                    ref_num_pts=snap["ref_pts"] or len(pos), material_color_overrides=snap["overrides"],
+                    light_theme=snap["light_theme"], show_hud=snap["show_hud"]
+                ).convert("RGB")
+                with self._lock:
+                    if len(self.cache) > 120:
+                        self.cache.pop(next(iter(self.cache)))
+                    self.cache[ck] = im
             except Exception:
                 pass
             finally:
@@ -1080,11 +1184,95 @@ class FrameViewer3DApp:
 
         threading.Thread(target=_worker, daemon=True).start()
 
-    def _schedule_drag_render(self, idx=None, subsample=2):
+    def _start_precache_all(self):
+        """V9.6.0 Background RAM Pre-Cache: renders all frames at current angle for instant 30-60 FPS playback!"""
+        if not self.files or self._precache_running:
+            return
+        self._precache_running = True
+        total_f = len(self.files)
+        vp_w = max(400, self.lbl_viewport.winfo_width())
+        vp_h = max(300, self.lbl_viewport.winfo_height())
+        snap = dict(
+            visual_mode=self.visual_mode, azimuth=self.azimuth, elevation=self.elevation,
+            slice_mode=self.slice_mode, plane_pos=self.plane_offset_m, invert_slice=self.invert_slice,
+            thickness=self.slab_thickness_m, domain_size=tuple(self.domain_size),
+            width=vp_w, height=vp_h, visible_materials=self.visible_materials,
+            zoom=self.zoom, pan_x=self.pan_x, pan_y=self.pan_y,
+            smooth_surface=self.smooth_surface, smooth_iters=self.smooth_iters,
+            radius_scale=self.radius_scale, proj_radius_scale=self.proj_radius_scale,
+            spall_scale=self.spall_scale, hide_spall_dust=self.hide_spall_dust,
+            translucent_media=self.translucent_media, cinema_fx=self.cinema_fx,
+            light_theme=self.light_theme, show_hud=self.show_hud,
+            follow_shell=bool(self.follow_shell), follow_armor=bool(self.follow_armor),
+            overrides=dict(self.material_color_overrides) if self.material_color_overrides else None,
+            ref_pts=self._seq_ref_pts, dt_us=self.dt_us,
+        )
+
+        def _worker():
+            try:
+                for i in range(total_f):
+                    if not self._precache_running:
+                        break
+                    self.root.after(0, lambda k=i: self.btn_precache.config(text=f"⚡ {k+1}/{total_f}..."))
+                    ck = (
+                        i, 0.0, snap["visual_mode"], round(snap["azimuth"], 1), round(snap["elevation"], 1),
+                        snap["slice_mode"], round(snap["plane_pos"], 3), round(snap["thickness"], 3),
+                        snap["invert_slice"], snap["visible_materials"],
+                        round(snap["zoom"], 2), round(snap["pan_x"], 1), round(snap["pan_y"], 1), 1,
+                        snap["smooth_surface"], snap["smooth_iters"], round(snap["radius_scale"], 2),
+                        round(snap["proj_radius_scale"], 2), round(snap["spall_scale"], 2), bool(snap["hide_spall_dust"]),
+                        bool(snap["translucent_media"]), snap["cinema_fx"], bool(snap["light_theme"]),
+                        bool(snap["show_hud"]), snap["follow_shell"], snap["follow_armor"],
+                        tuple(sorted((snap["overrides"] or {}).items())), snap["width"], snap["height"]
+                    )
+                    with self._lock:
+                        if ck in self.cache:
+                            continue
+                    pos, data = self._get_parsed_frame(i)
+                    if len(pos) == 0:
+                        continue
+                    im = fast_render_3d_viewport(
+                        pos, data, visual_mode=snap["visual_mode"], azimuth=snap["azimuth"], elevation=snap["elevation"],
+                        slice_mode=snap["slice_mode"], plane_pos=snap["plane_pos"], invert_slice=snap["invert_slice"],
+                        thickness=snap["thickness"], domain_size=snap["domain_size"],
+                        width=snap["width"], height=snap["height"], frame_idx=i + 1,
+                        sim_time_us=(i + 1) * snap["dt_us"], visible_materials=snap["visible_materials"],
+                        zoom=snap["zoom"], pan_x=snap["pan_x"], pan_y=snap["pan_y"], subsample=1,
+                        smooth_surface=snap["smooth_surface"], smooth_iters=snap["smooth_iters"],
+                        radius_scale=snap["radius_scale"], proj_radius_scale=snap["proj_radius_scale"],
+                        spall_scale=snap["spall_scale"], hide_spall_dust=snap["hide_spall_dust"],
+                        translucent_media=snap["translucent_media"], cinema_fx=snap["cinema_fx"],
+                        ref_num_pts=snap["ref_pts"] or len(pos), material_color_overrides=snap["overrides"],
+                        light_theme=snap["light_theme"], show_hud=snap["show_hud"]
+                    ).convert("RGB")
+                    with self._lock:
+                        if len(self.cache) > 140:
+                            self.cache.pop(next(iter(self.cache)))
+                        self.cache[ck] = im
+            finally:
+                self._precache_running = False
+                self.root.after(0, lambda: self.btn_precache.config(text="⚡ Cache Playback"))
+
+        threading.Thread(target=_worker, daemon=True).start()
+
+    def _schedule_drag_render(self, idx=None, subsample=2, auto_refine=False):
         """Coalesces high-frequency mouse drag / slider events so 1000Hz mice never flood Tkinter."""
-        self._pending_drag_args = (self.current_frame_idx if idx is None else idx, subsample)
+        target_idx = self.current_frame_idx if idx is None else idx
+        self._pending_drag_args = (target_idx, subsample)
         if getattr(self, "_pending_drag_job", None) is None:
-            self._pending_drag_job = self.root.after(12, self._flush_drag_render)
+            self._pending_drag_job = self.root.after(14, self._flush_drag_render)
+        if auto_refine:
+            if getattr(self, "_refine_job", None) is not None:
+                try:
+                    self.root.after_cancel(self._refine_job)
+                except Exception:
+                    pass
+            self._refine_job = self.root.after(120, lambda: self._run_refine_render(target_idx))
+
+    def _run_refine_render(self, idx):
+        self._refine_job = None
+        if not self.mouse_drag.get("active", False):
+            self.load_frame(self.current_frame_idx if idx is None else idx, subsample=1)
 
     def _flush_drag_render(self):
         self._pending_drag_job = None
@@ -1138,7 +1326,7 @@ class FrameViewer3DApp:
             round(self.zoom, 2), round(self.pan_x, 1), round(self.pan_y, 1), subsample,
             self.smooth_surface, self.smooth_iters, round(self.radius_scale, 2),
             round(self.proj_radius_scale, 2), round(self.spall_scale, 2), bool(self.hide_spall_dust),
-            bool(self.translucent_media), self.cinema_fx, bool(self.light_theme),
+            bool(self.translucent_media), self.cinema_fx, bool(self.light_theme), bool(self.show_hud),
             bool(self.follow_shell), bool(self.follow_armor), tuple(sorted(self.material_color_overrides.items())), vp_w, vp_h
         )
 
@@ -1216,27 +1404,35 @@ class FrameViewer3DApp:
                 eff_pan_y = float(ry) * sc_px
         self._last_eff_pan = (float(eff_pan_x), float(eff_pan_y))
 
+        # V9.6.0 Adaptive Interactive LOD: render fast half-res preview during drags/scrubs, full-res on settle!
+        is_preview = (subsample > 1)
+        ren_w = max(320, vp_w // 2) if is_preview else vp_w
+        ren_h = max(200, vp_h // 2) if is_preview else vp_h
+        ren_pan_x = (eff_pan_x * 0.5) if is_preview else eff_pan_x
+        ren_pan_y = (eff_pan_y * 0.5) if is_preview else eff_pan_y
+
         # Render 3D frame via multi-core parallel rasterizer
         img = fast_render_3d_viewport(
             pos, data, visual_mode=self.visual_mode, azimuth=self.azimuth, elevation=self.elevation,
             slice_mode=self.slice_mode, plane_pos=self.plane_offset_m, invert_slice=self.invert_slice,
             thickness=self.slab_thickness_m,
-            domain_size=self.domain_size, width=vp_w, height=vp_h,
+            domain_size=self.domain_size, width=ren_w, height=ren_h,
             frame_idx=index+1, sim_time_us=sim_t,
             visible_materials=self.visible_materials,
-            zoom=self.zoom, pan_x=eff_pan_x, pan_y=eff_pan_y,
+            zoom=self.zoom, pan_x=ren_pan_x, pan_y=ren_pan_y,
             subsample=subsample,
             smooth_surface=self.smooth_surface,
-            smooth_iters=self.smooth_iters,
+            smooth_iters=(1 if is_preview else self.smooth_iters),
             radius_scale=self.radius_scale,
             proj_radius_scale=self.proj_radius_scale,
             spall_scale=self.spall_scale,
             hide_spall_dust=self.hide_spall_dust,
-            translucent_media=self.translucent_media,
-            cinema_fx=(self.cinema_fx and subsample == 1),
+            translucent_media=(self.translucent_media and not is_preview),
+            cinema_fx=(self.cinema_fx and not is_preview),
             ref_num_pts=self._seq_ref_pts,
             material_color_overrides=self.material_color_overrides or None,
-            light_theme=self.light_theme
+            light_theme=self.light_theme,
+            show_hud=self.show_hud
         ).convert("RGB")
 
         if subsample == 1:
@@ -1295,9 +1491,11 @@ class FrameViewer3DApp:
         self.lbl_viewport.image = tk_img
 
     def _update_telemetry(self, pos, data):
+        # V9.6.0 Zero-Lag Telemetry: skip O(N) scan when card is collapsed; prefer O(1) telemetry.csv lookup!
+        if hasattr(self, "sec_stats") and getattr(self.sec_stats, "collapsed", False):
+            return
         n_total = len(pos)
-        # Cache expensive O(N) velocity/pressure/damage reductions per parsed frame (crucial for 2-3M particles!)
-        tel = data.get("_tel")
+        tel = self._telemetry_csv_map.get(self.current_frame_idx + 1) or data.get("_tel")
         if tel is None:
             vel = data.get("velocity", np.zeros((n_total, 3), dtype=np.float32))
             if len(vel) > 0:
@@ -1429,14 +1627,54 @@ class FrameViewer3DApp:
             return
         self.azimuth = float(self.scale_azim.get())
         self.elevation = float(self.scale_elev.get())
-        self.load_frame(self.current_frame_idx)
+        self._schedule_drag_render(self.current_frame_idx, subsample=self._get_drag_subsample(), auto_refine=True)
 
     def _on_zoom_slider(self, val=None):
         if getattr(self, "_initializing", False) or not hasattr(self, "scale_zoom"):
             return
         self.zoom = max(0.20, min(6.0, float(self.scale_zoom.get()) / 100.0))
         self._update_zoom_pan_label()
+        self._schedule_drag_render(self.current_frame_idx, subsample=self._get_drag_subsample(), auto_refine=True)
+
+    def _toggle_sidebar_zen(self):
+        """V9.6.0 Zen Mode (Tab / F11): hides/shows left sidebar so the 3D canvas fills 100% of the window."""
+        self.sidebar_visible = not self.sidebar_visible
+        try:
+            if self.sidebar_visible:
+                self.main_pane.add(self.sidebar_frame, before=self.right_frame, minsize=320)
+                if hasattr(self, "btn_zen"):
+                    self.btn_zen.config(text="⛶ Zen")
+            else:
+                self.main_pane.forget(self.sidebar_frame)
+                if hasattr(self, "btn_zen"):
+                    self.btn_zen.config(text="☰ Panel")
+        except Exception:
+            pass
+        self.root.after(40, lambda: self.load_frame(self.current_frame_idx))
+
+    def _toggle_hud(self):
+        """V9.6.0 HUD Toggle (H key): shows/hides top-left & top-right overlays for clean screenshots."""
+        self.show_hud = not self.show_hud
+        if hasattr(self, "btn_hud_toggle"):
+            self.btn_hud_toggle.config(text=("HUD: ON" if self.show_hud else "HUD: OFF"))
         self.load_frame(self.current_frame_idx)
+
+    def _toggle_translucent_quick(self):
+        """V9.6.0 Translucent Hotkey (T key): toggles Gel/Glass/Water X-Ray Interior mode."""
+        self.translucent_media = not self.translucent_media
+        if hasattr(self, "var_translucent_media"):
+            self.var_translucent_media.set(self.translucent_media)
+        self.load_frame(self.current_frame_idx)
+
+    def _on_speed_changed(self, event=None):
+        if not hasattr(self, "cbo_speed"):
+            return
+        txt = self.cbo_speed.get().replace("x", "").strip()
+        try:
+            mul = float(txt)
+            self.playback_fps = max(2.0, min(60.0, 15.0 * mul))
+        except Exception:
+            self.playback_fps = 15.0
 
     def _toggle_preview_director(self):
         self.preview_director = bool(self.var_preview_director.get())
@@ -1675,7 +1913,7 @@ class FrameViewer3DApp:
             finally:
                 self._initializing = False
         self._update_zoom_pan_label()
-        self.load_frame(self.current_frame_idx)
+        self._schedule_drag_render(self.current_frame_idx, subsample=self._get_drag_subsample(), auto_refine=True)
         return "break"
 
     def _on_mouse_wheel(self, event):
@@ -1699,7 +1937,7 @@ class FrameViewer3DApp:
             return
         idx = int(float(val))
         if idx != self.current_frame_idx:
-            self._schedule_drag_render(idx, subsample=1)
+            self._schedule_drag_render(idx, subsample=self._get_drag_subsample(), auto_refine=True)
 
     def step_frame(self, delta):
         self.load_frame(self.current_frame_idx + delta)
@@ -1994,10 +2232,11 @@ class FrameViewer3DApp:
         except Exception:
             pass
 
-    def _load_camera_bookmark(self, slot):
+    def _load_camera_bookmark(self, slot, silent=False):
         bm = self.camera_bookmarks.get(str(slot))
         if not bm:
-            messagebox.showinfo("Empty Slot", f"Camera bookmark ★{slot} is empty. Click 💾{slot} to save the current view.")
+            if not silent:
+                messagebox.showinfo("Empty Slot", f"Camera bookmark ★{slot} is empty. Click 💾{slot} to save the current view.")
             return
         self.azimuth = float(bm.get("azimuth", 45.0))
         self.elevation = float(bm.get("elevation", 0.0))
@@ -2739,6 +2978,9 @@ class FrameViewer3DApp:
                     spall_scale=self.spall_scale,
                     temporal_subframes=(2 if self.temporal_interp else 1),
                     cinema_fx=self.cinema_fx,
+                    light_theme=self.light_theme,
+                    hide_spall_dust=self.hide_spall_dust,
+                    translucent_media=self.translucent_media,
                     material_color_overrides=dict(self.material_color_overrides) if self.material_color_overrides else None,
                     camera_keyframes=scaled_kfs,
                     slowmo_window=slomo_win,
@@ -2792,33 +3034,79 @@ class FrameViewer3DApp:
         dlg.transient(self.root)
         dlg.grab_set()
 
-        ttk.Label(dlg, text="⚖️ Side-by-Side A/B Split-Screen Snapshot", font=("Segoe UI", 11, "bold"), foreground="#00E5FF").pack(anchor="w", padx=16, pady=(14, 4))
-        ttk.Label(dlg, text="Renders Run A (Left) and Run B (Right) at the exact same camera angle & frame.", font=("Segoe UI", 8), foreground="#90A4AE").pack(anchor="w", padx=16, pady=(0, 8))
+        ttk.Label(dlg, text="⚖️ Side-by-Side A/B Split-Screen Studio (PNG & MP4 Video)", font=("Segoe UI", 11, "bold"), foreground="#00E5FF").pack(anchor="w", padx=16, pady=(14, 4))
+        ttk.Label(dlg, text="Renders Run A and Run B at the exact same camera angle — single PNG or synchronized MP4.", font=("Segoe UI", 8), foreground="#90A4AE").pack(anchor="w", padx=16, pady=(0, 8))
 
         keys = list(run_map.keys())
         frm = ttk.Frame(dlg, style="TFrame", padding=(16, 4))
         frm.pack(fill=tk.BOTH, expand=True)
 
-        ttk.Label(frm, text="Run A (Left):").pack(anchor="w")
+        ttk.Label(frm, text="Run A (Left / Top):").pack(anchor="w")
         cbo_a = ttk.Combobox(frm, state="readonly", values=keys)
         cbo_a.current(0)
         cbo_a.pack(fill=tk.X, pady=(2, 6))
 
-        ttk.Label(frm, text="Run B (Right):").pack(anchor="w")
+        ttk.Label(frm, text="Run B (Right / Bottom):").pack(anchor="w")
         cbo_b = ttk.Combobox(frm, state="readonly", values=keys)
         cbo_b.current(min(1, len(keys) - 1))
         cbo_b.pack(fill=tk.X, pady=(2, 6))
 
         row_f = ttk.Frame(frm, style="TFrame")
-        row_f.pack(fill=tk.X, pady=(4, 8))
-        ttk.Label(row_f, text="Frame Index (1-based):").pack(side=tk.LEFT)
-        ent_f = tk.Entry(row_f, width=8, bg="#1E293B", fg="#00E5FF", font=("Consolas", 9), relief="solid", bd=1)
+        row_f.pack(fill=tk.X, pady=(4, 6))
+        ttk.Label(row_f, text="PNG Frame:").pack(side=tk.LEFT)
+        ent_f = tk.Entry(row_f, width=6, bg="#1E293B", fg="#00E5FF", font=("Consolas", 9), relief="solid", bd=1)
         ent_f.insert(0, str(self.current_frame_idx + 1))
-        ent_f.pack(side=tk.LEFT, padx=8)
+        ent_f.pack(side=tk.LEFT, padx=(4, 12))
 
-        def _do_compare():
+        ttk.Label(row_f, text="Video FPS:").pack(side=tk.LEFT)
+        ent_fps = tk.Entry(row_f, width=5, bg="#1E293B", fg="#00E5FF", font=("Consolas", 9), relief="solid", bd=1)
+        ent_fps.insert(0, "15")
+        ent_fps.pack(side=tk.LEFT, padx=(4, 12))
+
+        ttk.Label(row_f, text="End Hold (s):").pack(side=tk.LEFT)
+        ent_hold = tk.Entry(row_f, width=5, bg="#1E293B", fg="#00E5FF", font=("Consolas", 9), relief="solid", bd=1)
+        ent_hold.insert(0, "3")
+        ent_hold.pack(side=tk.LEFT, padx=4)
+
+        row_lay = ttk.Frame(frm, style="TFrame")
+        row_lay.pack(fill=tk.X, pady=(2, 6))
+        ttk.Label(row_lay, text="Layout:").pack(side=tk.LEFT, padx=(0, 6))
+        cbo_layout = ttk.Combobox(row_lay, state="readonly", width=28, values=[
+            "16:9 Side-by-Side (1600x600)",
+            "9:16 Vertical Short (720x1280)"
+        ])
+        cbo_layout.current(0)
+        cbo_layout.pack(side=tk.LEFT)
+
+        lbl_ab_status = ttk.Label(frm, text="", font=("Segoe UI", 8, "italic"), foreground="#80D8FF")
+        lbl_ab_status.pack(anchor="w", pady=(2, 4))
+
+        def _compose_ab(img_a, img_b, is_vert, name_a, name_b):
+            pw, ph = img_a.size
+            if is_vert:
+                combo = Image.new("RGB", (pw, ph * 2 + 4), (0, 229, 255))
+                combo.paste(img_a, (0, 0))
+                combo.paste(img_b, (0, ph + 4))
+                dr = ImageDraw.Draw(combo)
+                dr.rectangle([10, ph - 30, min(pw - 10, 360), ph - 6], fill=(12, 18, 30), outline=(0, 229, 255))
+                dr.text((18, ph - 24), f"A: {name_a[:40]}", fill=(0, 229, 255))
+                dr.rectangle([10, ph * 2 - 26, min(pw - 10, 360), ph * 2 - 2], fill=(12, 18, 30), outline=(255, 213, 79))
+                dr.text((18, ph * 2 - 20), f"B: {name_b[:40]}", fill=(255, 213, 79))
+            else:
+                combo = Image.new("RGB", (pw * 2 + 4, ph), (0, 229, 255))
+                combo.paste(img_a, (0, 0))
+                combo.paste(img_b, (pw + 4, 0))
+                dr = ImageDraw.Draw(combo)
+                dr.rectangle([10, ph - 32, min(pw - 10, 350), ph - 8], fill=(12, 18, 30), outline=(0, 229, 255))
+                dr.text((18, ph - 26), f"A: {name_a[:36]}", fill=(0, 229, 255))
+                dr.rectangle([pw + 14, ph - 32, min(pw * 2 - 6, pw + 354), ph - 8], fill=(12, 18, 30), outline=(255, 213, 79))
+                dr.text((pw + 22, ph - 26), f"B: {name_b[:36]}", fill=(255, 213, 79))
+            return combo
+
+        def _do_compare_png():
             dir_a = run_map.get(cbo_a.get())
             dir_b = run_map.get(cbo_b.get())
+            is_vert = (cbo_layout.current() == 1)
             try:
                 f_idx = max(1, int(ent_f.get()))
             except ValueError:
@@ -2832,7 +3120,6 @@ class FrameViewer3DApp:
                     cand = os.path.join(d_path, f"frame_{fnum:04d}{ext}")
                     if os.path.exists(cand):
                         return cand
-                # Fallback to last available frame
                 all_f = sorted(glob.glob(os.path.join(d_path, "frame_*.npz")))
                 return all_f[min(fnum - 1, len(all_f) - 1)] if all_f else None
 
@@ -2845,36 +3132,113 @@ class FrameViewer3DApp:
             try:
                 pa, da = fast_parse_vtk_3d(fa)
                 pb, db = fast_parse_vtk_3d(fb)
-                half_w, half_h = 800, 600
+                pw, ph = (720, 638) if is_vert else (800, 600)
                 r_kw = dict(
                     visual_mode=self.visual_mode, azimuth=self.azimuth, elevation=self.elevation,
                     slice_mode=self.slice_mode, plane_pos=self.plane_offset_m, invert_slice=self.invert_slice,
-                    thickness=self.slab_thickness_m, domain_size=self.domain_size, width=half_w, height=half_h,
+                    thickness=self.slab_thickness_m, domain_size=self.domain_size, width=pw, height=ph,
                     frame_idx=f_idx, sim_time_us=f_idx * self.dt_us, visible_materials=self.visible_materials,
                     zoom=self.zoom, smooth_surface=self.smooth_surface, smooth_iters=self.smooth_iters,
                     radius_scale=self.radius_scale, proj_radius_scale=self.proj_radius_scale,
-                    spall_scale=self.spall_scale, cinema_fx=self.cinema_fx,
+                    spall_scale=self.spall_scale, cinema_fx=self.cinema_fx, light_theme=self.light_theme,
+                    hide_spall_dust=self.hide_spall_dust, translucent_media=self.translucent_media,
+                    show_hud=self.show_hud,
                     material_color_overrides=dict(self.material_color_overrides) if self.material_color_overrides else None
                 )
                 img_a = fast_render_3d_viewport(pa, da, **r_kw).convert("RGB")
                 img_b = fast_render_3d_viewport(pb, db, **r_kw).convert("RGB")
-                combo = Image.new("RGB", (half_w * 2 + 4, half_h), (0, 229, 255))
-                combo.paste(img_a, (0, 0))
-                combo.paste(img_b, (half_w + 4, 0))
-                dr = ImageDraw.Draw(combo)
-                dr.rectangle([10, half_h - 32, 340, half_h - 8], fill=(12, 18, 30), outline=(0, 229, 255))
-                dr.text((18, half_h - 26), f"A: {cbo_a.get()[:36]}", fill=(0, 229, 255))
-                dr.rectangle([half_w + 14, half_h - 32, half_w + 344, half_h - 8], fill=(12, 18, 30), outline=(255, 213, 79))
-                dr.text((half_w + 22, half_h - 26), f"B: {cbo_b.get()[:36]}", fill=(255, 213, 79))
+                combo = _compose_ab(img_a, img_b, is_vert, cbo_a.get(), cbo_b.get())
                 combo.save(out_png)
                 messagebox.showinfo("A/B Comparison Saved", f"Saved side-by-side comparison to:\n{out_png}", parent=dlg)
                 dlg.destroy()
             except Exception as e:
                 messagebox.showerror("Compare Error", f"Failed to generate A/B comparison:\n{e}", parent=dlg)
 
+        def _do_compare_mp4():
+            dir_a = run_map.get(cbo_a.get())
+            dir_b = run_map.get(cbo_b.get())
+            name_a, name_b = cbo_a.get(), cbo_b.get()
+            is_vert = (cbo_layout.current() == 1)
+            try:
+                fps_v = max(4, min(60, int(ent_fps.get())))
+            except ValueError:
+                fps_v = 15
+            try:
+                hold_s = max(0.0, min(20.0, float(ent_hold.get())))
+            except ValueError:
+                hold_s = 3.0
+            files_a = sorted(glob.glob(os.path.join(dir_a, "frame_*.npz")))
+            files_b = sorted(glob.glob(os.path.join(dir_b, "frame_*.npz")))
+            if not files_a or not files_b:
+                messagebox.showerror("Missing Frames", "Both runs must have .npz frames to export an A/B video.", parent=dlg)
+                return
+            out_mp4 = filedialog.asksaveasfilename(defaultextension=".mp4", filetypes=[("MP4 Video", "*.mp4")], initialfile="ab_comparison.mp4", parent=dlg)
+            if not out_mp4:
+                return
+
+            n_frames = max(len(files_a), len(files_b))
+            pw, ph = (720, 638) if is_vert else (800, 600)
+            btn_mp4.config(state="disabled")
+            btn_png.config(state="disabled")
+
+            def _worker():
+                try:
+                    import imageio
+                    writer = imageio.get_writer(out_mp4, fps=fps_v, codec="libx264", quality=8, pixelformat="yuv420p", macro_block_size=None)
+                    ref_a, ref_b = None, None
+                    last_arr = None
+                    for i in range(n_frames):
+                        self.root.after(0, lambda k=i: lbl_ab_status.config(text=f"Rendering A/B frame {k+1}/{n_frames}..."))
+                        fa = files_a[min(i, len(files_a) - 1)]
+                        fb = files_b[min(i, len(files_b) - 1)]
+                        pa, da = fast_parse_vtk_3d(fa, needed_keys={"mat_id", "damage", "is_proj", "temperature", "velocity"})
+                        pb, db = fast_parse_vtk_3d(fb, needed_keys={"mat_id", "damage", "is_proj", "temperature", "velocity"})
+                        if ref_a is None:
+                            ref_a = len(pa)
+                        if ref_b is None:
+                            ref_b = len(pb)
+                        base_kw = dict(
+                            visual_mode=self.visual_mode, azimuth=self.azimuth, elevation=self.elevation,
+                            slice_mode=self.slice_mode, plane_pos=self.plane_offset_m, invert_slice=self.invert_slice,
+                            thickness=self.slab_thickness_m, domain_size=self.domain_size, width=pw, height=ph,
+                            frame_idx=i + 1, sim_time_us=(i + 1) * self.dt_us, visible_materials=self.visible_materials,
+                            zoom=self.zoom, smooth_surface=self.smooth_surface, smooth_iters=self.smooth_iters,
+                            radius_scale=self.radius_scale, proj_radius_scale=self.proj_radius_scale,
+                            spall_scale=self.spall_scale, cinema_fx=self.cinema_fx, light_theme=self.light_theme,
+                            hide_spall_dust=self.hide_spall_dust, translucent_media=self.translucent_media,
+                            show_hud=self.show_hud,
+                            material_color_overrides=dict(self.material_color_overrides) if self.material_color_overrides else None
+                        )
+                        img_a = fast_render_3d_viewport(pa, da, ref_num_pts=ref_a, **base_kw).convert("RGB")
+                        img_b = fast_render_3d_viewport(pb, db, ref_num_pts=ref_b, **base_kw).convert("RGB")
+                        combo = _compose_ab(img_a, img_b, is_vert, name_a, name_b)
+                        last_arr = np.asarray(combo, dtype=np.uint8)
+                        writer.append_data(last_arr)
+                    if hold_s > 0.0 and last_arr is not None:
+                        black = np.zeros_like(last_arr)
+                        for _ in range(int(round(hold_s * fps_v))):
+                            writer.append_data(black)
+                    writer.close()
+                    self.root.after(0, lambda: [
+                        lbl_ab_status.config(text=f"Saved: {os.path.basename(out_mp4)}"),
+                        messagebox.showinfo("A/B Video Saved", f"Synchronized A/B MP4 exported to:\n{out_mp4}", parent=dlg),
+                        dlg.destroy()
+                    ])
+                except Exception as exc:
+                    self.root.after(0, lambda e=exc: [
+                        btn_mp4.config(state="normal"),
+                        btn_png.config(state="normal"),
+                        messagebox.showerror("A/B Video Error", f"Export failed:\n{e}", parent=dlg)
+                    ])
+
+            threading.Thread(target=_worker, daemon=True).start()
+
         btn_r = ttk.Frame(dlg, style="TFrame")
         btn_r.pack(fill=tk.X, padx=16, pady=(0, 12))
-        ttk.Button(btn_r, text="🚀 Export A/B PNG", style="Gif.TButton", command=_do_compare).pack(side=tk.RIGHT, padx=4)
+        btn_mp4 = ttk.Button(btn_r, text="🎬 Export A/B MP4", style="Gif.TButton", command=_do_compare_mp4)
+        btn_mp4.pack(side=tk.RIGHT, padx=4)
+        btn_png = ttk.Button(btn_r, text="📸 Export PNG", command=_do_compare_png)
+        btn_png.pack(side=tk.RIGHT, padx=4)
         ttk.Button(btn_r, text="Cancel", command=dlg.destroy).pack(side=tk.RIGHT, padx=4)
 
     def export_html_report(self):
@@ -2912,6 +3276,7 @@ class FrameViewer3DApp:
                     zoom=self.zoom, smooth_surface=self.smooth_surface, smooth_iters=self.smooth_iters,
                     radius_scale=self.radius_scale, proj_radius_scale=self.proj_radius_scale,
                     spall_scale=self.spall_scale, cinema_fx=self.cinema_fx,
+                    hide_spall_dust=self.hide_spall_dust, translucent_media=self.translucent_media,
                     material_color_overrides=dict(self.material_color_overrides) if self.material_color_overrides else None
                 )
                 snaps_b64.append((label_s, _img_to_b64(im_s)))
