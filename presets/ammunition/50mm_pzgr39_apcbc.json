@@ -1,0 +1,14 @@
+{
+  "preset_type": "ammunition",
+  "version": "9.8.0",
+  "id": "50mm_pzgr39_apcbc",
+  "name": "50mm PzGr 39 APCBC-HE",
+  "type": "APHECBC",
+  "calibre": 50.0,
+  "length_mm": 165.0,
+  "speed": 835.0,
+  "he_filler_g": 18.0,
+  "he_type": "RDX_WAX",
+  "fuze_delay": 0.0003,
+  "platform": "50mm — 5cm KwK 39 L/60 (Pz.III L/M)"
+}

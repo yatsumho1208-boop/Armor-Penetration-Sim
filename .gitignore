@@ -20,3 +20,4 @@ shorts_exporter.py
 shorts_exports/
 video_studio.py
 video_exports/
+native_viewer/target/

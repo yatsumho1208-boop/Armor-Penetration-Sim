@@ -1,0 +1,32 @@
+{
+  "preset_type": "plate",
+  "version": "9.8.0",
+  "id": "era_damped",
+  "name": "Light Damped ERA (Al-Foam Safe)",
+  "height": 320.0,
+  "width": 320.0,
+  "pitch": -60.0,
+  "gap_mm": 45.0,
+  "match_slope": true,
+  "clamp_to_ref": true,
+  "is_fixed": true,
+  "anchor_mode": "both_edges",
+  "layers": [
+    {
+      "material": "MAT_RHA",
+      "thickness": 6.0
+    },
+    {
+      "material": "MAT_EXPLOSIVE",
+      "thickness": 12.0
+    },
+    {
+      "material": "MAT_AL",
+      "thickness": 6.0
+    },
+    {
+      "material": "MAT_AL_FOAM",
+      "thickness": 25.0
+    }
+  ]
+}

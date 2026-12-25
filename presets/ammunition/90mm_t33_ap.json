@@ -1,0 +1,11 @@
+{
+  "preset_type": "ammunition",
+  "version": "9.8.0",
+  "id": "90mm_t33_ap",
+  "name": "90mm T33 AP-T (High-Velocity)",
+  "type": "AP",
+  "calibre": 90.0,
+  "length_mm": 320.0,
+  "speed": 975.0,
+  "platform": "90mm — M3 / T15E1 (M26 Pershing / Super Pershing)"
+}

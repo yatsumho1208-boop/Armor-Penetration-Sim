@@ -28,6 +28,11 @@ except Exception:
     _OPENGL_IMPORT_OK = False
 
 
+from version import APP_VERSION
+
+__version__ = APP_VERSION
+__module_version__ = "9.7.0"
+
 # ---------------------------------------------------------------------------
 # Material RGB Palette (matches V8.24 material_models_3d IDs 0..24)
 # ---------------------------------------------------------------------------

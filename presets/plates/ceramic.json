@@ -1,0 +1,28 @@
+{
+  "preset_type": "plate",
+  "version": "9.8.0",
+  "id": "ceramic",
+  "name": "SiC Ceramic Composite",
+  "height": 460.0,
+  "width": 420.0,
+  "pitch": -30.0,
+  "gap_mm": 20.0,
+  "match_slope": true,
+  "clamp_to_ref": false,
+  "is_fixed": true,
+  "anchor_mode": "both_edges",
+  "layers": [
+    {
+      "material": "MAT_RHA",
+      "thickness": 15.0
+    },
+    {
+      "material": "MAT_CERAMIC",
+      "thickness": 45.0
+    },
+    {
+      "material": "MAT_RHA",
+      "thickness": 35.0
+    }
+  ]
+}

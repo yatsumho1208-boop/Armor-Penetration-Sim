@@ -1,0 +1,12 @@
+{
+  "preset_type": "ammunition",
+  "version": "9.8.0",
+  "id": "20mm_m53_api",
+  "name": "20mm M53 AP-I (Autocannon)",
+  "type": "AP",
+  "calibre": 20.0,
+  "length_mm": 78.0,
+  "speed": 1030.0,
+  "core_material": "MAT_PROJECTILE_STEEL",
+  "platform": "20mm — M61 Vulcan / 2cm KwK 38"
+}

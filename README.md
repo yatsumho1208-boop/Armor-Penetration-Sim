@@ -1,6 +1,6 @@
-# APS 3D Terminal Ballistics Lab — V9.7
+# APS 3D Terminal Ballistics Lab — V9.8
 
-[![Version](https://img.shields.io/badge/version-9.7.0-0ea5e9.svg)](#)
+[![Version](https://img.shields.io/badge/version-9.8.0-0ea5e9.svg)](#)
 [![Engine](https://img.shields.io/badge/compute-NVIDIA%20CUDA%20%2B%20Numba%20CPU-10b981.svg)](#)
 [![UI](https://img.shields.io/badge/desktop-PySide6%20%2B%20OpenGL%203.3-6366f1.svg)](#)
 [![Python](https://img.shields.io/badge/python-3.12-f59e0b.svg)](#)
@@ -18,7 +18,7 @@ A high-fidelity **3D GPU/CPU MLS-MPM Hydrocode & Terminal Ballistics Simulation 
 
 ## Table of Contents
 
-- [Key Highlights (V9.0)](#key-highlights-v90)
+- [Key Highlights (V9.8)](#key-highlights-v98)
 - [Quickstart](#quickstart)
 - [NVIDIA CUDA GPU Setup (Recommended)](#nvidia-cuda-gpu-setup-recommended)
 - [Desktop Suite & Tools](#desktop-suite--tools)
@@ -30,7 +30,7 @@ A high-fidelity **3D GPU/CPU MLS-MPM Hydrocode & Terminal Ballistics Simulation 
 
 ---
 
-## Key Highlights (V9.0)
+## Key Highlights (V9.8)
 
 - **Native GPU Desktop App (`APS_Ballistics_Lab.exe`)**: Modern dark-mode **PySide6** desktop suite with a **60–144 FPS OpenGL 3.3 Core 3D viewport**, zero-lag GPU shader X/Y/Z cross-section slicing, live frame streaming during simulation, live `V_pen`/`P_max` sparkline, and RTX VRAM monitor.
 - **Persistent Warm NVIDIA CUDA Worker**: Keeps Taichi CUDA warm in VRAM between shots (`~1.1s` boot, `~0.5–4 ms/substep` on RTX 4070 SUPER) with cooperative `STOP` and active `4×4×4` sparse block bitmask acceleration.
@@ -52,13 +52,13 @@ Double-click **`APS_Ballistics_Lab.exe`** inside `aps_simulator/` (zero terminal
 pip install -r requirements.txt
 pip install PySide6 PyOpenGL
 
-# Launch V9.0 Modern GPU Desktop App
+# Launch V9.8 Modern GPU Desktop App (includes native V50 Finder, Batch Sweep & Validation):
 python aps_desktop_app.py
 
-# Or launch individual studio tools directly:
+# Or launch individual studio tools & regression checks directly:
 python armor_builder_3d.py      # 3D Armor & Shell Builder Studio
 python frame_viewer_3d.py       # Cinema PBR & Director Mode Viewer
-python aps_v8_app.py            # Classic Suite (V50 Finder, Batch Sweep, Validation)
+python tests/run_regression.py  # Automated headless checks + GPU smoke tests (--quick for 2s check)
 ```
 
 ---
@@ -82,10 +82,10 @@ uv pip install --python "$env:USERPROFILE\.gemini\antigravity\aps_cuda_venv\Scri
 
 | Tool | Launch | Purpose |
 | :--- | :--- | :--- |
-| **V9.0 GPU Desktop App** | `APS_Ballistics_Lab.exe` / `aps_desktop_app.py` | Warm CUDA runner, 60–144 FPS OpenGL 3D live viewport, GPU X/Y/Z slicing, Follow Shell / Follow Armor, Follow-Up / Resume, Physics Tuner, GIF/MP4 export |
-| **3D Armor & Shell Builder** | `armor_builder_3d.py` | Multi-layer angled & curved armor plates, STL/OBJ CAD import, compact ERA/composite screens, 2-axis tile duplication, APHE explosive filler cutaway, Range drag (`0–3,000 m`), Weight/LOS HUD, `Lanz-Odermatt`/`De Marre` predictor, 60-step Undo/Redo |
-| **Cinema PBR & Director Viewer** | `frame_viewer_3d.py` | 6-pass Cinema PBR smooth surface, 3D spatial-isolation spall hiding, Director Mode camera keyframes + templates, 2-point `mm` Caliper Ruler, Particle Probe, A/B Split-Screen compare, Session Color Picker, HTML Ballistics Report |
-| **Classic Analysis Suite** | `aps_v8_app.py` | 1-click `Validate Physics` 3-shot benchmark, automated binary-search `V50` Ballistic Limit Finder, Batch Obliquity/Velocity Parameter Sweeps |
+| **V9.8 GPU Desktop App** | `APS_Ballistics_Lab.exe` / `aps_desktop_app.py` | Warm CUDA runner, 60–144 FPS OpenGL 3D live viewport (with translucent X-Ray), GPU X/Y/Z slicing, Follow Shell / Follow Armor, Follow-Up / Resume, Physics Tuner, native warm-CUDA `Validate Physics`, `V50 Finder` & `Batch Sweep`, GIF/MP4 export |
+| **3D Armor & Shell Builder** | `armor_builder_3d.py` | Multi-layer angled & curved armor plates, STL/OBJ CAD import, compact ERA/composite screens, contoured SAPI plate, 2-axis tile duplication, APHE explosive filler cutaway, Range drag (`0–3,000 m`), Weight/LOS HUD, `Lanz-Odermatt`/`De Marre` predictor, 60-step Undo/Redo |
+| **Cinema PBR & Director Viewer** | `frame_viewer_3d.py` | 6-pass Cinema PBR smooth surface, translucent Gel/Glass/Water mode, 3D spatial-isolation spall hiding, Director Mode camera keyframes + templates, 2-point `mm` Caliper Ruler, Particle Probe, A/B Split-Screen PNG & MP4 exporter, Session Color Picker, HTML Ballistics Report |
+| **Headless Regression Suite** | `tests/run_regression.py` | Syntax, hybrid versioning, zero-Tkinter headless import check, preset/STL schema validation, and GPU smoke tests (`--quick` for fast checks) |
 
 ### Viewer Keyboard Shortcuts
 - `Space`: Play / Pause
@@ -191,7 +191,9 @@ python simulator_v8.py --followup --preset hd --frames 40
 aps_simulator/
 ├── APS_Ballistics_Lab.exe   # Native Windows GUI desktop launcher (zero console)
 ├── aps_lab.ico              # Multi-resolution application icon
-├── aps_desktop_app.py       # V9.0 PySide6 GPU Desktop Application
+├── version.py               # Single source of truth for APP_VERSION (9.8.0)
+├── mesh_utils.py            # Pure-NumPy headless STL/OBJ parser & decimator
+├── aps_desktop_app.py       # V9.8 PySide6 GPU Desktop App (+ native V50/Sweep/Validate)
 ├── gl_viewport_3d.py        # Hardware OpenGL 3.3 Core 3D particle viewport
 ├── cuda_worker_service.py   # Persistent warm Taichi NVIDIA CUDA worker
 ├── simulator_v8.py          # 3D simulation runner, geometry spawner & CLI
@@ -200,12 +202,12 @@ aps_simulator/
 ├── data_logger_3d.py        # Async compressed .npz frame & telemetry logger
 ├── render_3d_batch.py       # Cinema PBR smooth-surface renderer & GIF/MP4 encoder
 ├── armor_builder_3d.py      # 3D Armor & Shell Builder Studio (CAD / STL / ERA)
-├── frame_viewer_3d.py       # Cinema PBR, Director Mode, Probe, Ruler & HTML Report
-├── aps_v8_app.py            # Classic Suite (Validate Physics, V50 Finder, Batch Sweep)
+├── frame_viewer_3d.py       # Cinema PBR, Director Mode, Probe, Ruler, A/B MP4 & HTML Report
 ├── simulation_config.json   # Master physics & material parameters
 ├── armor_config_3d.json     # Active armor & projectile matchup configuration
-├── presets/                 # Armor presets, ammunition presets, scenarios & STL meshes
-├── CHANGELOG.md             # Full release history (V8.3 -> V9.6.0)
+├── presets/                 # ammunition/ (41), plates/ (13), armor/ (10), scenarios/ (2), STL meshes
+├── tests/run_regression.py  # Automated headless checks & GPU smoke test suite
+├── CHANGELOG.md             # Full release history (V8.3 -> V9.8.0)
 └── requirements.txt         # Python dependencies
 ```
 

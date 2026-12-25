@@ -1,0 +1,14 @@
+{
+  "preset_type": "ammunition",
+  "version": "9.8.0",
+  "id": "100mm_br412d_apcbc",
+  "name": "100mm BR-412D APCBC-HE",
+  "type": "APHECBC",
+  "calibre": 100.0,
+  "length_mm": 360.0,
+  "speed": 887.0,
+  "he_filler_g": 61.0,
+  "he_type": "A_IX_2",
+  "fuze_delay": 0.0004,
+  "platform": "100mm — D-10T (T-54 / T-55 / SU-100)"
+}

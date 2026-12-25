@@ -1,0 +1,20 @@
+{
+  "preset_type": "plate",
+  "version": "9.8.0",
+  "id": "concrete_wall",
+  "name": "Reinforced Concrete Wall (150mm)",
+  "height": 500.0,
+  "width": 500.0,
+  "pitch": 0.0,
+  "gap_mm": 25.0,
+  "match_slope": true,
+  "clamp_to_ref": false,
+  "is_fixed": true,
+  "anchor_mode": "both_edges",
+  "layers": [
+    {
+      "material": "MAT_CONCRETE",
+      "thickness": 150.0
+    }
+  ]
+}

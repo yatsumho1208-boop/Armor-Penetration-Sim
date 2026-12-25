@@ -1,0 +1,14 @@
+{
+  "preset_type": "ammunition",
+  "version": "9.8.0",
+  "id": "88mm_pzgr39_kwk36",
+  "name": "88mm PzGr 39 APCBC-HE (KwK 36)",
+  "type": "APHECBC",
+  "calibre": 88.0,
+  "length_mm": 310.0,
+  "speed": 773.0,
+  "he_filler_g": 59.0,
+  "he_type": "RDX_WAX",
+  "fuze_delay": 0.0003,
+  "platform": "88mm — 8.8cm KwK 36 L/56 (Tiger I)"
+}

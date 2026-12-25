@@ -35,7 +35,10 @@ from material_models_3d import (
 )
 from data_logger_3d import DataLogger3D
 
-__version__ = "9.2.0"
+from version import APP_VERSION
+
+__version__ = APP_VERSION
+__module_version__ = "9.8.0"
 
 
 # ---------------------------------------------------------------------------
@@ -381,7 +384,7 @@ def create_3d_armor_plate(solver, plate_dict, spacing, target_pos=(0.9, 0.5, 0.4
     if shape_type == "mesh" and mesh_file:
         # Voxelize imported 3D CAD mesh (.stl / .obj) into MPM particles
         t_mesh_0 = time.perf_counter()
-        from armor_builder_3d import parse_3d_model_file
+        from mesh_utils import parse_3d_model_file
         if not os.path.exists(mesh_file):
             for d in [
                 os.path.dirname(__file__),
@@ -1939,7 +1942,7 @@ def resolve_cuda_venv_python(base_dir=None):
 # CLI Argument Parser & Main Simulation Runner
 # ---------------------------------------------------------------------------
 def main():
-    parser = argparse.ArgumentParser(description="APS Terminal Ballistics Lab V9.0 - 3D GPU Hydrocode")
+    parser = argparse.ArgumentParser(description=f"APS Terminal Ballistics Lab V{APP_VERSION} - 3D GPU Hydrocode")
     parser.add_argument("--device", type=str, default="auto", choices=["auto", "cuda", "cpu"],
                         help="Compute backend: auto, cuda (GPU), or cpu")
     parser.add_argument("--preset", type=str, default=None,

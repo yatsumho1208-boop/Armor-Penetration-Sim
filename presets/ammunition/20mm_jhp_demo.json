@@ -1,0 +1,12 @@
+{
+  "preset_type": "ammunition",
+  "version": "9.8.0",
+  "id": "20mm_jhp_demo",
+  "name": "20mm Copper-Jacketed Hollow-Point (Lead)",
+  "type": "JHP",
+  "calibre": 20.0,
+  "length_mm": 76.0,
+  "speed": 920.0,
+  "core_material": "MAT_LEAD",
+  "platform": "20mm — M61 Vulcan / 2cm KwK 38"
+}

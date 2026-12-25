@@ -1,0 +1,14 @@
+{
+  "preset_type": "ammunition",
+  "version": "9.8.0",
+  "id": "152mm_br540b_aphe",
+  "name": "152mm BR-540B APHEBC",
+  "type": "APHE",
+  "calibre": 152.0,
+  "length_mm": 510.0,
+  "speed": 600.0,
+  "he_filler_g": 660.0,
+  "he_type": "TNT",
+  "fuze_delay": 0.0005,
+  "platform": "152mm — ML-20S / M-10T (ISU-152 / KV-2)"
+}

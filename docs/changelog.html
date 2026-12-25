@@ -251,7 +251,19 @@
 
     <div class="release latest">
       <div class="rel-top">
-        <div class="rel-ver">v9.7.0 <span class="pill-new" style="margin-left:8px;vertical-align:middle;">Current</span></div>
+        <div class="rel-ver">v9.8.0 <span class="pill-new" style="margin-left:8px;vertical-align:middle;">Current</span></div>
+        <div class="rel-date">Dec 25, 2026</div>
+      </div>
+      <ul class="rel-list">
+        <li><strong>🧹 Hybrid Versioning &amp; Unified <code>presets/</code> Library:</strong> Added <code>version.py</code> (<code>APP_VERSION</code>) for all UI titles/banners/badges alongside per-file <code>__module_version__</code> tracking, moved 17 unique rounds into <code>presets/ammunition/*.json</code> (41 total, deduplicating 4 entries &amp; removing the redundant <code>simulation_config.json</code> block), and moved 13 static plate/target definitions into <code>presets/plates/*.json</code> while keeping every 1-click button and smart ERA slope-matching intact.</li>
+        <li><strong>⚡ Pure-NumPy <code>mesh_utils.py</code> &amp; Native Warm-CUDA Analysis Tools:</strong> Extracted STL/OBJ parsing into headless zero-Tkinter <code>mesh_utils.py</code>, ported <strong><code>Validate Physics</code></strong>, <strong><code>V50 Finder</code></strong>, and <strong><code>Batch Sweep</code></strong> natively into <code>aps_desktop_app.py</code> on the warm CUDA worker, and retired legacy <code>aps_v8_app.py</code> &amp; <code>smooth_frame_viewer_3d.py</code>.</li>
+        <li><strong>✅ Automated Regression Suite (<code>tests/run_regression.py</code>):</strong> Verifies syntax, versioning, headless zero-Tkinter imports, every preset JSON &amp; STL path, plus GPU smoke tests with elevation-0° GIFs.</li>
+      </ul>
+    </div>
+
+    <div class="release">
+      <div class="rel-top">
+        <div class="rel-ver">v9.7.0</div>
         <div class="rel-date">Dec 24, 2026</div>
       </div>
       <ul class="rel-list">

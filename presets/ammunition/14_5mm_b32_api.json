@@ -1,0 +1,12 @@
+{
+  "preset_type": "ammunition",
+  "version": "9.8.0",
+  "id": "14_5mm_b32_api",
+  "name": "14.5mm B-32 API (FMJ + Steel Core)",
+  "type": "FMJ",
+  "calibre": 14.5,
+  "length_mm": 66.0,
+  "speed": 1000.0,
+  "core_material": "MAT_PROJECTILE_STEEL",
+  "platform": "14.5mm — KPV Heavy MG (BTR-80 / PTRS)"
+}

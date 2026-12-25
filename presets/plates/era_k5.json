@@ -1,0 +1,28 @@
+{
+  "preset_type": "plate",
+  "version": "9.8.0",
+  "id": "era_k5",
+  "name": "ERA Kontakt-5 Heavy",
+  "height": 360.0,
+  "width": 360.0,
+  "pitch": -45.0,
+  "gap_mm": 20.0,
+  "match_slope": true,
+  "clamp_to_ref": true,
+  "is_fixed": true,
+  "anchor_mode": "both_edges",
+  "layers": [
+    {
+      "material": "MAT_RHA",
+      "thickness": 15.0
+    },
+    {
+      "material": "MAT_EXPLOSIVE",
+      "thickness": 22.0
+    },
+    {
+      "material": "MAT_RHA",
+      "thickness": 10.0
+    }
+  ]
+}

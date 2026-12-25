@@ -1,0 +1,14 @@
+{
+  "preset_type": "ammunition",
+  "version": "9.8.0",
+  "id": "90mm_m82_apcbc",
+  "name": "90mm M82 APCBC-HE",
+  "type": "APHECBC",
+  "calibre": 90.0,
+  "length_mm": 325.0,
+  "speed": 853.0,
+  "he_filler_g": 140.0,
+  "he_type": "EXPLOSIVE_D",
+  "fuze_delay": 0.0004,
+  "platform": "90mm — M3 / T15E1 (M26 Pershing / Super Pershing)"
+}

@@ -1,0 +1,36 @@
+{
+  "preset_type": "plate",
+  "version": "9.8.0",
+  "id": "screen_bdd",
+  "name": "BDD Composite Screen (T-55AM)",
+  "height": 340.0,
+  "width": 340.0,
+  "pitch": -60.0,
+  "gap_mm": 25.0,
+  "match_slope": true,
+  "clamp_to_ref": true,
+  "is_fixed": true,
+  "anchor_mode": "both_edges",
+  "layers": [
+    {
+      "material": "MAT_FHA",
+      "thickness": 15.0
+    },
+    {
+      "material": "MAT_RUBBER",
+      "thickness": 30.0
+    },
+    {
+      "material": "MAT_RHA",
+      "thickness": 10.0
+    },
+    {
+      "material": "MAT_RUBBER",
+      "thickness": 30.0
+    },
+    {
+      "material": "MAT_RHA",
+      "thickness": 15.0
+    }
+  ]
+}

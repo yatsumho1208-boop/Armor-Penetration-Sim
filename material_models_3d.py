@@ -10,7 +10,10 @@ import json
 import os
 import numpy as np
 
-__version__ = "9.0.0"
+from version import APP_VERSION
+
+__version__ = APP_VERSION
+__module_version__ = "9.7.0"
 
 # ---------------------------------------------------------------------------
 # Material ID Classifications

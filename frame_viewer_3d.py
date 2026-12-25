@@ -24,7 +24,10 @@ from render_3d_batch import (
 )
 from material_models_3d import MATERIAL_NAMES, MATERIAL_PALETTE, MAT_EXPLOSIVE
 
-__version__ = "9.0.1"
+from version import APP_VERSION
+
+__version__ = APP_VERSION
+__module_version__ = "9.8.0"
 
 
 class CollapsibleSection(ttk.Frame):

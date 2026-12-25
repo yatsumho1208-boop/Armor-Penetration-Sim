@@ -1,785 +1,661 @@
 {
-    "version": "9.0.0",
-    "_comment": "APS Terminal Ballistics Suite v9.0 Master Physics, Ammunition & Simulation Balancing Configuration",
-    "simulation_defaults": {
-        "default_spacing_preset": "balanced",
-        "cfl_factor": 0.15,
-        "shock_viscosity_q_bulk_max_gpa": 20.0,
-        "max_particle_velocity_ms": 10000.0,
-        "max_temperature_k": 5500.0,
-        "explosive_power_scale": 1.0,
-        "spall_failure_enabled": true,
-        "jwl_base_params": [
-            524200000000.0,
-            7680000000.0,
-            4.2,
-            1.1,
-            0.34,
-            8500000000.0
-        ],
-        "bridgman_pressure_scale": 3.5,
-        "compressive_damage_cutoff": 1.2,
-        "residual_core_cohesion": 0.35,
-        "asb_softening_threshold": 0.35,
-        "oblique_rebound_restitution": 0.22,
-        "oblique_friction_drag": 0.04
+  "version": "9.0.0",
+  "_comment": "APS Terminal Ballistics Suite v9.0 Master Physics, Ammunition & Simulation Balancing Configuration",
+  "simulation_defaults": {
+    "default_spacing_preset": "balanced",
+    "cfl_factor": 0.15,
+    "shock_viscosity_q_bulk_max_gpa": 20.0,
+    "max_particle_velocity_ms": 10000.0,
+    "max_temperature_k": 5500.0,
+    "explosive_power_scale": 1.0,
+    "spall_failure_enabled": true,
+    "jwl_base_params": [
+      524200000000.0,
+      7680000000.0,
+      4.2,
+      1.1,
+      0.34,
+      8500000000.0
+    ],
+    "bridgman_pressure_scale": 3.5,
+    "compressive_damage_cutoff": 1.2,
+    "residual_core_cohesion": 0.35,
+    "asb_softening_threshold": 0.35,
+    "oblique_rebound_restitution": 0.22,
+    "oblique_friction_drag": 0.04
+  },
+  "fuze_balancing": {
+    "hesh_base_calibre_mm": 105.0,
+    "hesh_base_speed_ms": 730.0,
+    "hesh_calibre_exp": 0.75,
+    "aphe_base_calibre_mm": 88.0,
+    "aphe_calibre_exp": 0.5
+  },
+  "projectiles": {
+    "AP": {
+      "id": 0,
+      "default_fuze_delay_s": 0.0,
+      "default_speed_ms": 850.0,
+      "default_calibre_mm": 75.0,
+      "fuze_type": "inert"
     },
-    "fuze_balancing": {
-        "hesh_base_calibre_mm": 105.0,
-        "hesh_base_speed_ms": 730.0,
-        "hesh_calibre_exp": 0.75,
-        "aphe_base_calibre_mm": 88.0,
-        "aphe_calibre_exp": 0.5
+    "HE": {
+      "id": 1,
+      "default_fuze_delay_s": 2e-05,
+      "default_speed_ms": 760.0,
+      "default_calibre_mm": 105.0,
+      "fuze_type": "contact"
     },
-    "projectiles": {
-        "AP": {
-            "id": 0,
-            "default_fuze_delay_s": 0.0,
-            "default_speed_ms": 850.0,
-            "default_calibre_mm": 75.0,
-            "fuze_type": "inert"
-        },
-        "HE": {
-            "id": 1,
-            "default_fuze_delay_s": 2e-05,
-            "default_speed_ms": 760.0,
-            "default_calibre_mm": 105.0,
-            "fuze_type": "contact"
-        },
-        "APHE": {
-            "id": 2,
-            "default_fuze_delay_s": 0.00025,
-            "default_speed_ms": 795.0,
-            "default_calibre_mm": 122.0,
-            "fuze_type": "base_delay"
-        },
-        "APC": {
-            "id": 3,
-            "default_fuze_delay_s": 0.0,
-            "default_speed_ms": 800.0,
-            "default_calibre_mm": 75.0,
-            "fuze_type": "inert"
-        },
-        "APCBC": {
-            "id": 4,
-            "default_fuze_delay_s": 0.0,
-            "default_speed_ms": 792.0,
-            "default_calibre_mm": 76.2,
-            "fuze_type": "inert"
-        },
-        "APCR": {
-            "id": 5,
-            "default_fuze_delay_s": 0.0,
-            "default_speed_ms": 990.0,
-            "default_calibre_mm": 75.0,
-            "fuze_type": "inert"
-        },
-        "HVAP": {
-            "id": 12,
-            "default_fuze_delay_s": 0.0,
-            "default_speed_ms": 1036.0,
-            "default_calibre_mm": 76.2,
-            "fuze_type": "inert"
-        },
-        "APFSDS": {
-            "id": 6,
-            "default_fuze_delay_s": 0.0,
-            "default_speed_ms": 1750.0,
-            "default_calibre_mm": 120.0,
-            "fuze_type": "inert"
-        },
-        "HEAT": {
-            "id": 7,
-            "default_fuze_delay_s": 0.0,
-            "default_speed_ms": 1140.0,
-            "default_calibre_mm": 120.0,
-            "fuze_type": "piezoelectric_standoff"
-        },
-        "HESH": {
-            "id": 8,
-            "default_fuze_delay_s": 0.00018,
-            "default_speed_ms": 730.0,
-            "default_calibre_mm": 105.0,
-            "fuze_type": "base_inertial_squash"
-        },
-        "APCR_HOLLOW": {
-            "id": 10,
-            "default_fuze_delay_s": 0.0,
-            "default_speed_ms": 1020.0,
-            "default_calibre_mm": 75.0,
-            "fuze_type": "inert"
-        },
-        "APHECBC": {
-            "id": 11,
-            "default_fuze_delay_s": 0.0003,
-            "default_speed_ms": 800.0,
-            "default_calibre_mm": 88.0,
-            "fuze_type": "base_delay"
-        },
-        "CUSTOM": {
-            "id": 9,
-            "default_fuze_delay_s": 0.0,
-            "default_speed_ms": 1000.0,
-            "default_calibre_mm": 100.0,
-            "fuze_type": "custom"
-        }
+    "APHE": {
+      "id": 2,
+      "default_fuze_delay_s": 0.00025,
+      "default_speed_ms": 795.0,
+      "default_calibre_mm": 122.0,
+      "fuze_type": "base_delay"
     },
-    "materials": {
-        "MAT_RHA": {
-            "id": 0,
-            "name": "RHA Armor Steel",
-            "description": "Rolled Homogeneous Armor Steel (MIL-A-12560)",
-            "brinell_hardness_hb": 300,
-            "density_kg_m3": 7850.0,
-            "color_rgb": [
-                0.36,
-                0.42,
-                0.49
-            ],
-            "johnson_cook_plasticity": {
-                "A_yield_pa": 820000000.0,
-                "B_hardening_pa": 520000000.0,
-                "n_hardening_exp": 0.30000001192092896,
-                "C_strain_rate": 0.014000000432133675,
-                "m_thermal_softening": 1.0299999713897705,
-                "T_ref_k": 298.0,
-                "T_melt_k": 1780.0,
-                "Cp_specific_heat_j_kg_k": 452.0,
-                "shear_modulus_g_pa": 79000002560.0
-            },
-            "equation_of_state_mie_gruneisen": {
-                "C0_bulk_sound_speed_ms": 4570.0,
-                "S_hugoniot_slope": 1.4900000095367432,
-                "gamma0_gruneisen": 1.9299999475479126,
-                "T_vapor_k": 3130.0
-            },
-            "dynamic_spall_strength_pa": 1200000000.0,
-            "johnson_cook_damage": {
-                "D1": 0.07000000029802322,
-                "D2": 1.25,
-                "D3": -1.5,
-                "D4": 0.0020000000949949026,
-                "D5": 0.6100000143051147
-            },
-            "rubble_friction_coefficient": 0.18000000715255737
-        },
-        "MAT_TUNGSTEN": {
-            "id": 1,
-            "name": "Tungsten (WHA)",
-            "description": "Tungsten Heavy Alloy (WHA 93W-5Ni-2Fe)",
-            "brinell_hardness_hb": 420,
-            "density_kg_m3": 17600.0,
-            "color_rgb": [
-                0.1,
-                0.12,
-                0.15
-            ],
-            "johnson_cook_plasticity": {
-                "A_yield_pa": 1750000000.0,
-                "B_hardening_pa": 650000000.0,
-                "n_hardening_exp": 0.11999999731779099,
-                "C_strain_rate": 0.01600000075995922,
-                "m_thermal_softening": 1.0,
-                "T_ref_k": 298.0,
-                "T_melt_k": 3695.0,
-                "Cp_specific_heat_j_kg_k": 134.0,
-                "shear_modulus_g_pa": 160000000000.0
-            },
-            "equation_of_state_mie_gruneisen": {
-                "C0_bulk_sound_speed_ms": 4030.0,
-                "S_hugoniot_slope": 1.2400000095367432,
-                "gamma0_gruneisen": 1.6699999570846558,
-                "T_vapor_k": 5820.0
-            },
-            "dynamic_spall_strength_pa": 2200000000.0,
-            "johnson_cook_damage": {
-                "D1": 0.0,
-                "D2": 0.44999998807907104,
-                "D3": -0.6000000238418579,
-                "D4": 0.0010000000474974513,
-                "D5": 0.5
-            },
-            "rubble_friction_coefficient": 0.15000000596046448
-        },
-        "MAT_AL": {
-            "id": 2,
-            "name": "Aluminum Alloy",
-            "description": "Aluminum Alloy (Al 7075-T6)",
-            "brinell_hardness_hb": 150,
-            "density_kg_m3": 2700.0,
-            "color_rgb": [
-                0.82,
-                0.85,
-                0.88
-            ],
-            "johnson_cook_plasticity": {
-                "A_yield_pa": 520000000.0,
-                "B_hardening_pa": 477000000.0,
-                "n_hardening_exp": 0.5199999809265137,
-                "C_strain_rate": 0.0010000000474974513,
-                "m_thermal_softening": 1.0,
-                "T_ref_k": 298.0,
-                "T_melt_k": 893.0,
-                "Cp_specific_heat_j_kg_k": 910.0,
-                "shear_modulus_g_pa": 27000000512.0
-            },
-            "equation_of_state_mie_gruneisen": {
-                "C0_bulk_sound_speed_ms": 5330.0,
-                "S_hugoniot_slope": 1.340000033378601,
-                "gamma0_gruneisen": 2.0,
-                "T_vapor_k": 2740.0
-            },
-            "dynamic_spall_strength_pa": 1000000000.0,
-            "johnson_cook_damage": {
-                "D1": 0.07000000029802322,
-                "D2": 0.75,
-                "D3": -1.4500000476837158,
-                "D4": 0.0010000000474974513,
-                "D5": 0.0
-            },
-            "rubble_friction_coefficient": 0.11999999731779099
-        },
-        "MAT_EXPLOSIVE": {
-            "id": 3,
-            "name": "High Explosive",
-            "description": "High Explosive (Comp B / RDX energetic filler)",
-            "brinell_hardness_hb": 0,
-            "density_kg_m3": 1700.0,
-            "color_rgb": [
-                0.96,
-                0.7,
-                0.12
-            ],
-            "johnson_cook_plasticity": {
-                "A_yield_pa": 2000000.0,
-                "B_hardening_pa": 0.0,
-                "n_hardening_exp": 1.0,
-                "C_strain_rate": 0.0,
-                "m_thermal_softening": 1.0,
-                "T_ref_k": 298.0,
-                "T_melt_k": 520.0,
-                "Cp_specific_heat_j_kg_k": 1200.0,
-                "shear_modulus_g_pa": 200000000.0
-            },
-            "equation_of_state_mie_gruneisen": {
-                "C0_bulk_sound_speed_ms": 2700.0,
-                "S_hugoniot_slope": 1.7999999523162842,
-                "gamma0_gruneisen": 1.100000023841858,
-                "T_vapor_k": 1000.0
-            },
-            "dynamic_spall_strength_pa": 50000000.0,
-            "johnson_cook_damage": {
-                "D1": 0.0,
-                "D2": 0.009999999776482582,
-                "D3": 0.0,
-                "D4": 0.0,
-                "D5": 0.0
-            },
-            "rubble_friction_coefficient": 0.019999999552965164
-        },
-        "MAT_SOFT_STEEL": {
-            "id": 4,
-            "name": "Structural / Mild Steel (A36)",
-            "description": "Structural / Mild Steel (ASTM A36 / AISI 1006, 250 MPa yield)",
-            "brinell_hardness_hb": 120,
-            "density_kg_m3": 7850.0,
-            "color_rgb": [
-                0.48,
-                0.53,
-                0.58
-            ],
-            "johnson_cook_plasticity": {
-                "A_yield_pa": 250000000.0,
-                "B_hardening_pa": 350000000.0,
-                "n_hardening_exp": 0.36000001430511475,
-                "C_strain_rate": 0.014999999664723873,
-                "m_thermal_softening": 1.0,
-                "T_ref_k": 298.0,
-                "T_melt_k": 1750.0,
-                "Cp_specific_heat_j_kg_k": 450.0,
-                "shear_modulus_g_pa": 77999996928.0
-            },
-            "equation_of_state_mie_gruneisen": {
-                "C0_bulk_sound_speed_ms": 4570.0,
-                "S_hugoniot_slope": 1.4900000095367432,
-                "gamma0_gruneisen": 1.9299999475479126,
-                "T_vapor_k": 3130.0
-            },
-            "dynamic_spall_strength_pa": 700000000.0,
-            "johnson_cook_damage": {
-                "D1": 0.15000000596046448,
-                "D2": 1.2000000476837158,
-                "D3": -1.0,
-                "D4": 0.004999999888241291,
-                "D5": 0.800000011920929
-            },
-            "rubble_friction_coefficient": 0.15000000596046448
-        },
-        "MAT_COPPER": {
-            "id": 5,
-            "name": "Copper Liner",
-            "description": "OFHC Copper (Shaped charge liner)",
-            "brinell_hardness_hb": 80,
-            "density_kg_m3": 8960.0,
-            "color_rgb": [
-                0.88,
-                0.48,
-                0.22
-            ],
-            "johnson_cook_plasticity": {
-                "A_yield_pa": 90000000.0,
-                "B_hardening_pa": 292000000.0,
-                "n_hardening_exp": 0.3100000023841858,
-                "C_strain_rate": 0.02500000037252903,
-                "m_thermal_softening": 1.090000033378601,
-                "T_ref_k": 298.0,
-                "T_melt_k": 1356.0,
-                "Cp_specific_heat_j_kg_k": 385.0,
-                "shear_modulus_g_pa": 48000000000.0
-            },
-            "equation_of_state_mie_gruneisen": {
-                "C0_bulk_sound_speed_ms": 3940.0,
-                "S_hugoniot_slope": 1.4900000095367432,
-                "gamma0_gruneisen": 2.0199999809265137,
-                "T_vapor_k": 2835.0
-            },
-            "dynamic_spall_strength_pa": 1100000000.0,
-            "johnson_cook_damage": {
-                "D1": 0.3499999940395355,
-                "D2": 2.5,
-                "D3": -2.0,
-                "D4": 0.014000000432133675,
-                "D5": 1.1200000047683716
-            },
-            "rubble_friction_coefficient": 0.10000000149011612
-        },
-        "MAT_FUZE": {
-            "id": 6,
-            "name": "Mechanical Fuze",
-            "description": "Sensitive Detonator / Booster",
-            "brinell_hardness_hb": 0,
-            "density_kg_m3": 1800.0,
-            "color_rgb": [
-                0.55,
-                0.58,
-                0.62
-            ],
-            "johnson_cook_plasticity": {
-                "A_yield_pa": 10000000.0,
-                "B_hardening_pa": 0.0,
-                "n_hardening_exp": 1.0,
-                "C_strain_rate": 0.0,
-                "m_thermal_softening": 1.0,
-                "T_ref_k": 298.0,
-                "T_melt_k": 500.0,
-                "Cp_specific_heat_j_kg_k": 1000.0,
-                "shear_modulus_g_pa": 500000000.0
-            },
-            "equation_of_state_mie_gruneisen": {
-                "C0_bulk_sound_speed_ms": 3000.0,
-                "S_hugoniot_slope": 1.5,
-                "gamma0_gruneisen": 1.2000000476837158,
-                "T_vapor_k": 1500.0
-            },
-            "dynamic_spall_strength_pa": 100000000.0,
-            "johnson_cook_damage": {
-                "D1": 0.009999999776482582,
-                "D2": 0.009999999776482582,
-                "D3": 0.0,
-                "D4": 0.0,
-                "D5": 0.0
-            },
-            "rubble_friction_coefficient": 0.05000000074505806
-        },
-        "MAT_DU": {
-            "id": 7,
-            "name": "Depleted Uranium",
-            "description": "Depleted Uranium Alloy (U-0.75Ti penetrator)",
-            "brinell_hardness_hb": 450,
-            "density_kg_m3": 18600.0,
-            "color_rgb": [
-                0.28,
-                0.38,
-                0.28
-            ],
-            "johnson_cook_plasticity": {
-                "A_yield_pa": 1050000000.0,
-                "B_hardening_pa": 850000000.0,
-                "n_hardening_exp": 0.25,
-                "C_strain_rate": 0.029999999329447746,
-                "m_thermal_softening": 1.0,
-                "T_ref_k": 298.0,
-                "T_melt_k": 1405.0,
-                "Cp_specific_heat_j_kg_k": 130.0,
-                "shear_modulus_g_pa": 83999997952.0
-            },
-            "equation_of_state_mie_gruneisen": {
-                "C0_bulk_sound_speed_ms": 2490.0,
-                "S_hugoniot_slope": 1.5099999904632568,
-                "gamma0_gruneisen": 2.0999999046325684,
-                "T_vapor_k": 4404.0
-            },
-            "dynamic_spall_strength_pa": 2400000000.0,
-            "johnson_cook_damage": {
-                "D1": 0.0,
-                "D2": 0.5,
-                "D3": -0.800000011920929,
-                "D4": 0.0020000000949949026,
-                "D5": 0.4000000059604645
-            },
-            "rubble_friction_coefficient": 0.15000000596046448
-        },
-        "MAT_CERAMIC": {
-            "id": 8,
-            "name": "Silicon Carbide Ceramic",
-            "description": "Silicon Carbide Ceramic (SiC Alumina)",
-            "brinell_hardness_hb": 1800,
-            "density_kg_m3": 3200.0,
-            "color_rgb": [
-                0.0,
-                0.85,
-                0.95
-            ],
-            "johnson_cook_plasticity": {
-                "A_yield_pa": 2800000000.0,
-                "B_hardening_pa": 800000000.0,
-                "n_hardening_exp": 0.10000000149011612,
-                "C_strain_rate": 0.004999999888241291,
-                "m_thermal_softening": 1.0,
-                "T_ref_k": 298.0,
-                "T_melt_k": 2300.0,
-                "Cp_specific_heat_j_kg_k": 750.0,
-                "shear_modulus_g_pa": 160000000000.0
-            },
-            "equation_of_state_mie_gruneisen": {
-                "C0_bulk_sound_speed_ms": 8560.0,
-                "S_hugoniot_slope": 1.0499999523162842,
-                "gamma0_gruneisen": 0.8799999952316284,
-                "T_vapor_k": 3500.0
-            },
-            "dynamic_spall_strength_pa": 350000000.0,
-            "johnson_cook_damage": {
-                "D1": 0.0,
-                "D2": 0.019999999552965164,
-                "D3": -0.20000000298023224,
-                "D4": 0.0,
-                "D5": 0.0
-            },
-            "rubble_friction_coefficient": 0.550000011920929
-        },
-        "MAT_PROJECTILE_STEEL": {
-            "id": 9,
-            "name": "High-Strength Projectile Steel",
-            "description": "High-Strength Projectile Steel (Cr-Mo Tool Steel)",
-            "brinell_hardness_hb": 500,
-            "density_kg_m3": 7850.0,
-            "color_rgb": [
-                0.26,
-                0.38,
-                0.54
-            ],
-            "johnson_cook_plasticity": {
-                "A_yield_pa": 1550000000.0,
-                "B_hardening_pa": 550000000.0,
-                "n_hardening_exp": 0.2,
-                "C_strain_rate": 0.014,
-                "m_thermal_softening": 1.03,
-                "T_ref_k": 298.0,
-                "T_melt_k": 1750.0,
-                "Cp_specific_heat_j_kg_k": 450.0,
-                "shear_modulus_g_pa": 81000000000.0
-            },
-            "equation_of_state_mie_gruneisen": {
-                "C0_bulk_sound_speed_ms": 4600.0,
-                "S_hugoniot_slope": 1.48,
-                "gamma0_gruneisen": 1.93,
-                "T_vapor_k": 3130.0
-            },
-            "dynamic_spall_strength_pa": 1800000000.0,
-            "johnson_cook_damage": {
-                "D1": 0.02,
-                "D2": 0.45,
-                "D3": -1.65,
-                "D4": 0.002,
-                "D5": 0.55
-            },
-            "rubble_friction_coefficient": 0.2
-        },
-        "MAT_RUBBER": {
-            "id": 10,
-            "name": "NERA Rubber Interlayer",
-            "description": "Elastomer interlayer (NERA bulging effect)",
-            "brinell_hardness_hb": 0,
-            "density_kg_m3": 1100.0,
-            "color_rgb": [
-                0.22,
-                0.25,
-                0.28
-            ],
-            "johnson_cook_plasticity": {
-                "A_yield_pa": 15000000.0,
-                "B_hardening_pa": 30000000.0,
-                "n_hardening_exp": 0.4000000059604645,
-                "C_strain_rate": 0.05000000074505806,
-                "m_thermal_softening": 1.0,
-                "T_ref_k": 298.0,
-                "T_melt_k": 550.0,
-                "Cp_specific_heat_j_kg_k": 1800.0,
-                "shear_modulus_g_pa": 50000000.0
-            },
-            "equation_of_state_mie_gruneisen": {
-                "C0_bulk_sound_speed_ms": 1500.0,
-                "S_hugoniot_slope": 2.0,
-                "gamma0_gruneisen": 0.5,
-                "T_vapor_k": 700.0
-            },
-            "dynamic_spall_strength_pa": 80000000.0,
-            "johnson_cook_damage": {
-                "D1": 0.5,
-                "D2": 2.0,
-                "D3": -0.5,
-                "D4": 0.019999999552965164,
-                "D5": 1.0
-            },
-            "rubble_friction_coefficient": 0.10000000149011612
-        },
-        "MAT_TITANIUM": {
-            "id": 11,
-            "name": "Titanium Alloy",
-            "description": "Ti-6Al-4V Armor Alloy",
-            "brinell_hardness_hb": 360,
-            "density_kg_m3": 4430.0,
-            "color_rgb": [
-                0.5,
-                0.38,
-                0.75
-            ],
-            "johnson_cook_plasticity": {
-                "A_yield_pa": 1050000000.0,
-                "B_hardening_pa": 750000000.0,
-                "n_hardening_exp": 0.3499999940395355,
-                "C_strain_rate": 0.014999999664723873,
-                "m_thermal_softening": 1.0,
-                "T_ref_k": 298.0,
-                "T_melt_k": 1941.0,
-                "Cp_specific_heat_j_kg_k": 526.0,
-                "shear_modulus_g_pa": 44000002048.0
-            },
-            "equation_of_state_mie_gruneisen": {
-                "C0_bulk_sound_speed_ms": 5130.0,
-                "S_hugoniot_slope": 1.2300000190734863,
-                "gamma0_gruneisen": 1.2300000190734863,
-                "T_vapor_k": 3560.0
-            },
-            "dynamic_spall_strength_pa": 1700000000.0,
-            "johnson_cook_damage": {
-                "D1": 0.05000000074505806,
-                "D2": 1.100000023841858,
-                "D3": -0.8999999761581421,
-                "D4": 0.003000000026077032,
-                "D5": 0.5
-            },
-            "rubble_friction_coefficient": 0.18000000715255737
-        },
-        "MAT_FHA": {
-            "id": 12,
-            "name": "Face-Hardened Steel (FHA)",
-            "description": "Face-Hardened Armor Steel (Carburized Krupp 650 HB)",
-            "brinell_hardness_hb": 650,
-            "density_kg_m3": 7850.0,
-            "color_rgb": [
-                0.22,
-                0.28,
-                0.35
-            ],
-            "johnson_cook_plasticity": {
-                "A_yield_pa": 2000000000.0,
-                "B_hardening_pa": 500000000.0,
-                "n_hardening_exp": 0.15000000596046448,
-                "C_strain_rate": 0.009999999776482582,
-                "m_thermal_softening": 1.0,
-                "T_ref_k": 298.0,
-                "T_melt_k": 1780.0,
-                "Cp_specific_heat_j_kg_k": 452.0,
-                "shear_modulus_g_pa": 83000000512.0
-            },
-            "equation_of_state_mie_gruneisen": {
-                "C0_bulk_sound_speed_ms": 4570.0,
-                "S_hugoniot_slope": 1.4900000095367432,
-                "gamma0_gruneisen": 1.9299999475479126,
-                "T_vapor_k": 3130.0
-            },
-            "dynamic_spall_strength_pa": 1100000000.0,
-            "johnson_cook_damage": {
-                "D1": 0.009999999776482582,
-                "D2": 0.6000000238418579,
-                "D3": -1.2000000476837158,
-                "D4": 0.0010000000474974513,
-                "D5": 0.4000000059604645
-            },
-            "rubble_friction_coefficient": 0.25
-        },
-        "MAT_WC": {
-            "id": 13,
-            "name": "Tungsten Carbide (WC-Co)",
-            "description": "Sintered Tungsten Carbide Cermet (WC-8%Co WWII APCR/HVAP penetrator core)",
-            "brinell_hardness_hb": 1350,
-            "density_kg_m3": 14800.0,
-            "color_rgb": [
-                0.16,
-                0.19,
-                0.24
-            ],
-            "johnson_cook_plasticity": {
-                "A_yield_pa": 2850000000.0,
-                "B_hardening_pa": 550000000.0,
-                "n_hardening_exp": 0.1,
-                "C_strain_rate": 0.012,
-                "m_thermal_softening": 1.0,
-                "T_ref_k": 298.0,
-                "T_melt_k": 3140.0,
-                "Cp_specific_heat_j_kg_k": 210.0,
-                "shear_modulus_g_pa": 240000000000.0
-            },
-            "equation_of_state_mie_gruneisen": {
-                "C0_bulk_sound_speed_ms": 4920.0,
-                "S_hugoniot_slope": 1.28,
-                "gamma0_gruneisen": 1.5,
-                "T_vapor_k": 5800.0
-            },
-            "dynamic_spall_strength_pa": 850000000.0,
-            "johnson_cook_damage": {
-                "D1": 0.01,
-                "D2": 0.14,
-                "D3": -1.8,
-                "D4": 0.001,
-                "D5": 0.2
-            },
-            "rubble_friction_coefficient": 0.32
-        }
+    "APC": {
+      "id": 3,
+      "default_fuze_delay_s": 0.0,
+      "default_speed_ms": 800.0,
+      "default_calibre_mm": 75.0,
+      "fuze_type": "inert"
     },
-    "ammunition_presets": {
-        "120mm_dm53_apfsds": {
-            "name": "120mm DM53 APFSDS",
-            "type": "APFSDS",
-            "speed": 1750.0,
-            "calibre": 120.0,
-            "length_mm": 685.0,
-            "fuze_delay": 0.0,
-            "description": "German high-velocity depleted uranium/tungsten long-rod sabot dart"
-        },
-        "120mm_dm12_heat": {
-            "name": "120mm DM12 HEAT-MP",
-            "type": "HEAT",
-            "speed": 1140.0,
-            "calibre": 120.0,
-            "fuze_delay": 0.0,
-            "description": "Multi-purpose shaped charge jet round with copper liner"
-        },
-        "88mm_pzgr39_aphecbc": {
-            "name": "88mm PzGr 39/43 APHECBC",
-            "type": "APHECBC",
-            "speed": 1000.0,
-            "calibre": 88.0,
-            "fuze_delay": 0.00028,
-            "description": "Tiger II KwK 43 high-velocity armor-piercing capped shell with HE filler"
-        },
-        "75mm_pzgr40_apcr": {
-            "name": "75mm PzGr 40 APCR",
-            "type": "APCR",
-            "speed": 990.0,
-            "calibre": 75.0,
-            "fuze_delay": 0.0,
-            "description": "Rigid composite tungsten carbide core with lightweight aluminum carrier"
-        },
-        "75mm_pzgr40_apcr_hollow": {
-            "name": "75mm PzGr 40 Hollow Windscreen",
-            "type": "APCR_HOLLOW",
-            "speed": 1020.0,
-            "calibre": 75.0,
-            "fuze_delay": 0.0,
-            "description": "Aerodynamic hollow ballistic cap over dense tungsten penetrator"
-        },
-        "105mm_l35_hesh": {
-            "name": "105mm L35 HESH Squash Head",
-            "type": "HESH",
-            "speed": 730.0,
-            "calibre": 105.0,
-            "fuze_delay": 0.00045,
-            "description": "Plastic explosive squash head generating devastating internal rear spall"
-        },
-        "183mm_fv4005_hesh": {
-            "name": "183mm FV4005 L4A1 Heavy HESH",
-            "type": "HESH",
-            "speed": 720.0,
-            "calibre": 183.0,
-            "fuze_delay": 0.0006,
-            "description": "Massive demolition demolition round with 16kg of plastic explosive"
-        },
-        "76mm_m62_apcbc": {
-            "name": "76mm M62 APCBC Solid Shot",
-            "type": "APCBC",
-            "speed": 792.0,
-            "calibre": 76.2,
-            "fuze_delay": 0.0,
-            "description": "US WWII 76mm M1 gun armor-piercing capped ballistic cap solid shot (inert)"
-        },
-        "76mm_m62a1_aphecbc": {
-            "name": "76mm M62A1 APCBC-HE-T",
-            "type": "APHECBC",
-            "speed": 792.0,
-            "calibre": 76.2,
-            "fuze_delay": 0.00028,
-            "description": "US WWII 76mm M1 gun capped armor-piercing shell with 65g Explosive D filler and M66A1 base delay fuze"
-        },
-        "76mm_m79_ap": {
-            "name": "76mm M79 AP-T Solid Shot",
-            "type": "AP",
-            "speed": 792.0,
-            "calibre": 76.2,
-            "fuze_delay": 0.0,
-            "description": "US WWII 76mm M1 gun monobloc uncapped armor-piercing solid shot (M4 Sherman 76W / M18 Hellcat)"
-        },
-        "76mm_m93_hvap": {
-            "name": "76mm M93 HVAP-T",
-            "type": "HVAP",
-            "speed": 1036.0,
-            "calibre": 76.2,
-            "fuze_delay": 0.0,
-            "description": "US WWII 76mm High-Velocity Armor-Piercing round with sintered tungsten carbide core in streamlined aluminum carrier"
-        },
-        "76mm_17pdr_ap": {
-            "name": "76.2mm 17-pdr Shot Mk.VIII T APCBC",
-            "type": "AP",
-            "speed": 884.0,
-            "calibre": 76.2,
-            "fuze_delay": 0.0,
-            "description": "British Ordnance QF 17-pounder high-velocity solid steel armor-piercing round"
-        },
-        "30mm_apfsds_dart": {
-            "name": "30mm APFSDS Autocannon Dart",
-            "type": "APFSDS",
-            "speed": 1430.0,
-            "calibre": 30.0,
-            "length_mm": 180.0,
-            "fuze_delay": 0.0,
-            "description": "High-cadence autocannon subcaliber fin-stabilized penetrator"
-        },
-        "122mm_br471b_aphe": {
-            "name": "122mm BR-471B Heavy APHE",
-            "type": "APHE",
-            "speed": 795.0,
-            "calibre": 122.0,
-            "fuze_delay": 0.00015,
-            "description": "Soviet D-25T heavy blunt-nosed APHE round with delayed base fuze"
-        },
-        "105mm_m1_he": {
-            "name": "105mm M1 High-Explosive Frag",
-            "type": "HE",
-            "speed": 760.0,
-            "calibre": 105.0,
-            "fuze_delay": 2e-05,
-            "description": "Thin-walled high-capacity explosive shell for blast and fragmentation"
-        }
+    "APCBC": {
+      "id": 4,
+      "default_fuze_delay_s": 0.0,
+      "default_speed_ms": 792.0,
+      "default_calibre_mm": 76.2,
+      "fuze_type": "inert"
+    },
+    "APCR": {
+      "id": 5,
+      "default_fuze_delay_s": 0.0,
+      "default_speed_ms": 990.0,
+      "default_calibre_mm": 75.0,
+      "fuze_type": "inert"
+    },
+    "HVAP": {
+      "id": 12,
+      "default_fuze_delay_s": 0.0,
+      "default_speed_ms": 1036.0,
+      "default_calibre_mm": 76.2,
+      "fuze_type": "inert"
+    },
+    "APFSDS": {
+      "id": 6,
+      "default_fuze_delay_s": 0.0,
+      "default_speed_ms": 1750.0,
+      "default_calibre_mm": 120.0,
+      "fuze_type": "inert"
+    },
+    "HEAT": {
+      "id": 7,
+      "default_fuze_delay_s": 0.0,
+      "default_speed_ms": 1140.0,
+      "default_calibre_mm": 120.0,
+      "fuze_type": "piezoelectric_standoff"
+    },
+    "HESH": {
+      "id": 8,
+      "default_fuze_delay_s": 0.00018,
+      "default_speed_ms": 730.0,
+      "default_calibre_mm": 105.0,
+      "fuze_type": "base_inertial_squash"
+    },
+    "APCR_HOLLOW": {
+      "id": 10,
+      "default_fuze_delay_s": 0.0,
+      "default_speed_ms": 1020.0,
+      "default_calibre_mm": 75.0,
+      "fuze_type": "inert"
+    },
+    "APHECBC": {
+      "id": 11,
+      "default_fuze_delay_s": 0.0003,
+      "default_speed_ms": 800.0,
+      "default_calibre_mm": 88.0,
+      "fuze_type": "base_delay"
+    },
+    "CUSTOM": {
+      "id": 9,
+      "default_fuze_delay_s": 0.0,
+      "default_speed_ms": 1000.0,
+      "default_calibre_mm": 100.0,
+      "fuze_type": "custom"
     }
+  },
+  "materials": {
+    "MAT_RHA": {
+      "id": 0,
+      "name": "RHA Armor Steel",
+      "description": "Rolled Homogeneous Armor Steel (MIL-A-12560)",
+      "brinell_hardness_hb": 300,
+      "density_kg_m3": 7850.0,
+      "color_rgb": [
+        0.36,
+        0.42,
+        0.49
+      ],
+      "johnson_cook_plasticity": {
+        "A_yield_pa": 820000000.0,
+        "B_hardening_pa": 520000000.0,
+        "n_hardening_exp": 0.30000001192092896,
+        "C_strain_rate": 0.014000000432133675,
+        "m_thermal_softening": 1.0299999713897705,
+        "T_ref_k": 298.0,
+        "T_melt_k": 1780.0,
+        "Cp_specific_heat_j_kg_k": 452.0,
+        "shear_modulus_g_pa": 79000002560.0
+      },
+      "equation_of_state_mie_gruneisen": {
+        "C0_bulk_sound_speed_ms": 4570.0,
+        "S_hugoniot_slope": 1.4900000095367432,
+        "gamma0_gruneisen": 1.9299999475479126,
+        "T_vapor_k": 3130.0
+      },
+      "dynamic_spall_strength_pa": 1200000000.0,
+      "johnson_cook_damage": {
+        "D1": 0.07000000029802322,
+        "D2": 1.25,
+        "D3": -1.5,
+        "D4": 0.0020000000949949026,
+        "D5": 0.6100000143051147
+      },
+      "rubble_friction_coefficient": 0.18000000715255737
+    },
+    "MAT_TUNGSTEN": {
+      "id": 1,
+      "name": "Tungsten (WHA)",
+      "description": "Tungsten Heavy Alloy (WHA 93W-5Ni-2Fe)",
+      "brinell_hardness_hb": 420,
+      "density_kg_m3": 17600.0,
+      "color_rgb": [
+        0.1,
+        0.12,
+        0.15
+      ],
+      "johnson_cook_plasticity": {
+        "A_yield_pa": 1750000000.0,
+        "B_hardening_pa": 650000000.0,
+        "n_hardening_exp": 0.11999999731779099,
+        "C_strain_rate": 0.01600000075995922,
+        "m_thermal_softening": 1.0,
+        "T_ref_k": 298.0,
+        "T_melt_k": 3695.0,
+        "Cp_specific_heat_j_kg_k": 134.0,
+        "shear_modulus_g_pa": 160000000000.0
+      },
+      "equation_of_state_mie_gruneisen": {
+        "C0_bulk_sound_speed_ms": 4030.0,
+        "S_hugoniot_slope": 1.2400000095367432,
+        "gamma0_gruneisen": 1.6699999570846558,
+        "T_vapor_k": 5820.0
+      },
+      "dynamic_spall_strength_pa": 2200000000.0,
+      "johnson_cook_damage": {
+        "D1": 0.0,
+        "D2": 0.44999998807907104,
+        "D3": -0.6000000238418579,
+        "D4": 0.0010000000474974513,
+        "D5": 0.5
+      },
+      "rubble_friction_coefficient": 0.15000000596046448
+    },
+    "MAT_AL": {
+      "id": 2,
+      "name": "Aluminum Alloy",
+      "description": "Aluminum Alloy (Al 7075-T6)",
+      "brinell_hardness_hb": 150,
+      "density_kg_m3": 2700.0,
+      "color_rgb": [
+        0.82,
+        0.85,
+        0.88
+      ],
+      "johnson_cook_plasticity": {
+        "A_yield_pa": 520000000.0,
+        "B_hardening_pa": 477000000.0,
+        "n_hardening_exp": 0.5199999809265137,
+        "C_strain_rate": 0.0010000000474974513,
+        "m_thermal_softening": 1.0,
+        "T_ref_k": 298.0,
+        "T_melt_k": 893.0,
+        "Cp_specific_heat_j_kg_k": 910.0,
+        "shear_modulus_g_pa": 27000000512.0
+      },
+      "equation_of_state_mie_gruneisen": {
+        "C0_bulk_sound_speed_ms": 5330.0,
+        "S_hugoniot_slope": 1.340000033378601,
+        "gamma0_gruneisen": 2.0,
+        "T_vapor_k": 2740.0
+      },
+      "dynamic_spall_strength_pa": 1000000000.0,
+      "johnson_cook_damage": {
+        "D1": 0.07000000029802322,
+        "D2": 0.75,
+        "D3": -1.4500000476837158,
+        "D4": 0.0010000000474974513,
+        "D5": 0.0
+      },
+      "rubble_friction_coefficient": 0.11999999731779099
+    },
+    "MAT_EXPLOSIVE": {
+      "id": 3,
+      "name": "High Explosive",
+      "description": "High Explosive (Comp B / RDX energetic filler)",
+      "brinell_hardness_hb": 0,
+      "density_kg_m3": 1700.0,
+      "color_rgb": [
+        0.96,
+        0.7,
+        0.12
+      ],
+      "johnson_cook_plasticity": {
+        "A_yield_pa": 2000000.0,
+        "B_hardening_pa": 0.0,
+        "n_hardening_exp": 1.0,
+        "C_strain_rate": 0.0,
+        "m_thermal_softening": 1.0,
+        "T_ref_k": 298.0,
+        "T_melt_k": 520.0,
+        "Cp_specific_heat_j_kg_k": 1200.0,
+        "shear_modulus_g_pa": 200000000.0
+      },
+      "equation_of_state_mie_gruneisen": {
+        "C0_bulk_sound_speed_ms": 2700.0,
+        "S_hugoniot_slope": 1.7999999523162842,
+        "gamma0_gruneisen": 1.100000023841858,
+        "T_vapor_k": 1000.0
+      },
+      "dynamic_spall_strength_pa": 50000000.0,
+      "johnson_cook_damage": {
+        "D1": 0.0,
+        "D2": 0.009999999776482582,
+        "D3": 0.0,
+        "D4": 0.0,
+        "D5": 0.0
+      },
+      "rubble_friction_coefficient": 0.019999999552965164
+    },
+    "MAT_SOFT_STEEL": {
+      "id": 4,
+      "name": "Structural / Mild Steel (A36)",
+      "description": "Structural / Mild Steel (ASTM A36 / AISI 1006, 250 MPa yield)",
+      "brinell_hardness_hb": 120,
+      "density_kg_m3": 7850.0,
+      "color_rgb": [
+        0.48,
+        0.53,
+        0.58
+      ],
+      "johnson_cook_plasticity": {
+        "A_yield_pa": 250000000.0,
+        "B_hardening_pa": 350000000.0,
+        "n_hardening_exp": 0.36000001430511475,
+        "C_strain_rate": 0.014999999664723873,
+        "m_thermal_softening": 1.0,
+        "T_ref_k": 298.0,
+        "T_melt_k": 1750.0,
+        "Cp_specific_heat_j_kg_k": 450.0,
+        "shear_modulus_g_pa": 77999996928.0
+      },
+      "equation_of_state_mie_gruneisen": {
+        "C0_bulk_sound_speed_ms": 4570.0,
+        "S_hugoniot_slope": 1.4900000095367432,
+        "gamma0_gruneisen": 1.9299999475479126,
+        "T_vapor_k": 3130.0
+      },
+      "dynamic_spall_strength_pa": 700000000.0,
+      "johnson_cook_damage": {
+        "D1": 0.15000000596046448,
+        "D2": 1.2000000476837158,
+        "D3": -1.0,
+        "D4": 0.004999999888241291,
+        "D5": 0.800000011920929
+      },
+      "rubble_friction_coefficient": 0.15000000596046448
+    },
+    "MAT_COPPER": {
+      "id": 5,
+      "name": "Copper Liner",
+      "description": "OFHC Copper (Shaped charge liner)",
+      "brinell_hardness_hb": 80,
+      "density_kg_m3": 8960.0,
+      "color_rgb": [
+        0.88,
+        0.48,
+        0.22
+      ],
+      "johnson_cook_plasticity": {
+        "A_yield_pa": 90000000.0,
+        "B_hardening_pa": 292000000.0,
+        "n_hardening_exp": 0.3100000023841858,
+        "C_strain_rate": 0.02500000037252903,
+        "m_thermal_softening": 1.090000033378601,
+        "T_ref_k": 298.0,
+        "T_melt_k": 1356.0,
+        "Cp_specific_heat_j_kg_k": 385.0,
+        "shear_modulus_g_pa": 48000000000.0
+      },
+      "equation_of_state_mie_gruneisen": {
+        "C0_bulk_sound_speed_ms": 3940.0,
+        "S_hugoniot_slope": 1.4900000095367432,
+        "gamma0_gruneisen": 2.0199999809265137,
+        "T_vapor_k": 2835.0
+      },
+      "dynamic_spall_strength_pa": 1100000000.0,
+      "johnson_cook_damage": {
+        "D1": 0.3499999940395355,
+        "D2": 2.5,
+        "D3": -2.0,
+        "D4": 0.014000000432133675,
+        "D5": 1.1200000047683716
+      },
+      "rubble_friction_coefficient": 0.10000000149011612
+    },
+    "MAT_FUZE": {
+      "id": 6,
+      "name": "Mechanical Fuze",
+      "description": "Sensitive Detonator / Booster",
+      "brinell_hardness_hb": 0,
+      "density_kg_m3": 1800.0,
+      "color_rgb": [
+        0.55,
+        0.58,
+        0.62
+      ],
+      "johnson_cook_plasticity": {
+        "A_yield_pa": 10000000.0,
+        "B_hardening_pa": 0.0,
+        "n_hardening_exp": 1.0,
+        "C_strain_rate": 0.0,
+        "m_thermal_softening": 1.0,
+        "T_ref_k": 298.0,
+        "T_melt_k": 500.0,
+        "Cp_specific_heat_j_kg_k": 1000.0,
+        "shear_modulus_g_pa": 500000000.0
+      },
+      "equation_of_state_mie_gruneisen": {
+        "C0_bulk_sound_speed_ms": 3000.0,
+        "S_hugoniot_slope": 1.5,
+        "gamma0_gruneisen": 1.2000000476837158,
+        "T_vapor_k": 1500.0
+      },
+      "dynamic_spall_strength_pa": 100000000.0,
+      "johnson_cook_damage": {
+        "D1": 0.009999999776482582,
+        "D2": 0.009999999776482582,
+        "D3": 0.0,
+        "D4": 0.0,
+        "D5": 0.0
+      },
+      "rubble_friction_coefficient": 0.05000000074505806
+    },
+    "MAT_DU": {
+      "id": 7,
+      "name": "Depleted Uranium",
+      "description": "Depleted Uranium Alloy (U-0.75Ti penetrator)",
+      "brinell_hardness_hb": 450,
+      "density_kg_m3": 18600.0,
+      "color_rgb": [
+        0.28,
+        0.38,
+        0.28
+      ],
+      "johnson_cook_plasticity": {
+        "A_yield_pa": 1050000000.0,
+        "B_hardening_pa": 850000000.0,
+        "n_hardening_exp": 0.25,
+        "C_strain_rate": 0.029999999329447746,
+        "m_thermal_softening": 1.0,
+        "T_ref_k": 298.0,
+        "T_melt_k": 1405.0,
+        "Cp_specific_heat_j_kg_k": 130.0,
+        "shear_modulus_g_pa": 83999997952.0
+      },
+      "equation_of_state_mie_gruneisen": {
+        "C0_bulk_sound_speed_ms": 2490.0,
+        "S_hugoniot_slope": 1.5099999904632568,
+        "gamma0_gruneisen": 2.0999999046325684,
+        "T_vapor_k": 4404.0
+      },
+      "dynamic_spall_strength_pa": 2400000000.0,
+      "johnson_cook_damage": {
+        "D1": 0.0,
+        "D2": 0.5,
+        "D3": -0.800000011920929,
+        "D4": 0.0020000000949949026,
+        "D5": 0.4000000059604645
+      },
+      "rubble_friction_coefficient": 0.15000000596046448
+    },
+    "MAT_CERAMIC": {
+      "id": 8,
+      "name": "Silicon Carbide Ceramic",
+      "description": "Silicon Carbide Ceramic (SiC Alumina)",
+      "brinell_hardness_hb": 1800,
+      "density_kg_m3": 3200.0,
+      "color_rgb": [
+        0.0,
+        0.85,
+        0.95
+      ],
+      "johnson_cook_plasticity": {
+        "A_yield_pa": 2800000000.0,
+        "B_hardening_pa": 800000000.0,
+        "n_hardening_exp": 0.10000000149011612,
+        "C_strain_rate": 0.004999999888241291,
+        "m_thermal_softening": 1.0,
+        "T_ref_k": 298.0,
+        "T_melt_k": 2300.0,
+        "Cp_specific_heat_j_kg_k": 750.0,
+        "shear_modulus_g_pa": 160000000000.0
+      },
+      "equation_of_state_mie_gruneisen": {
+        "C0_bulk_sound_speed_ms": 8560.0,
+        "S_hugoniot_slope": 1.0499999523162842,
+        "gamma0_gruneisen": 0.8799999952316284,
+        "T_vapor_k": 3500.0
+      },
+      "dynamic_spall_strength_pa": 350000000.0,
+      "johnson_cook_damage": {
+        "D1": 0.0,
+        "D2": 0.019999999552965164,
+        "D3": -0.20000000298023224,
+        "D4": 0.0,
+        "D5": 0.0
+      },
+      "rubble_friction_coefficient": 0.550000011920929
+    },
+    "MAT_PROJECTILE_STEEL": {
+      "id": 9,
+      "name": "High-Strength Projectile Steel",
+      "description": "High-Strength Projectile Steel (Cr-Mo Tool Steel)",
+      "brinell_hardness_hb": 500,
+      "density_kg_m3": 7850.0,
+      "color_rgb": [
+        0.26,
+        0.38,
+        0.54
+      ],
+      "johnson_cook_plasticity": {
+        "A_yield_pa": 1550000000.0,
+        "B_hardening_pa": 550000000.0,
+        "n_hardening_exp": 0.2,
+        "C_strain_rate": 0.014,
+        "m_thermal_softening": 1.03,
+        "T_ref_k": 298.0,
+        "T_melt_k": 1750.0,
+        "Cp_specific_heat_j_kg_k": 450.0,
+        "shear_modulus_g_pa": 81000000000.0
+      },
+      "equation_of_state_mie_gruneisen": {
+        "C0_bulk_sound_speed_ms": 4600.0,
+        "S_hugoniot_slope": 1.48,
+        "gamma0_gruneisen": 1.93,
+        "T_vapor_k": 3130.0
+      },
+      "dynamic_spall_strength_pa": 1800000000.0,
+      "johnson_cook_damage": {
+        "D1": 0.02,
+        "D2": 0.45,
+        "D3": -1.65,
+        "D4": 0.002,
+        "D5": 0.55
+      },
+      "rubble_friction_coefficient": 0.2
+    },
+    "MAT_RUBBER": {
+      "id": 10,
+      "name": "NERA Rubber Interlayer",
+      "description": "Elastomer interlayer (NERA bulging effect)",
+      "brinell_hardness_hb": 0,
+      "density_kg_m3": 1100.0,
+      "color_rgb": [
+        0.22,
+        0.25,
+        0.28
+      ],
+      "johnson_cook_plasticity": {
+        "A_yield_pa": 15000000.0,
+        "B_hardening_pa": 30000000.0,
+        "n_hardening_exp": 0.4000000059604645,
+        "C_strain_rate": 0.05000000074505806,
+        "m_thermal_softening": 1.0,
+        "T_ref_k": 298.0,
+        "T_melt_k": 550.0,
+        "Cp_specific_heat_j_kg_k": 1800.0,
+        "shear_modulus_g_pa": 50000000.0
+      },
+      "equation_of_state_mie_gruneisen": {
+        "C0_bulk_sound_speed_ms": 1500.0,
+        "S_hugoniot_slope": 2.0,
+        "gamma0_gruneisen": 0.5,
+        "T_vapor_k": 700.0
+      },
+      "dynamic_spall_strength_pa": 80000000.0,
+      "johnson_cook_damage": {
+        "D1": 0.5,
+        "D2": 2.0,
+        "D3": -0.5,
+        "D4": 0.019999999552965164,
+        "D5": 1.0
+      },
+      "rubble_friction_coefficient": 0.10000000149011612
+    },
+    "MAT_TITANIUM": {
+      "id": 11,
+      "name": "Titanium Alloy",
+      "description": "Ti-6Al-4V Armor Alloy",
+      "brinell_hardness_hb": 360,
+      "density_kg_m3": 4430.0,
+      "color_rgb": [
+        0.5,
+        0.38,
+        0.75
+      ],
+      "johnson_cook_plasticity": {
+        "A_yield_pa": 1050000000.0,
+        "B_hardening_pa": 750000000.0,
+        "n_hardening_exp": 0.3499999940395355,
+        "C_strain_rate": 0.014999999664723873,
+        "m_thermal_softening": 1.0,
+        "T_ref_k": 298.0,
+        "T_melt_k": 1941.0,
+        "Cp_specific_heat_j_kg_k": 526.0,
+        "shear_modulus_g_pa": 44000002048.0
+      },
+      "equation_of_state_mie_gruneisen": {
+        "C0_bulk_sound_speed_ms": 5130.0,
+        "S_hugoniot_slope": 1.2300000190734863,
+        "gamma0_gruneisen": 1.2300000190734863,
+        "T_vapor_k": 3560.0
+      },
+      "dynamic_spall_strength_pa": 1700000000.0,
+      "johnson_cook_damage": {
+        "D1": 0.05000000074505806,
+        "D2": 1.100000023841858,
+        "D3": -0.8999999761581421,
+        "D4": 0.003000000026077032,
+        "D5": 0.5
+      },
+      "rubble_friction_coefficient": 0.18000000715255737
+    },
+    "MAT_FHA": {
+      "id": 12,
+      "name": "Face-Hardened Steel (FHA)",
+      "description": "Face-Hardened Armor Steel (Carburized Krupp 650 HB)",
+      "brinell_hardness_hb": 650,
+      "density_kg_m3": 7850.0,
+      "color_rgb": [
+        0.22,
+        0.28,
+        0.35
+      ],
+      "johnson_cook_plasticity": {
+        "A_yield_pa": 2000000000.0,
+        "B_hardening_pa": 500000000.0,
+        "n_hardening_exp": 0.15000000596046448,
+        "C_strain_rate": 0.009999999776482582,
+        "m_thermal_softening": 1.0,
+        "T_ref_k": 298.0,
+        "T_melt_k": 1780.0,
+        "Cp_specific_heat_j_kg_k": 452.0,
+        "shear_modulus_g_pa": 83000000512.0
+      },
+      "equation_of_state_mie_gruneisen": {
+        "C0_bulk_sound_speed_ms": 4570.0,
+        "S_hugoniot_slope": 1.4900000095367432,
+        "gamma0_gruneisen": 1.9299999475479126,
+        "T_vapor_k": 3130.0
+      },
+      "dynamic_spall_strength_pa": 1100000000.0,
+      "johnson_cook_damage": {
+        "D1": 0.009999999776482582,
+        "D2": 0.6000000238418579,
+        "D3": -1.2000000476837158,
+        "D4": 0.0010000000474974513,
+        "D5": 0.4000000059604645
+      },
+      "rubble_friction_coefficient": 0.25
+    },
+    "MAT_WC": {
+      "id": 13,
+      "name": "Tungsten Carbide (WC-Co)",
+      "description": "Sintered Tungsten Carbide Cermet (WC-8%Co WWII APCR/HVAP penetrator core)",
+      "brinell_hardness_hb": 1350,
+      "density_kg_m3": 14800.0,
+      "color_rgb": [
+        0.16,
+        0.19,
+        0.24
+      ],
+      "johnson_cook_plasticity": {
+        "A_yield_pa": 2850000000.0,
+        "B_hardening_pa": 550000000.0,
+        "n_hardening_exp": 0.1,
+        "C_strain_rate": 0.012,
+        "m_thermal_softening": 1.0,
+        "T_ref_k": 298.0,
+        "T_melt_k": 3140.0,
+        "Cp_specific_heat_j_kg_k": 210.0,
+        "shear_modulus_g_pa": 240000000000.0
+      },
+      "equation_of_state_mie_gruneisen": {
+        "C0_bulk_sound_speed_ms": 4920.0,
+        "S_hugoniot_slope": 1.28,
+        "gamma0_gruneisen": 1.5,
+        "T_vapor_k": 5800.0
+      },
+      "dynamic_spall_strength_pa": 850000000.0,
+      "johnson_cook_damage": {
+        "D1": 0.01,
+        "D2": 0.14,
+        "D3": -1.8,
+        "D4": 0.001,
+        "D5": 0.2
+      },
+      "rubble_friction_coefficient": 0.32
+    }
+  }
 }

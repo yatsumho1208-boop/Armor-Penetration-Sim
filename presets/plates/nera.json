@@ -1,0 +1,28 @@
+{
+  "preset_type": "plate",
+  "version": "9.8.0",
+  "id": "nera",
+  "name": "NERA Elastomer Sandwich",
+  "height": 420.0,
+  "width": 400.0,
+  "pitch": -45.0,
+  "gap_mm": 20.0,
+  "match_slope": true,
+  "clamp_to_ref": false,
+  "is_fixed": true,
+  "anchor_mode": "both_edges",
+  "layers": [
+    {
+      "material": "MAT_RHA",
+      "thickness": 12.0
+    },
+    {
+      "material": "MAT_RUBBER",
+      "thickness": 24.0
+    },
+    {
+      "material": "MAT_RHA",
+      "thickness": 12.0
+    }
+  ]
+}

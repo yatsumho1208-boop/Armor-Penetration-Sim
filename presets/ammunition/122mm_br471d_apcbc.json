@@ -1,0 +1,14 @@
+{
+  "preset_type": "ammunition",
+  "version": "9.8.0",
+  "id": "122mm_br471d_apcbc",
+  "name": "122mm BR-471D APCBC-HE",
+  "type": "APHECBC",
+  "calibre": 122.0,
+  "length_mm": 435.0,
+  "speed": 795.0,
+  "he_filler_g": 156.0,
+  "he_type": "A_IX_2",
+  "fuze_delay": 0.0004,
+  "platform": "122mm — D-25T (IS-2 / IS-3)"
+}

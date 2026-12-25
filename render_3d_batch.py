@@ -20,7 +20,10 @@ from PIL import Image, ImageDraw
 
 from material_models_3d import MATERIAL_PALETTE, MATERIAL_NAMES
 
-__version__ = "9.0.1"
+from version import APP_VERSION
+
+__version__ = APP_VERSION
+__module_version__ = "9.8.0"
 
 
 VISUAL_MODES = {

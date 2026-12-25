@@ -28,7 +28,11 @@ from material_models_3d import (
     eval_curved_plate_surface
 )
 
-__version__ = "9.0.1"
+from version import APP_VERSION
+from mesh_utils import simplify_mesh_grid, decimate_mesh_to_target, parse_3d_model_file
+
+__version__ = APP_VERSION
+__module_version__ = "9.8.0"
 
 
 def make_json_serializable(obj):
@@ -220,271 +224,6 @@ def shade_hex_color(hex_str, factor):
         return f"#{r:02X}{g:02X}{b:02X}"
     except Exception:
         return f"#{hex_str}"
-
-
-
-def simplify_mesh_grid(triangles, cell_size):
-    """
-    Fast O(N) Spatial Grid Vertex Clustering (Lindstrom/Rossignac).
-    Collapses micro-facets within grid cells of size 'cell_size' (in meters),
-    eliminates degenerate slivers, deduplicates faces, and preserves continuous manifold hulls.
-    """
-    tris = np.asarray(triangles, dtype=np.float32)
-    if len(tris) == 0 or cell_size <= 0:
-        return tris
-    
-    verts = tris.reshape(-1, 3)
-    coords = np.floor(verts / cell_size).astype(np.int64)
-    _, inv, counts = np.unique(coords, axis=0, return_inverse=True, return_counts=True)
-    num_unique = len(counts)
-    cell_centroids = np.zeros((num_unique, 3), dtype=np.float32)
-    np.add.at(cell_centroids, inv, verts)
-    cell_centroids /= counts[:, None]
-    new_verts = cell_centroids[inv].reshape(-1, 3, 3)
-    
-    v0, v1, v2 = new_verts[:, 0], new_verts[:, 1], new_verts[:, 2]
-    d01 = np.sum((v0 - v1)**2, axis=1)
-    d12 = np.sum((v1 - v2)**2, axis=1)
-    d20 = np.sum((v2 - v0)**2, axis=1)
-    cross = np.cross(v1 - v0, v2 - v0)
-    area2 = np.sum(cross**2, axis=1)
-    
-    valid = (d01 > 1e-8) & (d12 > 1e-8) & (d20 > 1e-8) & (area2 > 1e-10)
-    filtered_tris = new_verts[valid]
-    face_cell_ids = inv.reshape(-1, 3)[valid]
-    sorted_ids = np.sort(face_cell_ids, axis=1)
-    _, unique_faces = np.unique(sorted_ids, axis=0, return_index=True)
-    return filtered_tris[unique_faces]
-
-
-def decimate_mesh_to_target(triangles, target_count, tol=0.15, max_iter=7):
-    """
-    Adaptive spatial decimation that converges onto a desired target triangle count.
-    Preserves continuous closed hull topology without creating swiss-cheese voids.
-    """
-    tris = np.asarray(triangles, dtype=np.float32)
-    n_orig = len(tris)
-    if n_orig <= target_count or target_count <= 0:
-        return tris
-        
-    all_v = tris.reshape(-1, 3)
-    span = np.max(all_v, axis=0) - np.min(all_v, axis=0)
-    diag = float(np.linalg.norm(span))
-    if diag < 1e-4:
-        return tris
-        
-    low_cell = 0.002 * diag
-    high_cell = 0.35 * diag
-    
-    best_res = tris
-    best_diff = abs(len(best_res) - target_count)
-    
-    for _ in range(max_iter):
-        mid_cell = (low_cell + high_cell) / 2.0
-        res = simplify_mesh_grid(tris, mid_cell)
-        c = len(res)
-        diff = abs(c - target_count)
-        if diff < best_diff:
-            best_diff = diff
-            best_res = res
-        if abs(c - target_count) / target_count <= tol:
-            return res
-        if c > target_count:
-            low_cell = mid_cell
-        else:
-            high_cell = mid_cell
-            
-    return best_res
-
-def parse_3d_model_file(filepath, scale_multiplier=None, align_vehicle=None, full_resolution=False, max_display_tris=2000):
-    """
-    Parses a 3D CAD mesh file (.stl or .obj) with automatic vehicle alignment and real-world 1:1 scaling.
-    Returns:
-        norm_tris: list of np.ndarray of shape (3, 3) representing normalized triangles (in meters)
-        bounds: dict with width_mm, height_mm, thick_mm, raw_spans, tri_count, etc.
-    """
-    import struct
-    if not os.path.exists(filepath):
-        # Check alternate relative directory locations
-        for d in [
-            os.path.dirname(__file__),
-            os.path.join(os.path.dirname(__file__), "presets"),
-            os.path.join(os.path.dirname(__file__), "presets", "armor"),
-            os.path.join(os.path.dirname(__file__), "models"),
-            os.path.join(os.path.dirname(__file__), "..", "models"),
-            os.path.join("aps_simulator", "presets"),
-            os.path.join("aps_simulator", "models"),
-            "models"
-        ]:
-            cand = os.path.join(d, os.path.basename(filepath))
-            if os.path.exists(cand):
-                filepath = cand
-                break
-
-    triangles = []
-    ext = os.path.splitext(filepath)[1].lower()
-    fname = os.path.basename(filepath).lower()
-
-    # Auto-detect vehicle scale & alignment
-    is_jagdpanther = "jagdpanther" in fname
-    is_is3_turret = ("is-3_turret" in fname) or ("is3_turret" in fname)
-    if scale_multiplier is None:
-        if is_jagdpanther:
-            scale_multiplier = 52.0  # Calibrated 1:52 3D-print scale to 1:1 military scale (3.27m width, 2.72m height)
-        elif is_is3_turret:
-            scale_multiplier = 29.0  # Scales 29.32u IS-3 STL turret cleanly to 850mm wide x 1000mm long x 275mm tall
-        else:
-            scale_multiplier = 1.0
-
-    if align_vehicle is None:
-        align_vehicle = is_jagdpanther or is_is3_turret
-
-    if ext == ".stl":
-        is_binary = False
-        file_size = os.path.getsize(filepath)
-        with open(filepath, "rb") as f:
-            header = f.read(80)
-            if file_size >= 84:
-                num_tris = struct.unpack("<I", f.read(4))[0]
-                expected_size = 84 + num_tris * 50
-                if file_size == expected_size:
-                    is_binary = True
-
-        if is_binary:
-            with open(filepath, "rb") as f:
-                f.seek(84)
-                data = np.frombuffer(f.read(), dtype=np.dtype([
-                    ("normal", "<f4", 3),
-                    ("v0", "<f4", 3),
-                    ("v1", "<f4", 3),
-                    ("v2", "<f4", 3),
-                    ("attr", "<u2")
-                ]))
-            v0_raw = data["v0"].astype(np.float32)
-            v1_raw = data["v1"].astype(np.float32)
-            v2_raw = data["v2"].astype(np.float32)
-
-            if is_is3_turret and align_vehicle:
-                # IS-3_Turret_Update_2.stl alignment:
-                # Raw STL: +Y = forward (mantlet -> gun barrel), +Z = up (roof), X = lateral width (center ~42.66)
-                # Filter out bottom 3D-print peg (Z < 5.0), stray antenna vertex (Z > 16.0), and long gun barrel (Y > 23.5)
-                c_raw = (v0_raw + v1_raw + v2_raw) / 3.0
-                keep = (c_raw[:, 1] <= 23.5) & (c_raw[:, 2] >= 5.0) & (c_raw[:, 2] <= 16.0)
-                v0_raw = v0_raw[keep]
-                v1_raw = v1_raw[keep]
-                v2_raw = v2_raw[keep]
-                sf = scale_multiplier / 1000.0
-                # Map to simulator: -X = forward, +Y = up (base ring at 0), Z = centered lateral
-                # Negating Y_raw flips handedness, so swap v1 <-> v2 to preserve outward normals!
-                v0 = np.column_stack([-(v0_raw[:, 1] - 5.5) * sf, (v0_raw[:, 2] - 5.15) * sf, (v0_raw[:, 0] - 42.66) * sf])
-                v1 = np.column_stack([-(v2_raw[:, 1] - 5.5) * sf, (v2_raw[:, 2] - 5.15) * sf, (v2_raw[:, 0] - 42.66) * sf])
-                v2 = np.column_stack([-(v1_raw[:, 1] - 5.5) * sf, (v1_raw[:, 2] - 5.15) * sf, (v1_raw[:, 0] - 42.66) * sf])
-            elif align_vehicle:
-                # Vehicle CAD alignment:
-                # In standard 3D-print STL: X = lateral [-32, 32], Y = longitudinal [-111.5 gun tip, 70 rear], Z = vertical [-0.5 belly, 52 roof]
-                # In Simulator: X = longitudinal (front faces -X, rear at +X), Y = vertical (ground at 0), Z = lateral (centered)
-                min_z = float(np.min([v0_raw[:, 2].min(), v1_raw[:, 2].min(), v2_raw[:, 2].min()]))
-                y_nose = -50.0 if is_jagdpanther else float(np.min([v0_raw[:, 1].min(), v1_raw[:, 1].min(), v2_raw[:, 1].min()]))
-
-                v0 = np.column_stack([(v0_raw[:, 1] - y_nose) * scale_multiplier / 1000.0, (v0_raw[:, 2] - min_z) * scale_multiplier / 1000.0, v0_raw[:, 0] * scale_multiplier / 1000.0])
-                v1 = np.column_stack([(v1_raw[:, 1] - y_nose) * scale_multiplier / 1000.0, (v1_raw[:, 2] - min_z) * scale_multiplier / 1000.0, v1_raw[:, 0] * scale_multiplier / 1000.0])
-                v2 = np.column_stack([(v2_raw[:, 1] - y_nose) * scale_multiplier / 1000.0, (v2_raw[:, 2] - min_z) * scale_multiplier / 1000.0, v2_raw[:, 0] * scale_multiplier / 1000.0])
-            else:
-                scale_fac = scale_multiplier if scale_multiplier != 1.0 else (1000.0 if np.max(v0_raw.max(axis=0) - v0_raw.min(axis=0)) < 5.0 else 1.0)
-                v0 = v0_raw * scale_fac / 1000.0
-                v1 = v1_raw * scale_fac / 1000.0
-                v2 = v2_raw * scale_fac / 1000.0
-
-            all_verts = np.vstack([v0, v1, v2])
-            min_pt_mm = np.min(all_verts, axis=0) * 1000.0
-            max_pt_mm = np.max(all_verts, axis=0) * 1000.0
-            spans_mm = max_pt_mm - min_pt_mm
-
-            full_tris = [np.array([v0[i], v1[i], v2[i]], dtype=np.float32) for i in range(len(v0))]
-            if len(full_tris) > max_display_tris:
-                display_tris = decimate_mesh_to_target(full_tris, target_count=max_display_tris)
-            else:
-                display_tris = full_tris
-
-            bounds = {
-                "thick_mm": round(float(spans_mm[1] if not is_jagdpanther else 80.0), 1),
-                "height_mm": round(float(spans_mm[1]), 1),
-                "width_mm": round(float(spans_mm[2]), 1),
-                "length_mm": round(float(spans_mm[0]), 1),
-                "raw_spans": spans_mm.tolist() if hasattr(spans_mm, "tolist") else spans_mm,
-                "tri_count": len(full_tris),
-                "display_tri_count": len(display_tris)
-            }
-            if full_resolution:
-                return full_tris, bounds
-            return display_tris, bounds
-        else:
-            with open(filepath, "r", errors="ignore") as f:
-                cur_tri = []
-                for line in f:
-                    line = line.strip()
-                    if line.startswith("vertex"):
-                        parts = line.split()
-                        cur_tri.append([float(parts[1]), float(parts[2]), float(parts[3])])
-                        if len(cur_tri) == 3:
-                            triangles.append(np.array(cur_tri, dtype=np.float32))
-                            cur_tri = []
-    elif ext == ".obj":
-        verts = []
-        with open(filepath, "r", errors="ignore") as f:
-            for line in f:
-                line = line.strip()
-                if line.startswith("v "):
-                    parts = line.split()
-                    verts.append([float(parts[1]), float(parts[2]), float(parts[3])])
-                elif line.startswith("f "):
-                    parts = line.split()[1:]
-                    f_indices = []
-                    for p in parts:
-                        v_idx = int(p.split("/")[0])
-                        idx = v_idx - 1 if v_idx > 0 else len(verts) + v_idx
-                        f_indices.append(idx)
-                    for k in range(1, len(f_indices) - 1):
-                        i0, i1, i2 = f_indices[0], f_indices[k], f_indices[k + 1]
-                        if i0 < len(verts) and i1 < len(verts) and i2 < len(verts):
-                            triangles.append(np.array([verts[i0], verts[i1], verts[i2]], dtype=np.float32))
-
-    if triangles is None or len(triangles) == 0:
-        raise ValueError("No valid 3D polygon triangles found in file.")
-
-    all_verts = np.vstack(triangles)
-    min_pt = np.min(all_verts, axis=0)
-    max_pt = np.max(all_verts, axis=0)
-    spans = max_pt - min_pt
-
-    scale_fac = scale_multiplier if (scale_multiplier is not None and scale_multiplier != 1.0) else (1000.0 if np.max(spans) < 5.0 else 1.0)
-    spans_mm = spans * scale_fac
-    min_pt_mm = min_pt * scale_fac
-    max_pt_mm = max_pt * scale_fac
-    center_mm = (min_pt_mm + max_pt_mm) / 2.0
-
-    full_tris = [(t * scale_fac - center_mm) / 1000.0 for t in triangles]
-    if len(full_tris) > max_display_tris:
-        display_tris = decimate_mesh_to_target(full_tris, target_count=max_display_tris)
-    else:
-        display_tris = full_tris
-
-    dim_order = np.argsort(spans_mm)
-    thick_mm = max(5.0, float(spans_mm[dim_order[0]]))
-    width_mm = max(10.0, float(spans_mm[dim_order[1]]))
-    height_mm = max(10.0, float(spans_mm[dim_order[2]]))
-
-    bounds = {
-        "thick_mm": round(thick_mm, 1),
-        "height_mm": round(height_mm, 1),
-        "width_mm": round(width_mm, 1),
-        "raw_spans": spans_mm,
-        "tri_count": len(full_tris),
-        "display_tri_count": len(display_tris)
-    }
-    if full_resolution:
-        return full_tris, bounds
-    return display_tris, bounds
 
 
 def generate_3d_shell_mesh(pr, is_selected, cutaway_active, rot_cam, project_3d):
@@ -3031,97 +2770,8 @@ class ArmorBuilder3DApp:
         self.refresh_ui()
 
     def add_plate_preset(self, preset_key: str):
-        """Adds a ready-made ERA / NERA / Composite armor plate, automatically placed in front of the selected plate."""
-        presets = {
-            "era_k5": {
-                "name": "ERA Kontakt-5 Heavy",
-                "height": 360.0, "width": 360.0, "pitch": -45.0,
-                "layers": [
-                    {"material": "MAT_RHA", "thickness": 15.0},
-                    {"material": "MAT_EXPLOSIVE", "thickness": 22.0},
-                    {"material": "MAT_RHA", "thickness": 10.0},
-                ],
-            },
-            "era_k1": {
-                "name": "ERA Kontakt-1 Light",
-                "height": 300.0, "width": 300.0, "pitch": -50.0,
-                "layers": [
-                    {"material": "MAT_RHA", "thickness": 6.0},
-                    {"material": "MAT_EXPLOSIVE", "thickness": 16.0},
-                    {"material": "MAT_RHA", "thickness": 6.0},
-                ],
-            },
-            "nera": {
-                "name": "NERA Elastomer Sandwich",
-                "height": 420.0, "width": 400.0, "pitch": -45.0,
-                "layers": [
-                    {"material": "MAT_RHA", "thickness": 12.0},
-                    {"material": "MAT_RUBBER", "thickness": 24.0},
-                    {"material": "MAT_RHA", "thickness": 12.0},
-                ],
-            },
-            "ceramic": {
-                "name": "SiC Ceramic Composite",
-                "height": 460.0, "width": 420.0, "pitch": -30.0,
-                "layers": [
-                    {"material": "MAT_RHA", "thickness": 15.0},
-                    {"material": "MAT_CERAMIC", "thickness": 45.0},
-                    {"material": "MAT_RHA", "thickness": 35.0},
-                ],
-            },
-            "screen_bdd": {
-                "name": "BDD Composite Screen (T-55AM)",
-                "height": 340.0, "width": 340.0, "pitch": -60.0, "gap_mm": 25.0,
-                "layers": [
-                    {"material": "MAT_FHA", "thickness": 15.0},
-                    {"material": "MAT_RUBBER", "thickness": 30.0},
-                    {"material": "MAT_RHA", "thickness": 10.0},
-                    {"material": "MAT_RUBBER", "thickness": 30.0},
-                    {"material": "MAT_RHA", "thickness": 15.0},
-                ],
-            },
-            "screen_chobham": {
-                "name": "Chobham Composite Screen",
-                "height": 340.0, "width": 340.0, "pitch": -45.0, "gap_mm": 25.0,
-                "layers": [
-                    {"material": "MAT_RHA", "thickness": 15.0},
-                    {"material": "MAT_CERAMIC", "thickness": 35.0},
-                    {"material": "MAT_RUBBER", "thickness": 20.0},
-                    {"material": "MAT_TITANIUM", "thickness": 20.0},
-                    {"material": "MAT_KEVLAR", "thickness": 15.0},
-                ],
-            },
-            "screen_mexas": {
-                "name": "MEXAS Light Ceramic Screen",
-                "height": 320.0, "width": 320.0, "pitch": -45.0, "gap_mm": 20.0,
-                "layers": [
-                    {"material": "MAT_FHA", "thickness": 8.0},
-                    {"material": "MAT_CERAMIC", "thickness": 25.0},
-                    {"material": "MAT_KEVLAR", "thickness": 15.0},
-                    {"material": "MAT_AL", "thickness": 10.0},
-                ],
-            },
-            "era_damped": {
-                "name": "Light Damped ERA (Al-Foam Safe)",
-                "height": 320.0, "width": 320.0, "pitch": -60.0, "gap_mm": 45.0,
-                "layers": [
-                    {"material": "MAT_RHA", "thickness": 6.0},
-                    {"material": "MAT_EXPLOSIVE", "thickness": 12.0},
-                    {"material": "MAT_AL", "thickness": 6.0},
-                    {"material": "MAT_AL_FOAM", "thickness": 25.0},
-                ],
-            },
-            "concrete_wall": {
-                "name": "Reinforced Concrete Wall (150mm)",
-                "height": 500.0, "width": 500.0, "pitch": 0.0, "gap_mm": 25.0,
-                "layers": [{"material": "MAT_CONCRETE", "thickness": 150.0}],
-            },
-            "gold_block": {
-                "name": "Solid 24k Gold Block (80mm)",
-                "height": 360.0, "width": 360.0, "pitch": 0.0, "gap_mm": 25.0,
-                "layers": [{"material": "MAT_GOLD", "thickness": 80.0}],
-            },
-        }
+        """Adds a ready-made ERA / NERA / Composite armor plate (loaded from presets/plates/*.json),
+        automatically placed in front of the selected plate matching its slope when enabled."""
         if preset_key == "sandbag":
             sb_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "presets", "sandbag_pillow.stl")
             x_pos, y_pos, z_pos = 0.0, 0.0, 0.0
@@ -3264,104 +2914,56 @@ class ArmorBuilder3DApp:
             self.selected_plate_idx = 0
             self.refresh_ui()
             return
-        if preset_key == "bulletproof_glass":
-            # V9.5.0 Laminated Bulletproof Windshield (Glass + Rubber + Glass + Rubber + Glass = 62mm)
-            x_pos, y_pos, z_pos = 0.0, 0.0, 0.0
-            plates = self.config.get("plates", [])
-            if 0 <= self.selected_plate_idx < len(plates):
-                ref = plates[self.selected_plate_idx]
-                ref_thick = sum(float(l.get("thickness", 50.0)) for l in ref.get("layers", []))
-                x_pos = round(float(ref.get("x", 0.0)) - 0.5 * (ref_thick + 62.0) - 20.0, 1)
-                y_pos = round(float(ref.get("y", 0.0)), 1)
-                z_pos = round(float(ref.get("z", 0.0)), 1)
-            bp_glass = {
-                "name": "Laminated Bulletproof Glass (62mm)",
-                "type": "box",
-                "x": x_pos, "y": y_pos, "z": z_pos,
-                "pitch": 0.0, "yaw": 0.0, "roll": 0.0,
-                "height": 340.0, "width": 340.0,
-                "layers": [
-                    {"material": "MAT_GLASS", "thickness": 18.0},
-                    {"material": "MAT_RUBBER", "thickness": 4.0},
-                    {"material": "MAT_GLASS", "thickness": 18.0},
-                    {"material": "MAT_RUBBER", "thickness": 4.0},
-                    {"material": "MAT_GLASS", "thickness": 18.0},
-                ],
-                "is_fixed": False, "anchor_mode": "free",
-            }
-            self.config.setdefault("plates", []).append(bp_glass)
-            self.selected_plate_idx = len(self.config["plates"]) - 1
-            self.refresh_ui()
-            return
-        if preset_key == "oak_timber":
-            x_pos, y_pos, z_pos = 0.0, 0.0, 0.0
-            plates = self.config.get("plates", [])
-            if 0 <= self.selected_plate_idx < len(plates):
-                ref = plates[self.selected_plate_idx]
-                ref_thick = sum(float(l.get("thickness", 50.0)) for l in ref.get("layers", []))
-                x_pos = round(float(ref.get("x", 0.0)) - 0.5 * (ref_thick + 120.0) - 15.0, 1)
-            oak_blk = {
-                "name": "Oak Hardwood Timber Wall (120mm)",
-                "type": "box",
-                "x": x_pos, "y": y_pos, "z": z_pos,
-                "pitch": 0.0, "yaw": 0.0, "roll": 0.0,
-                "height": 360.0, "width": 360.0,
-                "layers": [{"material": "MAT_WOOD", "thickness": 120.0}],
-                "is_fixed": False, "anchor_mode": "free",
-            }
-            self.config.setdefault("plates", []).append(oak_blk)
-            self.selected_plate_idx = len(self.config["plates"]) - 1
-            self.refresh_ui()
-            return
-        if preset_key == "ice_wall":
-            x_pos, y_pos, z_pos = 0.0, 0.0, 0.0
-            plates = self.config.get("plates", [])
-            if 0 <= self.selected_plate_idx < len(plates):
-                ref = plates[self.selected_plate_idx]
-                ref_thick = sum(float(l.get("thickness", 50.0)) for l in ref.get("layers", []))
-                x_pos = round(float(ref.get("x", 0.0)) - 0.5 * (ref_thick + 150.0) - 15.0, 1)
-            ice_blk = {
-                "name": "Crystalline Ice Block (150mm, -15°C)",
-                "type": "box",
-                "x": x_pos, "y": y_pos, "z": z_pos,
-                "pitch": 0.0, "yaw": 0.0, "roll": 0.0,
-                "height": 360.0, "width": 360.0,
-                "layers": [{"material": "MAT_ICE", "thickness": 150.0}],
-                "is_fixed": False, "anchor_mode": "free",
-            }
-            self.config.setdefault("plates", []).append(ice_blk)
-            self.selected_plate_idx = len(self.config["plates"]) - 1
-            self.refresh_ui()
-            return
-        spec = presets.get(preset_key, presets["era_k5"])
+
+        # Standard plate & special target presets loaded from presets/plates/*.json (keeps smart ERA slope-matching!)
+        plates_preset_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "presets", "plates")
+        spec_path = os.path.join(plates_preset_dir, f"{preset_key}.json")
+        if not os.path.exists(spec_path):
+            fallback_path = os.path.join(plates_preset_dir, "era_k5.json")
+            if not os.path.exists(fallback_path):
+                messagebox.showerror("Preset Missing", f"Plate preset not found:\n{spec_path}")
+                return
+            spec_path = fallback_path
+        with open(spec_path, "r", encoding="utf-8") as fp:
+            spec = json.load(fp)
+
         new_thick = sum(float(l["thickness"]) for l in spec["layers"])
         gap_mm = float(spec.get("gap_mm", 20.0))
+        match_slope = bool(spec.get("match_slope", True))
+        clamp_to_ref = bool(spec.get("clamp_to_ref", preset_key in ("era_k5", "era_k1", "era_damped", "screen_bdd", "screen_chobham", "screen_mexas")))
+        is_fixed = bool(spec.get("is_fixed", True))
+        anchor_mode = str(spec.get("anchor_mode", "both_edges" if is_fixed else "free"))
 
-        # Smart placement: if a plate is currently selected, mount the new plate in front of it matching its slope
-        x_pos, y_pos, z_pos = 20.0, 0.0, 0.0
-        pitch, yaw, roll = spec["pitch"], 0.0, 0.0
-        height, width = spec["height"], spec["width"]
+        # Smart placement: if a plate is currently selected, mount the new plate in front of it
+        x_pos, y_pos, z_pos = (20.0, 0.0, 0.0) if match_slope else (0.0, 0.0, 0.0)
+        pitch, yaw, roll = float(spec.get("pitch", 0.0)), 0.0, 0.0
+        height, width = float(spec.get("height", 360.0)), float(spec.get("width", 360.0))
 
         plates = self.config.get("plates", [])
         if 0 <= self.selected_plate_idx < len(plates):
             ref = plates[self.selected_plate_idx]
             ref_thick = sum(float(l.get("thickness", 50.0)) for l in ref.get("layers", []))
-            pitch = float(ref.get("pitch", spec["pitch"]))
-            yaw = float(ref.get("yaw", 0.0))
-            roll = float(ref.get("roll", 0.0))
-            # Offset backward along the exact 3D plate normal (toward -X incoming projectile) with standoff gap
-            R_ref = rotation_matrix_3d(pitch, yaw, roll)
-            offset_mm = 0.5 * (ref_thick + new_thick) + gap_mm
-            delta_w = R_ref @ np.array([-offset_mm, 0.0, 0.0], dtype=np.float32)
-            x_pos = round(float(ref.get("x", 80.0)) + float(delta_w[0]), 1)
-            y_pos = round(float(ref.get("y", 0.0)) + float(delta_w[1]), 1)
-            z_pos = round(float(ref.get("z", 0.0)) + float(delta_w[2]), 1)
-            if preset_key in ("era_k5", "era_k1", "era_damped", "screen_bdd", "screen_chobham", "screen_mexas"):
-                height = min(float(ref.get("height", 500.0)), spec["height"])
-                width = min(float(ref.get("width", 450.0)), spec["width"])
+            if match_slope:
+                pitch = float(ref.get("pitch", spec.get("pitch", 0.0)))
+                yaw = float(ref.get("yaw", 0.0))
+                roll = float(ref.get("roll", 0.0))
+                # Offset backward along the exact 3D plate normal (toward -X incoming projectile) with standoff gap
+                R_ref = rotation_matrix_3d(pitch, yaw, roll)
+                offset_mm = 0.5 * (ref_thick + new_thick) + gap_mm
+                delta_w = R_ref @ np.array([-offset_mm, 0.0, 0.0], dtype=np.float32)
+                x_pos = round(float(ref.get("x", 80.0)) + float(delta_w[0]), 1)
+                y_pos = round(float(ref.get("y", 0.0)) + float(delta_w[1]), 1)
+                z_pos = round(float(ref.get("z", 0.0)) + float(delta_w[2]), 1)
+                if clamp_to_ref:
+                    height = min(float(ref.get("height", 500.0)), float(spec.get("height", 360.0)))
+                    width = min(float(ref.get("width", 450.0)), float(spec.get("width", 360.0)))
+                else:
+                    height = float(ref.get("height", spec.get("height", 360.0)))
+                    width = float(ref.get("width", spec.get("width", 360.0)))
             else:
-                height = float(ref.get("height", spec["height"]))
-                width = float(ref.get("width", spec["width"]))
+                x_pos = round(float(ref.get("x", 0.0)) - 0.5 * (ref_thick + new_thick) - gap_mm, 1)
+                y_pos = round(float(ref.get("y", 0.0)), 1)
+                z_pos = round(float(ref.get("z", 0.0)), 1)
 
         new_p = {
             "name": spec["name"],
@@ -3370,9 +2972,9 @@ class ArmorBuilder3DApp:
             "pitch": pitch, "yaw": yaw, "roll": roll,
             "height": height, "width": width,
             "layers": [dict(l) for l in spec["layers"]],
-            "is_fixed": True, "anchor_mode": "both_edges"
+            "is_fixed": is_fixed, "anchor_mode": anchor_mode,
         }
-        self.config["plates"].append(new_p)
+        self.config.setdefault("plates", []).append(new_p)
         self.selected_plate_idx = len(self.config["plates"]) - 1
         self.refresh_ui()
 
@@ -4175,13 +3777,11 @@ class ArmorBuilder3DApp:
         ent_q = tk.Entry(bar, textvariable=var_q, bg="#1E293B", fg="#E2E8F0", insertbackground="#00E5FF", relief="solid", bd=1)
         ent_q.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(0, 8))
 
-        # Dynamic read from simulation_config.json + presets/ammunition/*.json + V9.5.0 Expanded Arsenal
-        from material_models_3d import load_simulation_config
-        cfg = load_simulation_config()
-        ammo_presets = dict(cfg.get("ammunition_presets", {}))
+        # Single source of truth: load all ammunition presets directly from presets/ammunition/*.json
+        ammo_presets = {}
         ammo_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'presets', 'ammunition')
         if os.path.exists(ammo_dir):
-            for f in glob.glob(os.path.join(ammo_dir, '*.json')):
+            for f in sorted(glob.glob(os.path.join(ammo_dir, '*.json'))):
                 try:
                     with open(f, 'r', encoding='utf-8') as fp:
                         data = json.load(fp)
@@ -4189,34 +3789,6 @@ class ArmorBuilder3DApp:
                     ammo_presets[p_id] = data
                 except Exception:
                     pass
-
-        # V9.5.0 Built-in Expanded Tank & Heavy MG Arsenal (merged without overwriting custom files)
-        builtin_extra = {
-            "50bmg_m2_ball_fmj": {"name": ".50 BMG M2 Ball (Copper FMJ + Lead)", "type": "FMJ", "calibre": 12.7, "length_mm": 58.0, "speed": 890.0, "core_material": "MAT_LEAD", "platform": "12.7mm — M2 Browning Heavy MG"},
-            "50bmg_jhp_expanding": {"name": ".50 BMG JHP (Hollow-Point Expanding)", "type": "JHP", "calibre": 12.7, "length_mm": 54.0, "speed": 870.0, "core_material": "MAT_LEAD", "platform": "12.7mm — M2 Browning Heavy MG"},
-            "50bmg_m2_ap": {"name": ".50 BMG M2 AP (FMJ + Hardened Steel)", "type": "FMJ", "calibre": 12.7, "length_mm": 58.0, "speed": 885.0, "core_material": "MAT_PROJECTILE_STEEL", "platform": "12.7mm — M2 Browning Heavy MG"},
-            "14_5mm_b32_api": {"name": "14.5mm B-32 API (FMJ + Steel Core)", "type": "FMJ", "calibre": 14.5, "length_mm": 66.0, "speed": 1000.0, "core_material": "MAT_PROJECTILE_STEEL", "platform": "14.5mm — KPV Heavy MG (BTR-80 / PTRS)"},
-            "20mm_m53_api": {"name": "20mm M53 AP-I (Autocannon)", "type": "AP", "calibre": 20.0, "length_mm": 78.0, "speed": 1030.0, "core_material": "MAT_PROJECTILE_STEEL", "platform": "20mm — M61 Vulcan / 2cm KwK 38"},
-            "20mm_jhp_demo": {"name": "20mm Copper-Jacketed Hollow-Point (Lead)", "type": "JHP", "calibre": 20.0, "length_mm": 76.0, "speed": 920.0, "core_material": "MAT_LEAD", "platform": "20mm — M61 Vulcan / 2cm KwK 38"},
-            "37mm_pzgr39_aphe": {"name": "37mm PzGr 39 APHE", "type": "APHE", "calibre": 37.0, "length_mm": 99.0, "speed": 745.0, "he_filler_g": 13.0, "he_type": "TNT", "fuze_delay": 0.0004, "platform": "37mm — 3.7cm KwK 36 (Pz.III E / Pak 36)"},
-            "50mm_pzgr39_apcbc": {"name": "50mm PzGr 39 APCBC-HE", "type": "APHECBC", "calibre": 50.0, "length_mm": 165.0, "speed": 835.0, "he_filler_g": 18.0, "he_type": "FP02", "fuze_delay": 0.0003, "platform": "50mm — 5cm KwK 39 L/60 (Pz.III L/M)"},
-            "75mm_m61_apcbc": {"name": "75mm M61 APCBC-HE", "type": "APHECBC", "calibre": 75.0, "length_mm": 265.0, "speed": 619.0, "he_filler_g": 65.0, "he_type": "EXPLOSIVE_D", "fuze_delay": 0.0004, "platform": "75mm — M3 L/40 (M4 Sherman)"},
-            "75mm_pzgr39_kwk42": {"name": "75mm PzGr 39/42 APCBC-HE", "type": "APHECBC", "calibre": 75.0, "length_mm": 270.0, "speed": 935.0, "he_filler_g": 18.0, "he_type": "FP02", "fuze_delay": 0.0003, "platform": "75mm — 7.5cm KwK 42 L/70 (Panther)"},
-            "85mm_br365a_aphe": {"name": "85mm BR-365A APHEBC", "type": "APHE", "calibre": 85.0, "length_mm": 285.0, "speed": 792.0, "he_filler_g": 164.0, "he_type": "TNT", "fuze_delay": 0.0004, "platform": "85mm — ZiS-S-53 / D-5T (T-34-85)"},
-            "88mm_pzgr39_kwk36": {"name": "88mm PzGr 39 APCBC-HE (KwK 36)", "type": "APHECBC", "calibre": 88.0, "length_mm": 310.0, "speed": 773.0, "he_filler_g": 59.0, "he_type": "FP02", "fuze_delay": 0.0003, "platform": "88mm — 8.8cm KwK 36 L/56 (Tiger I)"},
-            "90mm_m82_apcbc": {"name": "90mm M82 APCBC-HE", "type": "APHECBC", "calibre": 90.0, "length_mm": 325.0, "speed": 853.0, "he_filler_g": 140.0, "he_type": "EXPLOSIVE_D", "fuze_delay": 0.0004, "platform": "90mm — M3 / T15E1 (M26 Pershing / Super Pershing)"},
-            "90mm_t33_ap": {"name": "90mm T33 AP-T (High-Velocity)", "type": "AP", "calibre": 90.0, "length_mm": 320.0, "speed": 975.0, "platform": "90mm — M3 / T15E1 (M26 Pershing / Super Pershing)"},
-            "100mm_br412d_apcbc": {"name": "100mm BR-412D APCBC-HE", "type": "APHECBC", "calibre": 100.0, "length_mm": 360.0, "speed": 887.0, "he_filler_g": 61.0, "he_type": "A_IX_2", "fuze_delay": 0.0004, "platform": "100mm — D-10T (T-54 / T-55 / SU-100)"},
-            "105mm_m735_apfsds": {"name": "105mm M735 APFSDS (WHA)", "type": "APFSDS", "calibre": 105.0, "speed": 1501.0, "core_material": "MAT_TUNGSTEN", "platform": "105mm — Royal Ordnance L7 / M68 (Centurion / Leopard 1 / M60)"},
-            "120mm_m829a3_apfsds": {"name": "120mm M829A3 APFSDS (DU)", "type": "APFSDS", "calibre": 120.0, "speed": 1555.0, "core_material": "MAT_DU", "platform": "120mm — Rh120 L/44-L/55 & M256 (Leopard 2A6 / M1A2 Abrams)"},
-            "122mm_br471d_apcbc": {"name": "122mm BR-471D APCBC-HE", "type": "APHECBC", "calibre": 122.0, "length_mm": 435.0, "speed": 795.0, "he_filler_g": 156.0, "he_type": "A_IX_2", "fuze_delay": 0.0004, "platform": "122mm — D-25T (IS-2 / IS-3)"},
-            "125mm_3bm60_svinets": {"name": "125mm 3BM60 Svinets-2 APFSDS (WHA)", "type": "APFSDS", "calibre": 125.0, "speed": 1660.0, "core_material": "MAT_TUNGSTEN", "platform": "125mm — 2A46M (T-72B3 / T-80U / T-90M)"},
-            "128mm_pzgr43_apcbc": {"name": "128mm PzGr 43 APCBC-HE", "type": "APHECBC", "calibre": 128.0, "length_mm": 460.0, "speed": 920.0, "he_filler_g": 550.0, "he_type": "FP02", "fuze_delay": 0.0004, "platform": "128mm — 12.8cm PaK 44 L/55 (Jagdtiger / Maus)"},
-            "152mm_br540b_aphe": {"name": "152mm BR-540B APHEBC", "type": "APHE", "calibre": 152.0, "length_mm": 510.0, "speed": 600.0, "he_filler_g": 660.0, "he_type": "TNT", "fuze_delay": 0.0005, "platform": "152mm — ML-20S / M-10T (ISU-152 / KV-2)"},
-        }
-        for k_b, v_b in builtin_extra.items():
-            if k_b not in ammo_presets:
-                ammo_presets[k_b] = v_b
 
         def _classify_gun_group(p_info):
             if p_info.get("platform"):

@@ -44,7 +44,10 @@ from material_models_3d import (
     LINER_CONE, HESH_PLASTIC_HE, SUBCALIBRE_CORE, SACRIFICIAL_JACKET, THIN_WINDSCREEN
 )
 
-__version__ = "9.0.1"
+from version import APP_VERSION
+
+__version__ = APP_VERSION
+__module_version__ = "9.7.0"
 
 
 # Probe NVIDIA GPU hardware name via nvidia-smi

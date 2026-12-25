@@ -1,0 +1,12 @@
+{
+  "preset_type": "ammunition",
+  "version": "9.8.0",
+  "id": "50bmg_m2_ball_fmj",
+  "name": ".50 BMG M2 Ball (Copper FMJ + Lead)",
+  "type": "FMJ",
+  "calibre": 12.7,
+  "length_mm": 58.0,
+  "speed": 890.0,
+  "core_material": "MAT_LEAD",
+  "platform": "12.7mm — M2 Browning Heavy MG"
+}

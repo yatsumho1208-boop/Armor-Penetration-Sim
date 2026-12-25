@@ -1,0 +1,12 @@
+{
+  "preset_type": "ammunition",
+  "version": "9.8.0",
+  "id": "50bmg_m2_ap",
+  "name": ".50 BMG M2 AP (FMJ + Hardened Steel)",
+  "type": "FMJ",
+  "calibre": 12.7,
+  "length_mm": 58.0,
+  "speed": 885.0,
+  "core_material": "MAT_PROJECTILE_STEEL",
+  "platform": "12.7mm — M2 Browning Heavy MG"
+}

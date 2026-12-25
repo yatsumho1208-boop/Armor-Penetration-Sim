@@ -1,0 +1,36 @@
+{
+  "preset_type": "plate",
+  "version": "9.8.0",
+  "id": "screen_chobham",
+  "name": "Chobham Composite Screen",
+  "height": 340.0,
+  "width": 340.0,
+  "pitch": -45.0,
+  "gap_mm": 25.0,
+  "match_slope": true,
+  "clamp_to_ref": true,
+  "is_fixed": true,
+  "anchor_mode": "both_edges",
+  "layers": [
+    {
+      "material": "MAT_RHA",
+      "thickness": 15.0
+    },
+    {
+      "material": "MAT_CERAMIC",
+      "thickness": 35.0
+    },
+    {
+      "material": "MAT_RUBBER",
+      "thickness": 20.0
+    },
+    {
+      "material": "MAT_TITANIUM",
+      "thickness": 20.0
+    },
+    {
+      "material": "MAT_KEVLAR",
+      "thickness": 15.0
+    }
+  ]
+}

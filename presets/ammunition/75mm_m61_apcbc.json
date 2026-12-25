@@ -1,0 +1,14 @@
+{
+  "preset_type": "ammunition",
+  "version": "9.8.0",
+  "id": "75mm_m61_apcbc",
+  "name": "75mm M61 APCBC-HE",
+  "type": "APHECBC",
+  "calibre": 75.0,
+  "length_mm": 265.0,
+  "speed": 619.0,
+  "he_filler_g": 65.0,
+  "he_type": "EXPLOSIVE_D",
+  "fuze_delay": 0.0004,
+  "platform": "75mm — M3 L/40 (M4 Sherman)"
+}

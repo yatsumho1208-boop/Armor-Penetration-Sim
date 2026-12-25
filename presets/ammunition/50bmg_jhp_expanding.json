@@ -1,0 +1,12 @@
+{
+  "preset_type": "ammunition",
+  "version": "9.8.0",
+  "id": "50bmg_jhp_expanding",
+  "name": ".50 BMG JHP (Hollow-Point Expanding)",
+  "type": "JHP",
+  "calibre": 12.7,
+  "length_mm": 54.0,
+  "speed": 870.0,
+  "core_material": "MAT_LEAD",
+  "platform": "12.7mm — M2 Browning Heavy MG"
+}

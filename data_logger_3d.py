@@ -13,7 +13,10 @@ import threading
 import zipfile
 import numpy as np
 
-__version__ = "9.2.0"
+from version import APP_VERSION
+
+__version__ = APP_VERSION
+__module_version__ = "9.2.0"
 
 
 

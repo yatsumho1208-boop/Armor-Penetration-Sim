@@ -1,0 +1,52 @@
+name: Build Native GPU Frame Viewer (Windows)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - "native_viewer/**"
+      - ".github/workflows/build_native_viewer.yml"
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust stable toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "native_viewer -> target"
+
+      - name: Run unit tests
+        working-directory: native_viewer
+        run: cargo test --release -- --nocapture
+
+      - name: Build release EXE
+        working-directory: native_viewer
+        run: cargo build --release
+
+      - name: Package artifact
+        run: |
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          Copy-Item "native_viewer/target/release/aps_frame_viewer.exe" "dist/APS_FrameViewer.exe" -Force
+          if (Test-Path "aps_lab.ico") {
+            Copy-Item "aps_lab.ico" "dist/aps_lab.ico" -Force
+          }
+          Get-ChildItem dist | Select-Object Name, Length
+
+      - name: Upload APS_FrameViewer.exe
+        uses: actions/upload-artifact@v4
+        with:
+          name: APS_FrameViewer-Windows-x64
+          path: dist/
+          retention-days: 30

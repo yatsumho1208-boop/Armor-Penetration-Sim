@@ -1,0 +1,20 @@
+{
+  "preset_type": "plate",
+  "version": "9.8.0",
+  "id": "oak_timber",
+  "name": "Oak Hardwood Timber Wall (120mm)",
+  "height": 360.0,
+  "width": 360.0,
+  "pitch": 0.0,
+  "gap_mm": 15.0,
+  "match_slope": false,
+  "clamp_to_ref": false,
+  "is_fixed": false,
+  "anchor_mode": "free",
+  "layers": [
+    {
+      "material": "MAT_WOOD",
+      "thickness": 120.0
+    }
+  ]
+}

@@ -1,0 +1,14 @@
+{
+  "preset_type": "ammunition",
+  "version": "9.8.0",
+  "id": "128mm_pzgr43_apcbc",
+  "name": "128mm PzGr 43 APCBC-HE",
+  "type": "APHECBC",
+  "calibre": 128.0,
+  "length_mm": 460.0,
+  "speed": 920.0,
+  "he_filler_g": 550.0,
+  "he_type": "RDX_WAX",
+  "fuze_delay": 0.0004,
+  "platform": "128mm — 12.8cm PaK 44 L/55 (Jagdtiger / Maus)"
+}

@@ -29,6 +29,11 @@ BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 if BASE_DIR not in sys.path:
     sys.path.insert(0, BASE_DIR)
 
+from version import APP_VERSION
+
+__version__ = APP_VERSION
+__module_version__ = "9.8.0"
+
 IPC_PREFIX = "@@APS_IPC@@"
 _STDOUT_LOCK = threading.Lock()
 
@@ -55,7 +60,7 @@ def main():
         "gpu_available": gpu_ok,
         "gpu_name": gpu_name,
         "boot_s": round(boot_s, 2),
-        "version": getattr(sim, "__version__", "9.0.1"),
+        "version": APP_VERSION,
     })
 
     cmd_queue = queue.Queue()

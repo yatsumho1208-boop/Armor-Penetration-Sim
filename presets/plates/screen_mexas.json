@@ -1,0 +1,32 @@
+{
+  "preset_type": "plate",
+  "version": "9.8.0",
+  "id": "screen_mexas",
+  "name": "MEXAS Light Ceramic Screen",
+  "height": 320.0,
+  "width": 320.0,
+  "pitch": -45.0,
+  "gap_mm": 20.0,
+  "match_slope": true,
+  "clamp_to_ref": true,
+  "is_fixed": true,
+  "anchor_mode": "both_edges",
+  "layers": [
+    {
+      "material": "MAT_FHA",
+      "thickness": 8.0
+    },
+    {
+      "material": "MAT_CERAMIC",
+      "thickness": 25.0
+    },
+    {
+      "material": "MAT_KEVLAR",
+      "thickness": 15.0
+    },
+    {
+      "material": "MAT_AL",
+      "thickness": 10.0
+    }
+  ]
+}

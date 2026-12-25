@@ -1,0 +1,11 @@
+{
+  "preset_type": "ammunition",
+  "version": "9.8.0",
+  "id": "105mm_m735_apfsds",
+  "name": "105mm M735 APFSDS (WHA)",
+  "type": "APFSDS",
+  "calibre": 105.0,
+  "speed": 1501.0,
+  "core_material": "MAT_TUNGSTEN",
+  "platform": "105mm — Royal Ordnance L7 / M68 (Centurion / Leopard 1 / M60)"
+}

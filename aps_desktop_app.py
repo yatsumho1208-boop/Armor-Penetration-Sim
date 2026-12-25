@@ -9,6 +9,8 @@ Native dark-mode desktop suite powered by:
     Live Sparkline, VRAM Monitor, GIF/MP4 Export & Snap PNG.
 """
 
+import copy
+import csv
 from collections import OrderedDict
 import glob
 import json
@@ -27,7 +29,7 @@ from PySide6.QtGui import QColor, QFont, QIcon, QKeySequence, QPainter, QPen, QS
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QDialog, QDialogButtonBox,
     QDoubleSpinBox, QFileDialog, QFormLayout, QFrame, QGridLayout,
-    QGroupBox, QHBoxLayout, QLabel, QMainWindow, QMessageBox,
+    QGroupBox, QHBoxLayout, QLabel, QLineEdit, QMainWindow, QMessageBox,
     QPlainTextEdit, QProgressBar, QPushButton, QScrollArea, QSlider,
     QSpinBox, QSplitter, QStatusBar, QTabWidget, QVBoxLayout, QWidget,
 )
@@ -36,10 +38,12 @@ BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 if BASE_DIR not in sys.path:
     sys.path.insert(0, BASE_DIR)
 
+from version import APP_VERSION
 from gl_viewport_3d import GPUViewport3D
 from render_3d_batch import fast_parse_vtk_3d
 
-__version__ = "9.0.1"
+__version__ = APP_VERSION
+__module_version__ = "9.8.0"
 IPC_PREFIX = "@@APS_IPC@@"
 
 
@@ -400,6 +404,7 @@ class APSDesktopApp(QMainWindow):
         self.worker_ready = False
         self.sim_running = False
         self.live_follow_sim = True
+        self._batch_job = None
 
         # Loaded sequence state
         self.frame_files = []
@@ -439,7 +444,7 @@ class APSDesktopApp(QMainWindow):
         tb_lay.setContentsMargins(10, 6, 10, 6)
         tb_lay.setSpacing(8)
 
-        self._lbl_title = QLabel("⚡ APS BALLISTICS LAB V9.0")
+        self._lbl_title = QLabel(f"⚡ APS BALLISTICS LAB V{APP_VERSION}")
         self._lbl_title.setStyleSheet("font-size: 15px; font-weight: 800; color: #38bdf8; border: none;")
         tb_lay.addWidget(self._lbl_title)
 
@@ -481,6 +486,11 @@ class APSDesktopApp(QMainWindow):
         btn_pbr = QPushButton("✨ Cinema PBR & Director")
         btn_pbr.clicked.connect(self._launch_pbr_viewer)
         tb_lay.addWidget(btn_pbr)
+
+        btn_native = QPushButton("⚡ Native Viewer")
+        btn_native.setToolTip("Launch standalone Rust + wgpu (DX12) APS_FrameViewer.exe (ideal for Surface Pro 5)")
+        btn_native.clicked.connect(self._launch_native_viewer)
+        tb_lay.addWidget(btn_native)
 
         btn_exports = QPushButton("📁 Exports")
         btn_exports.clicked.connect(self._open_exports_folder)
@@ -605,8 +615,8 @@ class APSDesktopApp(QMainWindow):
         tel_lay.addWidget(self.pb_vram)
         left_lay.addWidget(gb_tel)
 
-        # Advanced V9.0 Tools Box
-        gb_tools = QGroupBox("Ballistics Analysis & V9.0 Tools")
+        # Advanced Ballistics Tools Box
+        gb_tools = QGroupBox(f"Ballistics Analysis & V{APP_VERSION} Tools")
         tools_grid = QGridLayout(gb_tools)
         btn_plot = QPushButton("📈 Plot V / P")
         btn_plot.clicked.connect(self._plot_telemetry)
@@ -617,12 +627,13 @@ class APSDesktopApp(QMainWindow):
         tools_grid.addWidget(btn_tuner, 0, 1)
 
         btn_val = QPushButton("🧪 Validate Physics")
-        btn_val.clicked.connect(self._launch_classic_suite)
-        btn_val.setToolTip("Opens Classic Suite with 1-click Validate Physics, V50 Finder & Batch Sweep")
+        btn_val.clicked.connect(self._run_validation_suite)
+        btn_val.setToolTip("Runs 3 automated warm-CUDA ballistics validation benchmarks")
         tools_grid.addWidget(btn_val, 1, 0)
 
         btn_v50 = QPushButton("🎯 V50 & Sweep")
-        btn_v50.clicked.connect(self._launch_classic_suite)
+        btn_v50.clicked.connect(self._open_v50_sweep_dialog)
+        btn_v50.setToolTip("Native Binary-Search V50 Ballistic Limit Finder & Batch Parameter Sweep (warm CUDA)")
         tools_grid.addWidget(btn_v50, 1, 1)
 
         left_lay.addWidget(gb_tools)
@@ -951,12 +962,16 @@ class APSDesktopApp(QMainWindow):
                     self._load_single_npz_into_viewport(npz_path, domain=ev.get("domain"))
                     self.lbl_frame_counter.setText(f"🔴 LIVE {f_idx:04d} / {end_f:04d}")
         elif etype == "DONE":
+            tot = ev.get("total_time_s", 0.0)
+            cancelled = bool(ev.get("cancelled", False))
+            if self._batch_job is not None:
+                self._advance_batch_job(ev, cancelled=cancelled)
+                return
             self.sim_running = False
             self.btn_run.setEnabled(True)
             self.btn_followup.setEnabled(True)
             self.btn_resume.setEnabled(True)
             self.btn_stop.setEnabled(False)
-            tot = ev.get("total_time_s", 0.0)
             self.pb_sim.setFormat(f"Complete ({tot:.1f}s)")
             self._append_log(f"[DESKTOP] Run complete in {tot:.2f}s (CUDA engine stays warm for instant next shot!)")
             self._refresh_runs_list()
@@ -968,6 +983,10 @@ class APSDesktopApp(QMainWindow):
             self.btn_resume.setEnabled(True)
             self.btn_stop.setEnabled(False)
             self.pb_sim.setFormat("Error")
+            if self._batch_job is not None:
+                jkind = self._batch_job.get("kind", "batch")
+                self._batch_job = None
+                self._append_log(f"[BATCH {jkind.upper()} ABORTED] {ev.get('message', 'Unknown error')}")
             QMessageBox.warning(self, "Simulation Error", ev.get("message", "Unknown error"))
 
     def _on_worker_finished(self):
@@ -1005,6 +1024,8 @@ class APSDesktopApp(QMainWindow):
 
     def _stop_sim(self):
         if self.sim_running:
+            if self._batch_job is not None:
+                self._batch_job["stop_requested"] = True
             self._send_worker_cmd({"cmd": "STOP"})
             self._append_log("[DESKTOP] Sent cooperative STOP to warm CUDA worker...")
 
@@ -1345,8 +1366,360 @@ class APSDesktopApp(QMainWindow):
     def _launch_pbr_viewer(self):
         self._launch_subtool("frame_viewer_3d.py", ["--log-dir", self.log_dir])
 
-    def _launch_classic_suite(self):
-        self._launch_subtool("aps_v8_app.py")
+    def _launch_native_viewer(self):
+        exe_p = os.path.join(BASE_DIR, "APS_FrameViewer.exe")
+        if os.path.exists(exe_p):
+            subprocess.Popen([exe_p, "--log-dir", self.log_dir], cwd=BASE_DIR)
+        else:
+            QMessageBox.information(
+                self,
+                "APS_FrameViewer.exe Not Found",
+                "APS_FrameViewer.exe hasn't been placed in aps_simulator/ yet.\n\n"
+                "To get it:\n"
+                "1. Push native_viewer/ and .github/workflows/build_native_viewer.yml to GitHub.\n"
+                "2. Open the Actions tab → 'Build Native GPU Frame Viewer (Windows)'.\n"
+                "3. Download APS_FrameViewer-Windows-x64.zip and extract APS_FrameViewer.exe into aps_simulator/."
+            )
+
+    def _measure_core_perforation(self, run_dir: str):
+        npzs = sorted(glob.glob(os.path.join(run_dir, "frame_*.npz")))
+        if len(npzs) < 2:
+            return False, 0.0, False
+        pos0, d0 = fast_parse_vtk_3d(npzs[0], needed_keys={"is_proj", "mat_id"})
+        pos1, d1 = fast_parse_vtk_3d(npzs[-1], needed_keys={"is_proj", "mat_id"})
+        if pos0 is None or pos1 is None or len(pos0) == 0 or len(pos1) == 0:
+            return False, 0.0, True
+        finite_ok = bool(np.all(np.isfinite(pos0)) and np.all(np.isfinite(pos1)))
+        ip0, ip1 = d0.get("is_proj"), d1.get("is_proj")
+        if ip0 is None or ip1 is None or not np.any(ip0 == 0) or not np.any(ip0 > 0) or not np.any(ip1 > 0):
+            return False, 0.0, (not finite_ok)
+        t0 = pos0[ip0 == 0]
+        p0 = pos0[ip0 > 0]
+        p1 = pos1[ip1 > 0]
+        y_ray = float(np.mean(p0[:, 1]))
+        z_ray = float(np.mean(p0[:, 2]))
+        near_ray = (np.abs(t0[:, 1] - y_ray) < 0.025) & (np.abs(t0[:, 2] - z_ray) < 0.025)
+        back_x = float(np.max(t0[near_ray, 0])) if np.any(near_ray) else float(np.max(t0[:, 0]))
+        past_pct = 100.0 * float(np.mean(p1[:, 0] > back_x))
+        return (past_pct >= 8.0), past_pct, (not finite_ok)
+
+    def _run_batch_shot(self, cfg_path: str, preset: str, frames: int, log_dir: str):
+        if hasattr(self.viewport, "clear_vram_cache"):
+            self.viewport.clear_vram_cache()
+        self.log_dir = log_dir
+        self._last_run_was_resume = False
+        os.makedirs(log_dir, exist_ok=True)
+        for old_f in glob.glob(os.path.join(log_dir, "frame_*")):
+            try:
+                os.remove(old_f)
+            except OSError:
+                pass
+        self._send_worker_cmd({
+            "cmd": "RUN",
+            "config": cfg_path,
+            "preset": preset,
+            "frames": int(frames),
+            "log_dir": log_dir,
+            "resume": False,
+            "followup": False,
+            "hull_mounted": bool(self.chk_hull_mounted.isChecked()),
+            "he_smoke": bool(self.chk_he_smoke.isChecked()),
+            "microstructure": bool(self.chk_microstructure.isChecked()),
+            "device": self.cmb_device.currentData() or "auto",
+        })
+
+    def _finish_batch_ui(self, status_msg: str):
+        self.sim_running = False
+        self.btn_run.setEnabled(True)
+        self.btn_followup.setEnabled(True)
+        self.btn_resume.setEnabled(True)
+        self.btn_stop.setEnabled(False)
+        self.pb_sim.setFormat(status_msg)
+        self._refresh_runs_list()
+        self._scan_and_load_frames(load_last=True)
+
+    def _run_validation_suite(self):
+        if self.sim_running:
+            return
+        if not self.worker_ready:
+            QMessageBox.information(self, "Warming Up", "CUDA worker is still warming up.")
+            return
+        tests = [
+            {
+                "name": "1. WWII APHECBC (88mm PzGr 39/43 vs 100mm RHA @ 30°)",
+                "preset": "balanced", "frames": 35, "mode": "perforate",
+                "cfg": {
+                    "arena": {"width_m": 1.8, "height_m": 1.0, "depth_m": 0.8, "target_x_m": 0.9, "target_y_m": 0.5, "target_z_m": 0.4},
+                    "plates": [{"name": "100mm RHA @30", "height": 550.0, "width": 500.0, "pitch": -30.0, "yaw": 0.0, "x": 80.0, "y": 0.0, "z": 0.0, "layers": [{"material": "MAT_RHA", "thickness": 100.0}]}],
+                    "projectiles": [{"name": "88mm PzGr 39/43 APHECBC", "type": "APHECBC", "calibre": 88.0, "speed": 1000.0, "fuze_delay": 0.00028, "he_filler_g": 59.0, "he_type": "RDX_WAX", "x": -140.0, "y": 0.0, "z": 0.0, "pitch": 0.0, "yaw": 0.0, "enabled": True}],
+                },
+            },
+            {
+                "name": "2. Modern APFSDS (120mm DM53 vs 120mm RHA @ 60°)",
+                "preset": "balanced", "frames": 35, "mode": "perforate",
+                "cfg": {
+                    "arena": {"width_m": 1.8, "height_m": 1.0, "depth_m": 0.8, "target_x_m": 0.9, "target_y_m": 0.5, "target_z_m": 0.4},
+                    "plates": [{"name": "120mm RHA @60", "height": 620.0, "width": 500.0, "pitch": -60.0, "yaw": 0.0, "x": 100.0, "y": 0.0, "z": 0.0, "layers": [{"material": "MAT_RHA", "thickness": 120.0}]}],
+                    "projectiles": [{"name": "120mm DM53 WHA APFSDS", "type": "APFSDS", "calibre": 120.0, "speed": 1750.0, "x": -180.0, "y": 0.0, "z": 0.0, "pitch": 0.0, "yaw": 0.0, "enabled": True}],
+                },
+            },
+            {
+                "name": "3. Level IV SAPI Chest Plate (.50 BMG JHP vs SiC+Kevlar STL)",
+                "preset": "hd", "frames": 25, "mode": "finite_ok",
+                "cfg": {
+                    "arena": {"width_m": 1.0, "height_m": 0.6, "depth_m": 0.5, "target_x_m": 0.55, "target_y_m": 0.30, "target_z_m": 0.25},
+                    "plates": [{
+                        "name": "Level IV SAPI Plate (12mm SiC + 12mm Kevlar)", "type": "mesh",
+                        "mesh_file": "presets/sapi_chest_plate.stl", "thickness_mode": "solid",
+                        "x": 40.0, "y": 0.0, "z": 0.0, "pitch": 0.0, "yaw": 0.0, "roll": 0.0,
+                        "height": 300.0, "width": 250.0,
+                        "layers": [{"material": "MAT_CERAMIC", "thickness": 12.0}, {"material": "MAT_KEVLAR", "thickness": 12.0}],
+                        "is_fixed": False, "anchor_mode": "free",
+                    }],
+                    "projectiles": [{"name": ".50 BMG JHP (Hollow-Point Expanding)", "type": "JHP", "calibre": 12.7, "length": 54.0, "speed": 870.0, "core_material": "MAT_LEAD", "x": -40.0, "y": 0.0, "z": 0.0, "pitch": 0.0, "yaw": 0.0, "enabled": True}],
+                },
+            },
+        ]
+        self._batch_job = {"kind": "validate", "tests": tests, "idx": 0, "results": [], "stop_requested": False}
+        self._append_log("\n" + "=" * 68)
+        self._append_log(f"🧪 STARTING V{APP_VERSION} 3-SHOT WARM-CUDA VALIDATION SUITE")
+        self._append_log("=" * 68)
+        self._dispatch_current_batch_shot()
+
+    def _open_v50_sweep_dialog(self):
+        if self.sim_running:
+            QMessageBox.information(self, "Busy", "Wait for the current simulation to finish first.")
+            return
+        if not self.worker_ready:
+            QMessageBox.information(self, "Warming Up", "CUDA worker is still warming up.")
+            return
+        dlg = QDialog(self)
+        dlg.setWindowTitle(f"🎯 V50 Finder & Batch Sweep — V{APP_VERSION} (Warm CUDA)")
+        dlg.resize(480, 320)
+        lay = QVBoxLayout(dlg)
+        tabs = QTabWidget()
+
+        # Tab 1: Binary-Search V50 Finder
+        t_v50 = QWidget()
+        f1 = QFormLayout(t_v50)
+        sp_vlo = QDoubleSpinBox(); sp_vlo.setRange(50, 3000); sp_vlo.setValue(400); sp_vlo.setSuffix(" m/s")
+        sp_vhi = QDoubleSpinBox(); sp_vhi.setRange(100, 3500); sp_vhi.setValue(1400); sp_vhi.setSuffix(" m/s")
+        sp_nit = QSpinBox(); sp_nit.setRange(2, 10); sp_nit.setValue(5)
+        sp_vf = QSpinBox(); sp_vf.setRange(15, 120); sp_vf.setValue(35)
+        cb_vp = QComboBox(); cb_vp.addItems(["fast", "balanced", "hd", "ultra"]); cb_vp.setCurrentText("balanced")
+        f1.addRow("Lower Velocity Bound:", sp_vlo)
+        f1.addRow("Upper Velocity Bound:", sp_vhi)
+        f1.addRow("Binary-Search Shots:", sp_nit)
+        f1.addRow("Frames per Shot:", sp_vf)
+        f1.addRow("Resolution Preset:", cb_vp)
+        tabs.addTab(t_v50, "🎯 Find V50")
+
+        # Tab 2: Batch Parameter Sweep
+        t_sw = QWidget()
+        f2 = QFormLayout(t_sw)
+        cb_var = QComboBox(); cb_var.addItems(["Obliquity Pitch [deg]", "Impact Velocity [m/s]"])
+        ed_vals = QLineEdit("0, 30, 45, 60")
+        sp_sf = QSpinBox(); sp_sf.setRange(15, 120); sp_sf.setValue(35)
+        cb_sp = QComboBox(); cb_sp.addItems(["fast", "balanced", "hd", "ultra"]); cb_sp.setCurrentText("balanced")
+        f2.addRow("Sweep Variable:", cb_var)
+        f2.addRow("Values (comma-sep):", ed_vals)
+        f2.addRow("Frames per Shot:", sp_sf)
+        f2.addRow("Resolution Preset:", cb_sp)
+        tabs.addTab(t_sw, "🧪 Batch Sweep")
+
+        lay.addWidget(tabs)
+        btns = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        btns.button(QDialogButtonBox.Ok).setText("🚀 Start Warm-CUDA Batch")
+        btns.accepted.connect(dlg.accept)
+        btns.rejected.connect(dlg.reject)
+        lay.addWidget(btns)
+
+        if dlg.exec() != QDialog.Accepted:
+            return
+        if not os.path.exists(self.config_path):
+            QMessageBox.warning(self, "Missing Config", f"Config not found:\n{self.config_path}")
+            return
+        with open(self.config_path, "r", encoding="utf-8") as f:
+            base_cfg = json.load(f)
+        stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+
+        if tabs.currentIndex() == 0:
+            v_lo, v_hi = float(sp_vlo.value()), float(sp_vhi.value())
+            if v_hi <= v_lo:
+                QMessageBox.warning(self, "Invalid Range", "Upper velocity must exceed lower velocity.")
+                return
+            out_dir = os.path.join(BASE_DIR, "runs", f"v50_{stamp}")
+            os.makedirs(out_dir, exist_ok=True)
+            self._batch_job = {
+                "kind": "v50", "base_cfg": base_cfg, "out_dir": out_dir,
+                "lo": v_lo, "hi": v_hi, "cur_v": 0.5 * (v_lo + v_hi),
+                "iter": 0, "n_iters": int(sp_nit.value()),
+                "frames": int(sp_vf.value()), "preset": cb_vp.currentText(),
+                "rows": [], "stop_requested": False,
+            }
+            self._append_log(f"\n[V50 FINDER] Starting {sp_nit.value()}-shot binary search [{v_lo:.0f}, {v_hi:.0f}] m/s -> {out_dir}")
+        else:
+            raw_vals = [x.strip() for x in ed_vals.text().split(",") if x.strip()]
+            try:
+                vals = [float(x) for x in raw_vals]
+            except ValueError:
+                QMessageBox.warning(self, "Invalid Values", "Enter comma-separated numeric values.")
+                return
+            if not vals:
+                return
+            mode = "obliquity" if cb_var.currentIndex() == 0 else "velocity"
+            out_dir = os.path.join(BASE_DIR, "runs", f"sweep_{stamp}_{mode}")
+            os.makedirs(out_dir, exist_ok=True)
+            self._batch_job = {
+                "kind": "sweep", "base_cfg": base_cfg, "out_dir": out_dir,
+                "mode": mode, "values": vals, "idx": 0,
+                "frames": int(sp_sf.value()), "preset": cb_sp.currentText(),
+                "rows": [], "stop_requested": False,
+            }
+            self._append_log(f"\n[BATCH SWEEP] Starting {len(vals)} shots ({mode}={vals}) -> {out_dir}")
+        self._dispatch_current_batch_shot()
+
+    def _dispatch_current_batch_shot(self):
+        job = self._batch_job
+        if job is None:
+            return
+        os.makedirs(self.scratch_dir, exist_ok=True)
+        if job["kind"] == "validate":
+            idx = job["idx"]
+            t = job["tests"][idx]
+            cfg_p = os.path.join(self.scratch_dir, f"_tmp_val_{idx+1}.json")
+            with open(cfg_p, "w", encoding="utf-8") as fw:
+                json.dump(t["cfg"], fw, indent=2)
+            log_d = os.path.join(self.scratch_dir, f"_tmp_val_log_{idx+1}")
+            job["cur_log_dir"] = log_d
+            self._append_log(f"\n[VALIDATE {idx+1}/{len(job['tests'])}] {t['name']}...")
+            self._run_batch_shot(cfg_p, t["preset"], t["frames"], log_d)
+        elif job["kind"] == "v50":
+            it = job["iter"] + 1
+            v_mid = 0.5 * (job["lo"] + job["hi"])
+            job["cur_v"] = v_mid
+            cfg = copy.deepcopy(job["base_cfg"])
+            for pr in cfg.get("projectiles", []):
+                if pr.get("enabled", True):
+                    pr["speed"] = float(v_mid)
+            cfg_p = os.path.join(job["out_dir"], f"shot_{it:02d}_cfg.json")
+            with open(cfg_p, "w", encoding="utf-8") as fw:
+                json.dump(cfg, fw, indent=2)
+            log_d = os.path.join(job["out_dir"], f"shot_{it:02d}_{int(round(v_mid))}ms")
+            job["cur_log_dir"] = log_d
+            self._append_log(f"\n[V50 Shot {it}/{job['n_iters']}] V = {v_mid:.1f} m/s (bracket [{job['lo']:.0f}, {job['hi']:.0f}])...")
+            self._run_batch_shot(cfg_p, job["preset"], job["frames"], log_d)
+        elif job["kind"] == "sweep":
+            idx = job["idx"]
+            val = job["values"][idx]
+            cfg = copy.deepcopy(job["base_cfg"])
+            if job["mode"] == "velocity":
+                for pr in cfg.get("projectiles", []):
+                    if pr.get("enabled", True):
+                        pr["speed"] = float(val)
+                tag = f"{int(round(val))}ms"
+            else:
+                for pl in cfg.get("plates", []):
+                    pl["pitch"] = -abs(float(val)) if val != 0 else 0.0
+                tag = f"{int(round(val))}deg"
+            cfg_p = os.path.join(job["out_dir"], f"sweep_{idx+1:02d}_{tag}.json")
+            with open(cfg_p, "w", encoding="utf-8") as fw:
+                json.dump(cfg, fw, indent=2)
+            log_d = os.path.join(job["out_dir"], f"shot_{idx+1:02d}_{tag}")
+            job["cur_log_dir"] = log_d
+            job["cur_tag"] = tag
+            self._append_log(f"\n[SWEEP {idx+1}/{len(job['values'])}] {job['mode']} = {val} ({tag})...")
+            self._run_batch_shot(cfg_p, job["preset"], job["frames"], log_d)
+
+    def _advance_batch_job(self, ev: dict, cancelled: bool = False):
+        job = self._batch_job
+        if job is None:
+            return
+        if cancelled or job.get("stop_requested"):
+            jkind = job["kind"]
+            self._batch_job = None
+            self._append_log(f"[BATCH {jkind.upper()}] Stopped by user.")
+            self._finish_batch_ui("Stopped")
+            return
+
+        log_d = job.get("cur_log_dir", self.log_dir)
+        if job["kind"] == "validate":
+            t = job["tests"][job["idx"]]
+            perforated, past_pct, had_nan = self._measure_core_perforation(log_d)
+            if t["mode"] == "perforate":
+                passed = perforated and (not had_nan)
+                detail = f"Core past rear face: {past_pct:.1f}% | NaN={had_nan}"
+            else:
+                passed = (not had_nan)
+                detail = f"Curved SAPI STL + JHP ran cleanly | Core past rear: {past_pct:.1f}% | NaN={had_nan}"
+            status_s = "PASS" if passed else "CHECK"
+            job["results"].append((t["name"], status_s, detail))
+            self._append_log(f"  -> [{status_s}] {detail}")
+            job["idx"] += 1
+            if job["idx"] < len(job["tests"]):
+                self._dispatch_current_batch_shot()
+                return
+            summary = "\n".join(f"[{s}] {n}\n      {d}" for n, s, d in job["results"])
+            self._batch_job = None
+            self._append_log("\n[VALIDATION COMPLETE]\n" + summary)
+            self._finish_batch_ui("Validation complete")
+            QMessageBox.information(self, "Validation Scorecard", f"APS V{APP_VERSION} Ballistics Validation Results:\n\n{summary}")
+
+        elif job["kind"] == "v50":
+            perforated, past_pct, had_nan = self._measure_core_perforation(log_d)
+            v_mid = job["cur_v"]
+            job["iter"] += 1
+            if perforated:
+                job["hi"] = v_mid
+            else:
+                job["lo"] = v_mid
+            verdict_s = "PERFORATION" if perforated else "STOPPED"
+            job["rows"].append((job["iter"], v_mid, verdict_s, past_pct, had_nan))
+            self._append_log(f"  -> V={v_mid:.1f} m/s: {verdict_s} ({past_pct:.1f}% past rear face)")
+            if job["iter"] < job["n_iters"]:
+                self._dispatch_current_batch_shot()
+                return
+            v50_est = 0.5 * (job["lo"] + job["hi"])
+            v50_err = 0.5 * (job["hi"] - job["lo"])
+            csv_p = os.path.join(job["out_dir"], "v50_summary.csv")
+            with open(csv_p, "w", newline="", encoding="utf-8") as cf:
+                w = csv.writer(cf)
+                w.writerow(["shot", "velocity_ms", "verdict", "core_past_rear_pct", "had_nan"])
+                w.writerows(job["rows"])
+                w.writerow(["V50_EST", f"{v50_est:.1f}", f"+/- {v50_err:.1f}", "", ""])
+            self._batch_job = None
+            self._append_log(f"\n[V50 COMPLETE] V50 = {v50_est:.1f} ± {v50_err:.1f} m/s (Saved: {csv_p})")
+            self._finish_batch_ui(f"V50: {v50_est:.0f} m/s")
+            QMessageBox.information(self, "V50 Complete", f"Converged V50 Ballistic Limit:\n\n{v50_est:.1f} ± {v50_err:.1f} m/s\n\nSummary saved to:\n{csv_p}")
+
+        elif job["kind"] == "sweep":
+            val = job["values"][job["idx"]]
+            perforated, past_pct, had_nan = self._measure_core_perforation(log_d)
+            tel_p = os.path.join(log_d, "telemetry.csv")
+            last_vpen, peak_p = 0.0, 0.0
+            if os.path.exists(tel_p):
+                with open(tel_p, "r", encoding="utf-8") as tf:
+                    for row in csv.DictReader(tf):
+                        try:
+                            last_vpen = float(row.get("v_pen_ms", 0.0) or 0.0)
+                            peak_p = max(peak_p, float(row.get("p_max_gpa", 0.0) or 0.0))
+                        except Exception:
+                            pass
+            job["rows"].append((job["mode"], val, job.get("cur_tag", ""), "PERF" if perforated else "STOP", f"{past_pct:.1f}", f"{last_vpen:.1f}", f"{peak_p:.1f}", log_d))
+            self._append_log(f"  -> {job['mode']}={val}: {'PERF' if perforated else 'STOP'} ({past_pct:.1f}%), V_end={last_vpen:.1f} m/s, P_max={peak_p:.1f} GPa")
+            job["idx"] += 1
+            if job["idx"] < len(job["values"]):
+                self._dispatch_current_batch_shot()
+                return
+            csv_p = os.path.join(job["out_dir"], "sweep_summary.csv")
+            with open(csv_p, "w", newline="", encoding="utf-8") as cf:
+                w = csv.writer(cf)
+                w.writerow(["variable", "value", "tag", "verdict", "core_past_rear_pct", "v_end_ms", "p_max_gpa", "log_dir"])
+                w.writerows(job["rows"])
+            self._batch_job = None
+            self._append_log(f"\n[SWEEP COMPLETE] Summary saved to {csv_p}")
+            self._finish_batch_ui("Sweep complete")
+            QMessageBox.information(self, "Batch Sweep Complete", f"Completed {len(job['values'])} shots.\n\nSummary saved to:\n{csv_p}")
 
     def _open_physics_tuner(self):
         dlg = PhysicsTunerDialog(self)

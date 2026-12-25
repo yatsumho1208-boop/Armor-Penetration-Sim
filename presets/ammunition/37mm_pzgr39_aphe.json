@@ -1,0 +1,14 @@
+{
+  "preset_type": "ammunition",
+  "version": "9.8.0",
+  "id": "37mm_pzgr39_aphe",
+  "name": "37mm PzGr 39 APHE",
+  "type": "APHE",
+  "calibre": 37.0,
+  "length_mm": 99.0,
+  "speed": 745.0,
+  "he_filler_g": 13.0,
+  "he_type": "TNT",
+  "fuze_delay": 0.0004,
+  "platform": "37mm — 3.7cm KwK 36 (Pz.III E / Pak 36)"
+}
