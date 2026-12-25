@@ -389,8 +389,8 @@ def create_3d_armor_plate(solver, plate_dict, spacing, target_pos=(0.9, 0.5, 0.4
                 os.path.join(os.path.dirname(__file__), "presets", "armor"),
                 os.path.join(os.path.dirname(__file__), "models"),
                 os.path.join(os.path.dirname(__file__), "..", "models"),
-                os.path.join("v8_simulator", "presets"),
-                os.path.join("v8_simulator", "models"),
+                os.path.join("aps_simulator", "presets"),
+                os.path.join("aps_simulator", "models"),
                 "models"
             ]:
                 cand = os.path.join(d, os.path.basename(mesh_file))

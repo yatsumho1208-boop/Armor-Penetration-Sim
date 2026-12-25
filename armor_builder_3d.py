@@ -312,8 +312,8 @@ def parse_3d_model_file(filepath, scale_multiplier=None, align_vehicle=None, ful
             os.path.join(os.path.dirname(__file__), "presets", "armor"),
             os.path.join(os.path.dirname(__file__), "models"),
             os.path.join(os.path.dirname(__file__), "..", "models"),
-            os.path.join("v8_simulator", "presets"),
-            os.path.join("v8_simulator", "models"),
+            os.path.join("aps_simulator", "presets"),
+            os.path.join("aps_simulator", "models"),
             "models"
         ]:
             cand = os.path.join(d, os.path.basename(filepath))

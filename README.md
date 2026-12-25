@@ -44,7 +44,7 @@ A high-fidelity **3D GPU/CPU MLS-MPM Hydrocode & Terminal Ballistics Simulation 
 ## Quickstart
 
 ### Option 1: Launch the Windows Desktop App (Easiest)
-Double-click **`APS_Ballistics_Lab.exe`** inside `v8_simulator/` (zero terminal window, auto-connects to your CUDA environment).
+Double-click **`APS_Ballistics_Lab.exe`** inside `aps_simulator/` (zero terminal window, auto-connects to your CUDA environment).
 
 ### Option 2: Launch via Python
 ```bash
@@ -188,7 +188,7 @@ python simulator_v8.py --followup --preset hd --frames 40
 ## Project Architecture
 
 ```text
-v8_simulator/
+aps_simulator/
 ├── APS_Ballistics_Lab.exe   # Native Windows GUI desktop launcher (zero console)
 ├── aps_lab.ico              # Multi-resolution application icon
 ├── aps_desktop_app.py       # V9.0 PySide6 GPU Desktop Application
