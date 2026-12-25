@@ -87,6 +87,20 @@ fn run_bench(dir: &PathBuf) {
     );
 }
 
+fn build_device_descriptor(adapter: &eframe::wgpu::Adapter) -> eframe::wgpu::DeviceDescriptor<'static> {
+    let al = adapter.limits();
+    let mut limits = eframe::wgpu::Limits::default().using_resolution(al.clone());
+    let cap_1gb = 1024u64 * 1024 * 1024;
+    limits.max_buffer_size = al.max_buffer_size.min(cap_1gb);
+    limits.max_storage_buffer_binding_size =
+        al.max_storage_buffer_binding_size.min(cap_1gb as u32);
+    eframe::wgpu::DeviceDescriptor {
+        label: Some("aps_native_viewer"),
+        required_limits: limits,
+        ..Default::default()
+    }
+}
+
 /// Headless GPU self-test verifying DX12/Vulkan adapter, WGSL shader compilation,
 /// `.npz` decoding, GPU upload, and 2-pass offscreen rendering.
 fn run_self_test(dir: &PathBuf) {
@@ -122,7 +136,7 @@ fn run_self_test(dir: &PathBuf) {
     }))
     .expect("No DX12/Vulkan adapter found");
     let info = adapter.get_info();
-    let (device, queue) = block_on(adapter.request_device(&wgpu::DeviceDescriptor::default(), None))
+    let (device, queue) = block_on(adapter.request_device(&build_device_descriptor(&adapter), None))
         .expect("Failed to create wgpu device");
 
     let mut r = renderer::SceneRenderer::new_raw(Arc::new(device), Arc::new(queue));
@@ -134,10 +148,20 @@ fn run_self_test(dir: &PathBuf) {
         .expect("Failed to decode frame");
     let has_trans = r.upload_frame(&df, materials::VisualMode::Material, true);
     let dom = npz_loader::load_domain_size(dir).unwrap_or([1.8, 1.0, 0.8]);
-    let vp = glam::Mat4::perspective_rh(42.0f32.to_radians(), 960.0 / 540.0, 0.02, 50.0)
-        * glam::Mat4::look_at_rh(Vec3::new(dom[0] * 0.5, dom[1] * 0.5, 2.2), Vec3::new(dom[0] * 0.5, dom[1] * 0.5, dom[2] * 0.5), Vec3::Y);
+    let eye = Vec3::new(dom[0] * 0.5, dom[1] * 0.5, 2.2);
+    let vp = glam::Mat4::perspective_rh(
+        renderer::FOV_Y_DEG.to_radians(),
+        960.0 / 540.0,
+        renderer::Z_NEAR,
+        renderer::Z_FAR,
+    ) * glam::Mat4::look_at_rh(
+        eye,
+        Vec3::new(dom[0] * 0.5, dom[1] * 0.5, dom[2] * 0.5),
+        Vec3::Y,
+    );
     r.render(&renderer::RenderParams {
         view_proj: vp,
+        cam_pos: eye,
         cam_right: Vec3::X,
         cam_up: Vec3::Y,
         cam_fwd: Vec3::NEG_Z,
@@ -152,6 +176,18 @@ fn run_self_test(dir: &PathBuf) {
         lod_stride: 1,
         light_theme: false,
         has_translucent: has_trans,
+        smooth_surface: true,
+        smooth_iters: 3,
+        armor_radius_scale: 1.25,
+        proj_radius_scale: 1.35,
+        hide_spall_dust: false,
+        cinema_fx: true,
+        fx_shadows: true,
+        fx_bloom: true,
+        fx_vignette: true,
+        fx_exposure: 1.0,
+        is_material_mode: true,
+        is_dragging: false,
     });
     println!(
         "[SELF-TEST PASS] Adapter='{}' ({:?}) | {} pts | decode={:.2}ms | upload={:.2}ms | translucent={}",
@@ -194,6 +230,11 @@ fn main() {
     let options = eframe::NativeOptions {
         viewport: vp,
         renderer: eframe::Renderer::Wgpu,
+        wgpu_options: eframe::egui_wgpu::WgpuConfiguration {
+            supported_backends: eframe::wgpu::Backends::DX12 | eframe::wgpu::Backends::VULKAN,
+            device_descriptor: Arc::new(build_device_descriptor),
+            ..Default::default()
+        },
         ..Default::default()
     };
 

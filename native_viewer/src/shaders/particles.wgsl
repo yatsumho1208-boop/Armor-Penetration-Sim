@@ -3,12 +3,16 @@ struct Uniforms {
     cam_right: vec4<f32>,
     cam_up: vec4<f32>,
     cam_fwd: vec4<f32>,
+    // xyz = eye position, w = z_near (0.02)
+    cam_pos: vec4<f32>,
+    // x = z_far (50.0), y = tan_half_fov, z = armor_r_scale, w = proj_r_scale
+    proj_info: vec4<f32>,
     slice_min: vec4<f32>,
     slice_max: vec4<f32>,
     domain_center: vec4<f32>,
     // params.x = point_radius_m, params.y = spall_scale, params.z = hide_he (0/1), params.w = pass_mode (0=opaque, 1=translucent)
     params: vec4<f32>,
-    // extra.x = lod_stride (u32 bits), extra.y = slice_mode (0=box,1=quarter,2=slab), extra.z = slab_half_m, extra.w = light_theme
+    // extra.x = lod_stride, extra.y = slice_mode (0=box,1=quarter), extra.z = hide_spall_dust (0/1), extra.w = light_theme (0/1)
     extra: vec4<u32>,
     mat_vis_mask: u32,
     particle_count: u32,
@@ -17,11 +21,14 @@ struct Uniforms {
 }
 
 struct ParticleGpu {
-    pos: vec3<f32>,
-    mat_id: u32,
-    color_alpha: vec4<f32>,
-    // p_meta.x = temp_k, p_meta.y = damage, p_meta.z = is_proj, p_meta.w = radius_mul
-    p_meta: vec4<f32>,
+    px: f32,
+    py: f32,
+    pz: f32,
+    // Packed little-endian RGBA8 normalized [0..1]
+    rgba8: u32,
+    // Bits 0..8 = mat_id, bit 8 = is_proj, bits 16..24 = damage u8
+    flags: u32,
+    temp_k: f32,
 }
 
 @group(0) @binding(0) var<uniform> u: Uniforms;
@@ -31,7 +38,17 @@ struct VsOut {
     @builtin(position) clip_pos: vec4<f32>,
     @location(0) uv: vec2<f32>,
     @location(1) color: vec4<f32>,
+    // v_meta = (temp_k, dmg, z_center, rad_m)
     @location(2) v_meta: vec4<f32>,
+    // v_flags packed u8: bits 0..5 = mat_id, bit 5 = is_spall, bit 6 = is_proj, bit 7 = valid (128)
+    @location(3) @interpolate(flat) v_flags: u32,
+}
+
+struct GbufOut {
+    @location(0) albedo: vec4<f32>,
+    @location(1) depth_lin: f32,
+    @location(2) attr: vec4<f32>,
+    @builtin(frag_depth) depth_hw: f32,
 }
 
 const QUAD: array<vec2<f32>, 6> = array<vec2<f32>, 6>(
@@ -43,93 +60,111 @@ const QUAD: array<vec2<f32>, 6> = array<vec2<f32>, 6>(
     vec2<f32>(-1.0,  1.0),
 );
 
+fn cull_vert() -> VsOut {
+    var o: VsOut;
+    o.clip_pos = vec4<f32>(2.0, 2.0, 2.0, 1.0);
+    o.uv = vec2<f32>(0.0);
+    o.color = vec4<f32>(0.0);
+    o.v_meta = vec4<f32>(0.0);
+    o.v_flags = 0u;
+    return o;
+}
+
 @vertex
 fn vs_main(@builtin(vertex_index) vid: u32, @builtin(instance_index) iid: u32) -> VsOut {
-    var out: VsOut;
     let stride = max(1u, u.extra.x);
     let pid = iid * stride;
     if (pid >= u.particle_count) {
-        out.clip_pos = vec4<f32>(2.0, 2.0, 2.0, 1.0);
-        out.uv = vec2<f32>(0.0);
-        out.color = vec4<f32>(0.0);
-        out.v_meta = vec4<f32>(0.0);
-        return out;
+        return cull_vert();
     }
 
     let p = particles[pid];
     let pass_mode = u32(u.params.w + 0.5);
-    let is_trans = p.color_alpha.a < 0.99;
+    let color_alpha = unpack4x8unorm(p.rgba8);
+    let mat_id = p.flags & 0xFFu;
+    let is_proj_u = (p.flags >> 8u) & 1u;
+    let is_proj = f32(is_proj_u);
+    let dmg = f32((p.flags >> 16u) & 0xFFu) * (1.0 / 255.0);
+    let is_trans = color_alpha.a < 0.99;
 
     // 2-pass opaque/translucent separation
     if ((pass_mode == 0u && is_trans) || (pass_mode == 1u && !is_trans)) {
-        out.clip_pos = vec4<f32>(2.0, 2.0, 2.0, 1.0);
-        out.uv = vec2<f32>(0.0);
-        out.color = vec4<f32>(0.0);
-        out.v_meta = vec4<f32>(0.0);
-        return out;
+        return cull_vert();
     }
 
     // Per-material visibility bitmask & optional HE hiding
-    if (p.mat_id < 32u && ((u.mat_vis_mask & (1u << p.mat_id)) == 0u)) {
-        out.clip_pos = vec4<f32>(2.0, 2.0, 2.0, 1.0);
-        out.uv = vec2<f32>(0.0);
-        out.color = vec4<f32>(0.0);
-        out.v_meta = vec4<f32>(0.0);
-        return out;
+    if (mat_id < 32u && ((u.mat_vis_mask & (1u << mat_id)) == 0u)) {
+        return cull_vert();
     }
-    if (u.params.z > 0.5 && p.mat_id == 3u) {
-        out.clip_pos = vec4<f32>(2.0, 2.0, 2.0, 1.0);
-        out.uv = vec2<f32>(0.0);
-        out.color = vec4<f32>(0.0);
-        out.v_meta = vec4<f32>(0.0);
-        return out;
+    if (u.params.z > 0.5 && mat_id == 3u) {
+        return cull_vert();
+    }
+
+    // Optional pulverized spall dust filter (keep solid chunks & projectiles)
+    if (u.extra.z == 1u && dmg >= 0.92 && is_proj < 0.5) {
+        return cull_vert();
     }
 
     // Cross-section slicing
-    let pos = p.pos;
+    let pos = vec3<f32>(p.px, p.py, p.pz);
     if (pos.x < u.slice_min.x || pos.x > u.slice_max.x ||
         pos.y < u.slice_min.y || pos.y > u.slice_max.y ||
         pos.z < u.slice_min.z || pos.z > u.slice_max.z) {
-        out.clip_pos = vec4<f32>(2.0, 2.0, 2.0, 1.0);
-        out.uv = vec2<f32>(0.0);
-        out.color = vec4<f32>(0.0);
-        out.v_meta = vec4<f32>(0.0);
-        return out;
+        return cull_vert();
     }
     // Optional quarter cutaway (mode 1)
     if (u.extra.y == 1u && pos.y > u.domain_center.y && pos.z > u.domain_center.z) {
-        out.clip_pos = vec4<f32>(2.0, 2.0, 2.0, 1.0);
-        out.uv = vec2<f32>(0.0);
-        out.color = vec4<f32>(0.0);
-        out.v_meta = vec4<f32>(0.0);
-        return out;
+        return cull_vert();
     }
 
-    let dmg = p.p_meta.y;
-    var r_mul = p.p_meta.w;
-    if (dmg >= 0.85 && p.p_meta.z < 0.5) {
+    let is_spall = select(0u, 1u, dmg >= 0.85 && is_proj < 0.5);
+    var r_mul = select(u.proj_info.z, u.proj_info.w * 1.15, is_proj > 0.5);
+    if (is_spall == 1u) {
         r_mul = r_mul * u.params.y;
     }
     let rad = u.params.x * r_mul * select(1.0, min(1.35, sqrt(f32(stride))), stride > 1u);
+    let z_center = max(u.cam_pos.w + 0.001, dot(pos - u.cam_pos.xyz, u.cam_fwd.xyz));
+
     var quad = QUAD;
     let corner = quad[vid];
     let world = pos + (u.cam_right.xyz * corner.x + u.cam_up.xyz * corner.y) * rad;
 
-    out.clip_pos = u.view_proj * vec4<f32>(world, 1.0);
-    out.uv = corner;
-    out.color = p.color_alpha;
-    out.v_meta = p.p_meta;
-    return out;
+    var o: VsOut;
+    o.clip_pos = u.view_proj * vec4<f32>(world, 1.0);
+    o.uv = corner;
+    o.color = color_alpha;
+    o.v_meta = vec4<f32>(p.temp_k, dmg, z_center, rad);
+    o.v_flags = (mat_id & 31u) | (is_spall << 5u) | (is_proj_u << 6u) | 128u;
+    return o;
 }
 
 @fragment
-fn fs_main(v_in: VsOut) -> @location(0) vec4<f32> {
+fn fs_gbuffer(v_in: VsOut) -> GbufOut {
     let r2 = dot(v_in.uv, v_in.uv);
     if (r2 > 1.0) {
         discard;
     }
     let nz = sqrt(max(0.0, 1.0 - r2));
-    // View-space spherical normal
+    let z_near = u.cam_pos.w;
+    let z_far = u.proj_info.x;
+    let z_surf = max(z_near + 0.0005, v_in.v_meta.z - nz * v_in.v_meta.w);
+    let frag_d = clamp((z_far / (z_far - z_near)) * (1.0 - z_near / z_surf), 0.00001, 0.99999);
+
+    var g: GbufOut;
+    g.albedo = vec4<f32>(v_in.color.rgb, f32(v_in.v_flags) * (1.0 / 255.0));
+    g.depth_lin = z_surf;
+    g.attr = vec4<f32>(v_in.uv.x, v_in.uv.y, v_in.v_meta.y, clamp(v_in.v_meta.x * (1.0 / 4000.0), 0.0, 2.0));
+    g.depth_hw = frag_d;
+    return g;
+}
+
+@fragment
+fn fs_translucent(v_in: VsOut) -> @location(0) vec4<f32> {
+    let r2 = dot(v_in.uv, v_in.uv);
+    if (r2 > 1.0) {
+        discard;
+    }
+    let nz = sqrt(max(0.0, 1.0 - r2));
     let n = normalize(vec3<f32>(v_in.uv.x, v_in.uv.y, nz));
     let light_dir = normalize(vec3<f32>(0.45, 0.72, 0.53));
     let view_dir = vec3<f32>(0.0, 0.0, 1.0);
@@ -137,11 +172,19 @@ fn fs_main(v_in: VsOut) -> @location(0) vec4<f32> {
 
     let ndl = max(0.0, dot(n, light_dir));
     let fill = max(0.0, dot(n, normalize(vec3<f32>(-0.55, -0.25, 0.35)))) * 0.28;
-    let spec = pow(max(0.0, dot(n, half_vec)), 28.0) * 0.38;
+    let spec = pow(max(0.0, dot(n, half_vec)), 32.0) * 0.45;
     let fresnel = pow(1.0 - nz, 3.0);
 
-    let base = v_in.color.rgb;
-    var lit = base * (0.28 + 0.78 * ndl + fill) + vec3<f32>(spec);
+    var base = v_in.color.rgb;
+    let mat_id = v_in.v_flags & 31u;
+    let dmg = v_in.v_meta.y;
+    // Frosted white-blue shatter craze on damaged glass/ice
+    if ((mat_id == 25u || mat_id == 29u) && dmg > 0.25) {
+        let frost = min(0.72, (dmg - 0.25) * 0.96);
+        base = mix(base, vec3<f32>(0.93, 0.97, 1.0), frost);
+    }
+
+    var lit = base * (0.30 + 0.74 * ndl + fill) + vec3<f32>(spec);
 
     // Subtle emissive thermal glow for hot particles
     let temp_k = v_in.v_meta.x;
@@ -151,12 +194,8 @@ fn fs_main(v_in: VsOut) -> @location(0) vec4<f32> {
         lit = mix(lit, ember, glow * 0.75);
     }
 
-    var alpha = v_in.color.a;
-    if (alpha < 0.99) {
-        // Glass/gel/water edge Fresnel highlight
-        lit = lit + vec3<f32>(0.65, 0.85, 1.0) * fresnel * 0.35;
-        alpha = clamp(alpha + fresnel * 0.28, 0.12, 0.88);
-    }
-
+    // Glass/gel/water edge Fresnel highlight
+    lit = lit + vec3<f32>(0.65, 0.85, 1.0) * fresnel * 0.38;
+    let alpha = clamp(v_in.color.a + fresnel * 0.30, 0.12, 0.88);
     return vec4<f32>(lit, alpha);
 }

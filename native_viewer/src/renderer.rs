@@ -1,8 +1,12 @@
 //! Offscreen wgpu (DirectX 12 / Vulkan) 3D particle renderer with:
-//! - Scaled render target (`render_scale` 0.5x..1.0x for Surface Pro 5 3K screens)
-//! - 2-pass opaque + alpha-blended translucent PBR point-sprites
-//! - Zero-upload drag-LOD via `lod_stride` uniform
-//! - Domain bounding box, floor grid, and RGB origin axis triad
+//! - Scaled render target (`render_scale` 0.5x..1.0x for high-DPI / iGPU screens)
+//! - 4-stage deferred GPU pipeline (all WGSL 1.0, zero optional GPU features):
+//!     1. Opaque G-buffer pass (`g_albedo`, `g_depth_a` R32Float, `g_attr` Rgba16Float)
+//!     2. Optional separable crease-preserving bilateral depth smoothing (`smooth_surface`)
+//!     3. Deferred PBR + Cinema FX resolve pass (SSAO, cast shadows, HDRI, blackbody glow, ACES)
+//!     4. Optional quarter-res HDR thermal bloom + additive composite
+//!     5. Wireframe domain box / grid + translucent X-Ray overlay pass
+//! - Zero-upload drag-LOD via `lod_stride` uniform + 24-byte packed `ParticleGpu`
 
 use std::sync::Arc;
 
@@ -18,13 +22,19 @@ use crate::materials::{
 };
 use crate::npz_loader::DecodedFrame;
 
+pub const Z_NEAR: f32 = 0.02;
+pub const Z_FAR: f32 = 50.0;
+pub const FOV_Y_DEG: f32 = 42.0;
+
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
 pub struct ParticleGpu {
-    pub pos: [f32; 3],
-    pub mat_id: u32,
-    pub color_alpha: [f32; 4],
-    pub meta: [f32; 4], // temp_k, damage, is_proj, radius_mul
+    pub px: f32,
+    pub py: f32,
+    pub pz: f32,
+    pub rgba8: u32,  // packed little-endian RGBA8 normalized [0..1]
+    pub flags: u32,  // bits 0..8 = mat_id, bit 8 = is_proj, bits 16..24 = damage u8
+    pub temp_k: f32,
 }
 
 #[repr(C)]
@@ -34,15 +44,38 @@ pub struct UniformsGpu {
     pub cam_right: [f32; 4],
     pub cam_up: [f32; 4],
     pub cam_fwd: [f32; 4],
+    pub cam_pos: [f32; 4],   // xyz = eye pos, w = z_near
+    pub proj_info: [f32; 4], // z_far, tan_half_fov, armor_r_scale, proj_r_scale
     pub slice_min: [f32; 4],
     pub slice_max: [f32; 4],
     pub domain_center: [f32; 4],
-    pub params: [f32; 4], // point_radius_m, spall_scale, hide_he, pass_mode
-    pub extra: [u32; 4],  // lod_stride, slice_mode, _pad, light_theme
+    pub params: [f32; 4],    // point_radius_m, spall_scale, hide_he, pass_mode
+    pub extra: [u32; 4],     // lod_stride, slice_mode, hide_spall_dust, light_theme
     pub mat_vis_mask: u32,
     pub particle_count: u32,
     pub _pad0: u32,
     pub _pad1: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+struct BilateralUniformsGpu {
+    dir_step: [i32; 4], // xy = dir, z = radius, w = 0
+    params: [f32; 4],   // x = z_thresh, y = sigma_spatial, zw = 0
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+struct ResolveUniformsGpu {
+    size_info: [f32; 4], // width, height, tan_half_fov, aspect
+    fx_params: [f32; 4], // point_radius_m, exposure, smooth_on, cinema_on
+    fx_flags: [u32; 4],  // fx_shadows, fx_vignette, light_theme, is_material_mode
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+struct BloomUniformsGpu {
+    dir_and_gain: [f32; 4], // xy = blur dir, z = composite gain, w = 0
 }
 
 #[repr(C)]
@@ -60,6 +93,7 @@ struct LineUniforms {
 
 pub struct RenderParams {
     pub view_proj: Mat4,
+    pub cam_pos: Vec3,
     pub cam_right: Vec3,
     pub cam_up: Vec3,
     pub cam_fwd: Vec3,
@@ -74,33 +108,144 @@ pub struct RenderParams {
     pub lod_stride: u32,
     pub light_theme: bool,
     pub has_translucent: bool,
+    // Smooth surface & Cinema FX
+    pub smooth_surface: bool,
+    pub smooth_iters: u32,
+    pub armor_radius_scale: f32,
+    pub proj_radius_scale: f32,
+    pub hide_spall_dust: bool,
+    pub cinema_fx: bool,
+    pub fx_shadows: bool,
+    pub fx_bloom: bool,
+    pub fx_vignette: bool,
+    pub fx_exposure: f32,
+    pub is_material_mode: bool,
+    pub is_dragging: bool,
+}
+
+struct OffscreenTargets {
+    _color_tex: wgpu::Texture,
+    color_view: wgpu::TextureView,
+    _depth_tex: wgpu::Texture,
+    depth_view: wgpu::TextureView,
+    _g_albedo_tex: wgpu::Texture,
+    g_albedo_view: wgpu::TextureView,
+    _g_depth_a_tex: wgpu::Texture,
+    g_depth_a_view: wgpu::TextureView,
+    _g_depth_b_tex: wgpu::Texture,
+    g_depth_b_view: wgpu::TextureView,
+    _g_attr_tex: wgpu::Texture,
+    g_attr_view: wgpu::TextureView,
+    _bloom_a_tex: wgpu::Texture,
+    bloom_a_view: wgpu::TextureView,
+    _bloom_b_tex: wgpu::Texture,
+    bloom_b_view: wgpu::TextureView,
+    bilateral_h_bg: wgpu::BindGroup,
+    bilateral_v_bg: wgpu::BindGroup,
+    resolve_bg: wgpu::BindGroup,
+    bloom_extract_bg: wgpu::BindGroup,
+    bloom_a_sample_bg: wgpu::BindGroup,
+    bloom_b_sample_bg: wgpu::BindGroup,
 }
 
 pub struct SceneRenderer {
     device: Arc<wgpu::Device>,
     queue: Arc<wgpu::Queue>,
-    opaque_pipeline: wgpu::RenderPipeline,
+    // Pipelines
+    gbuffer_pipeline: wgpu::RenderPipeline,
     trans_pipeline: wgpu::RenderPipeline,
+    bilateral_pipeline: wgpu::RenderPipeline,
+    resolve_pipeline: wgpu::RenderPipeline,
+    bloom_extract_pipeline: wgpu::RenderPipeline,
+    bloom_blur_pipeline: wgpu::RenderPipeline,
+    bloom_composite_pipeline: wgpu::RenderPipeline,
     line_pipeline: wgpu::RenderPipeline,
+    // Layouts & samplers
     particle_bgl: wgpu::BindGroupLayout,
+    bilateral_bgl: wgpu::BindGroupLayout,
+    resolve_bgl: wgpu::BindGroupLayout,
+    bloom_extract_bgl: wgpu::BindGroupLayout,
+    bloom_sample_bgl: wgpu::BindGroupLayout,
+    linear_sampler: wgpu::Sampler,
+    empty_bg: wgpu::BindGroup,
+    // Uniform buffers & static bind groups
     uniform_opaque: wgpu::Buffer,
     uniform_trans: wgpu::Buffer,
+    bilateral_h_u: wgpu::Buffer,
+    bilateral_v_u: wgpu::Buffer,
+    resolve_u: wgpu::Buffer,
+    bloom_h_u_bg: wgpu::BindGroup,
+    bloom_v_u_bg: wgpu::BindGroup,
     line_uniform: wgpu::Buffer,
     line_bg: wgpu::BindGroup,
+    // Geometry / particle buffers
     line_vb: wgpu::Buffer,
     line_vert_count: u32,
     particle_vb: wgpu::Buffer,
     particle_capacity: usize,
     particle_count: u32,
+    upload_stride: u32,
     particle_bg_opaque: wgpu::BindGroup,
     particle_bg_trans: wgpu::BindGroup,
-    color_tex: Option<wgpu::Texture>,
-    color_view: Option<wgpu::TextureView>,
-    depth_view: Option<wgpu::TextureView>,
+    // Targets
+    targets: Option<OffscreenTargets>,
     target_size: [u32; 2],
     pub egui_tex_id: Option<egui::TextureId>,
     pub upload_ms: f32,
     last_domain: [f32; 3],
+    last_light: bool,
+}
+
+fn tex_binding(binding: u32, filterable: bool) -> wgpu::BindGroupLayoutEntry {
+    wgpu::BindGroupLayoutEntry {
+        binding,
+        visibility: wgpu::ShaderStages::FRAGMENT,
+        ty: wgpu::BindingType::Texture {
+            sample_type: wgpu::TextureSampleType::Float { filterable },
+            view_dimension: wgpu::TextureViewDimension::D2,
+            multisampled: false,
+        },
+        count: None,
+    }
+}
+
+fn uniform_binding(binding: u32, visibility: wgpu::ShaderStages) -> wgpu::BindGroupLayoutEntry {
+    wgpu::BindGroupLayoutEntry {
+        binding,
+        visibility,
+        ty: wgpu::BindingType::Buffer {
+            ty: wgpu::BufferBindingType::Uniform,
+            has_dynamic_offset: false,
+            min_binding_size: None,
+        },
+        count: None,
+    }
+}
+
+fn make_target_tex(
+    device: &wgpu::Device,
+    label: &str,
+    width: u32,
+    height: u32,
+    format: wgpu::TextureFormat,
+    usage: wgpu::TextureUsages,
+) -> (wgpu::Texture, wgpu::TextureView) {
+    let tex = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some(label),
+        size: wgpu::Extent3d {
+            width,
+            height,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format,
+        usage,
+        view_formats: &[],
+    });
+    let view = tex.create_view(&wgpu::TextureViewDescriptor::default());
+    (tex, view)
 }
 
 impl SceneRenderer {
@@ -119,20 +264,44 @@ impl SceneRenderer {
             label: Some("lines_wgsl"),
             source: wgpu::ShaderSource::Wgsl(include_str!("shaders/lines.wgsl").into()),
         });
+        let bi_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("bilateral_wgsl"),
+            source: wgpu::ShaderSource::Wgsl(include_str!("shaders/bilateral.wgsl").into()),
+        });
+        let res_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("resolve_wgsl"),
+            source: wgpu::ShaderSource::Wgsl(include_str!("shaders/resolve.wgsl").into()),
+        });
+        let blm_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("bloom_wgsl"),
+            source: wgpu::ShaderSource::Wgsl(include_str!("shaders/bloom.wgsl").into()),
+        });
 
+        let empty_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("empty_bgl"),
+            entries: &[],
+        });
+        let empty_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("empty_bg"),
+            layout: &empty_bgl,
+            entries: &[],
+        });
+
+        let linear_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("linear_clamp_sampler"),
+            address_mode_u: wgpu::AddressMode::ClampToEdge,
+            address_mode_v: wgpu::AddressMode::ClampToEdge,
+            address_mode_w: wgpu::AddressMode::ClampToEdge,
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            ..Default::default()
+        });
+
+        // --- Particle G-Buffer & Translucent pipelines ---
         let particle_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("particle_bgl"),
             entries: &[
-                wgpu::BindGroupLayoutEntry {
-                    binding: 0,
-                    visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
-                    ty: wgpu::BindingType::Buffer {
-                        ty: wgpu::BufferBindingType::Uniform,
-                        has_dynamic_offset: false,
-                        min_binding_size: None,
-                    },
-                    count: None,
-                },
+                uniform_binding(0, wgpu::ShaderStages::VERTEX_FRAGMENT),
                 wgpu::BindGroupLayoutEntry {
                     binding: 1,
                     visibility: wgpu::ShaderStages::VERTEX,
@@ -145,69 +314,307 @@ impl SceneRenderer {
                 },
             ],
         });
-
         let p_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("particle_layout"),
             bind_group_layouts: &[&particle_bgl],
             push_constant_ranges: &[],
         });
 
-        let make_p_pipe = |label: &str, depth_write: bool, blend: Option<wgpu::BlendState>| {
-            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                label: Some(label),
-                layout: Some(&p_layout),
-                vertex: wgpu::VertexState {
-                    module: &p_shader,
-                    entry_point: "vs_main",
-                    buffers: &[],
-                    compilation_options: Default::default(),
-                },
-                fragment: Some(wgpu::FragmentState {
-                    module: &p_shader,
-                    entry_point: "fs_main",
-                    targets: &[Some(wgpu::ColorTargetState {
-                        format: target_format,
-                        blend,
+        let gbuffer_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("particles_gbuffer"),
+            layout: Some(&p_layout),
+            vertex: wgpu::VertexState {
+                module: &p_shader,
+                entry_point: "vs_main",
+                buffers: &[],
+                compilation_options: Default::default(),
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &p_shader,
+                entry_point: "fs_gbuffer",
+                targets: &[
+                    Some(wgpu::ColorTargetState {
+                        format: wgpu::TextureFormat::Rgba8Unorm,
+                        blend: None,
                         write_mask: wgpu::ColorWrites::ALL,
-                    })],
-                    compilation_options: Default::default(),
-                }),
-                primitive: wgpu::PrimitiveState {
-                    topology: wgpu::PrimitiveTopology::TriangleList,
-                    ..Default::default()
+                    }),
+                    Some(wgpu::ColorTargetState {
+                        format: wgpu::TextureFormat::R32Float,
+                        blend: None,
+                        write_mask: wgpu::ColorWrites::ALL,
+                    }),
+                    Some(wgpu::ColorTargetState {
+                        format: wgpu::TextureFormat::Rgba16Float,
+                        blend: None,
+                        write_mask: wgpu::ColorWrites::ALL,
+                    }),
+                ],
+                compilation_options: Default::default(),
+            }),
+            primitive: wgpu::PrimitiveState {
+                topology: wgpu::PrimitiveTopology::TriangleList,
+                ..Default::default()
+            },
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: wgpu::TextureFormat::Depth32Float,
+                depth_write_enabled: true,
+                depth_compare: wgpu::CompareFunction::LessEqual,
+                stencil: wgpu::StencilState::default(),
+                bias: wgpu::DepthBiasState::default(),
+            }),
+            multisample: wgpu::MultisampleState::default(),
+            multiview: None,
+            cache: None,
+        });
+
+        let trans_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("particles_translucent"),
+            layout: Some(&p_layout),
+            vertex: wgpu::VertexState {
+                module: &p_shader,
+                entry_point: "vs_main",
+                buffers: &[],
+                compilation_options: Default::default(),
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &p_shader,
+                entry_point: "fs_translucent",
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: target_format,
+                    blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+                compilation_options: Default::default(),
+            }),
+            primitive: wgpu::PrimitiveState {
+                topology: wgpu::PrimitiveTopology::TriangleList,
+                ..Default::default()
+            },
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: wgpu::TextureFormat::Depth32Float,
+                depth_write_enabled: false,
+                depth_compare: wgpu::CompareFunction::LessEqual,
+                stencil: wgpu::StencilState::default(),
+                bias: wgpu::DepthBiasState::default(),
+            }),
+            multisample: wgpu::MultisampleState::default(),
+            multiview: None,
+            cache: None,
+        });
+
+        // --- Bilateral depth smoothing pipeline ---
+        let bilateral_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("bilateral_bgl"),
+            entries: &[
+                uniform_binding(0, wgpu::ShaderStages::FRAGMENT),
+                tex_binding(1, false), // g_depth R32Float
+                tex_binding(2, false), // g_albedo Rgba8Unorm
+            ],
+        });
+        let bilateral_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("bilateral_layout"),
+            bind_group_layouts: &[&bilateral_bgl],
+            push_constant_ranges: &[],
+        });
+        let bilateral_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("bilateral_pipeline"),
+            layout: Some(&bilateral_layout),
+            vertex: wgpu::VertexState {
+                module: &bi_shader,
+                entry_point: "vs_quad",
+                buffers: &[],
+                compilation_options: Default::default(),
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &bi_shader,
+                entry_point: "fs_bilateral",
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: wgpu::TextureFormat::R32Float,
+                    blend: None,
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+                compilation_options: Default::default(),
+            }),
+            primitive: wgpu::PrimitiveState {
+                topology: wgpu::PrimitiveTopology::TriangleList,
+                ..Default::default()
+            },
+            depth_stencil: None,
+            multisample: wgpu::MultisampleState::default(),
+            multiview: None,
+            cache: None,
+        });
+
+        // --- Deferred PBR + Cinema FX resolve pipeline ---
+        let resolve_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("resolve_bgl"),
+            entries: &[
+                uniform_binding(0, wgpu::ShaderStages::FRAGMENT),
+                tex_binding(1, false), // g_albedo
+                tex_binding(2, false), // g_depth R32Float
+                tex_binding(3, false), // g_attr Rgba16Float
+            ],
+        });
+        let resolve_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("resolve_layout"),
+            bind_group_layouts: &[&resolve_bgl],
+            push_constant_ranges: &[],
+        });
+        let resolve_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("resolve_pipeline"),
+            layout: Some(&resolve_layout),
+            vertex: wgpu::VertexState {
+                module: &res_shader,
+                entry_point: "vs_quad",
+                buffers: &[],
+                compilation_options: Default::default(),
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &res_shader,
+                entry_point: "fs_resolve",
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: target_format,
+                    blend: None,
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+                compilation_options: Default::default(),
+            }),
+            primitive: wgpu::PrimitiveState {
+                topology: wgpu::PrimitiveTopology::TriangleList,
+                ..Default::default()
+            },
+            depth_stencil: None,
+            multisample: wgpu::MultisampleState::default(),
+            multiview: None,
+            cache: None,
+        });
+
+        // --- Quarter-res HDR thermal bloom pipelines ---
+        let bloom_u_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("bloom_u_bgl"),
+            entries: &[uniform_binding(0, wgpu::ShaderStages::FRAGMENT)],
+        });
+        let bloom_extract_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("bloom_extract_bgl"),
+            entries: &[
+                tex_binding(0, false), // g_attr
+                tex_binding(1, false), // g_albedo
+            ],
+        });
+        let bloom_sample_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("bloom_sample_bgl"),
+            entries: &[
+                tex_binding(0, true), // Rgba16Float filterable
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
                 },
-                depth_stencil: Some(wgpu::DepthStencilState {
-                    format: wgpu::TextureFormat::Depth32Float,
-                    depth_write_enabled: depth_write,
-                    depth_compare: wgpu::CompareFunction::LessEqual,
-                    stencil: wgpu::StencilState::default(),
-                    bias: wgpu::DepthBiasState::default(),
-                }),
-                multisample: wgpu::MultisampleState::default(),
-                multiview: None,
-                cache: None,
-            })
-        };
+            ],
+        });
+        let bloom_extract_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("bloom_extract_layout"),
+            bind_group_layouts: &[&bloom_u_bgl, &bloom_extract_bgl],
+            push_constant_ranges: &[],
+        });
+        let bloom_sample_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("bloom_sample_layout"),
+            bind_group_layouts: &[&bloom_u_bgl, &empty_bgl, &bloom_sample_bgl],
+            push_constant_ranges: &[],
+        });
 
-        let opaque_pipeline = make_p_pipe("particles_opaque", true, Some(wgpu::BlendState::REPLACE));
-        let trans_pipeline = make_p_pipe(
-            "particles_translucent",
-            false,
-            Some(wgpu::BlendState::ALPHA_BLENDING),
-        );
+        let bloom_extract_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("bloom_extract"),
+            layout: Some(&bloom_extract_layout),
+            vertex: wgpu::VertexState {
+                module: &blm_shader,
+                entry_point: "vs_quad",
+                buffers: &[],
+                compilation_options: Default::default(),
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &blm_shader,
+                entry_point: "fs_extract",
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: wgpu::TextureFormat::Rgba16Float,
+                    blend: None,
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+                compilation_options: Default::default(),
+            }),
+            primitive: wgpu::PrimitiveState::default(),
+            depth_stencil: None,
+            multisample: wgpu::MultisampleState::default(),
+            multiview: None,
+            cache: None,
+        });
+        let bloom_blur_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("bloom_blur"),
+            layout: Some(&bloom_sample_layout),
+            vertex: wgpu::VertexState {
+                module: &blm_shader,
+                entry_point: "vs_quad",
+                buffers: &[],
+                compilation_options: Default::default(),
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &blm_shader,
+                entry_point: "fs_blur",
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: wgpu::TextureFormat::Rgba16Float,
+                    blend: None,
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+                compilation_options: Default::default(),
+            }),
+            primitive: wgpu::PrimitiveState::default(),
+            depth_stencil: None,
+            multisample: wgpu::MultisampleState::default(),
+            multiview: None,
+            cache: None,
+        });
+        let bloom_composite_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("bloom_composite"),
+            layout: Some(&bloom_sample_layout),
+            vertex: wgpu::VertexState {
+                module: &blm_shader,
+                entry_point: "vs_quad",
+                buffers: &[],
+                compilation_options: Default::default(),
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &blm_shader,
+                entry_point: "fs_composite",
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: target_format,
+                    blend: Some(wgpu::BlendState {
+                        color: wgpu::BlendComponent {
+                            src_factor: wgpu::BlendFactor::One,
+                            dst_factor: wgpu::BlendFactor::One,
+                            operation: wgpu::BlendOperation::Add,
+                        },
+                        alpha: wgpu::BlendComponent {
+                            src_factor: wgpu::BlendFactor::Zero,
+                            dst_factor: wgpu::BlendFactor::One,
+                            operation: wgpu::BlendOperation::Add,
+                        },
+                    }),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+                compilation_options: Default::default(),
+            }),
+            primitive: wgpu::PrimitiveState::default(),
+            depth_stencil: None,
+            multisample: wgpu::MultisampleState::default(),
+            multiview: None,
+            cache: None,
+        });
 
+        // --- Domain wireframe line pipeline ---
         let line_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("line_bgl"),
-            entries: &[wgpu::BindGroupLayoutEntry {
-                binding: 0,
-                visibility: wgpu::ShaderStages::VERTEX,
-                ty: wgpu::BindingType::Buffer {
-                    ty: wgpu::BufferBindingType::Uniform,
-                    has_dynamic_offset: false,
-                    min_binding_size: None,
-                },
-                count: None,
-            }],
+            entries: &[uniform_binding(0, wgpu::ShaderStages::VERTEX)],
         });
         let line_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("line_layout"),
@@ -264,24 +671,50 @@ impl SceneRenderer {
             cache: None,
         });
 
-        let uniform_opaque = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("uniform_opaque"),
-            size: std::mem::size_of::<UniformsGpu>() as u64,
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
+        let make_ubuf = |label: &str, size: usize| {
+            device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some(label),
+                size: size as u64,
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            })
+        };
+
+        let uniform_opaque = make_ubuf("uniform_opaque", std::mem::size_of::<UniformsGpu>());
+        let uniform_trans = make_ubuf("uniform_trans", std::mem::size_of::<UniformsGpu>());
+        let bilateral_h_u = make_ubuf("bilateral_h_u", std::mem::size_of::<BilateralUniformsGpu>());
+        let bilateral_v_u = make_ubuf("bilateral_v_u", std::mem::size_of::<BilateralUniformsGpu>());
+        let resolve_u = make_ubuf("resolve_u", std::mem::size_of::<ResolveUniformsGpu>());
+        let bloom_h_u = make_ubuf("bloom_h_u", std::mem::size_of::<BloomUniformsGpu>());
+        let bloom_v_u = make_ubuf("bloom_v_u", std::mem::size_of::<BloomUniformsGpu>());
+        queue.write_buffer(
+            &bloom_h_u,
+            0,
+            bytemuck::bytes_of(&BloomUniformsGpu { dir_and_gain: [1.0, 0.0, 0.55, 0.0] }),
+        );
+        queue.write_buffer(
+            &bloom_v_u,
+            0,
+            bytemuck::bytes_of(&BloomUniformsGpu { dir_and_gain: [0.0, 1.0, 0.55, 0.0] }),
+        );
+        let bloom_h_u_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("bloom_h_u_bg"),
+            layout: &bloom_u_bgl,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: bloom_h_u.as_entire_binding(),
+            }],
         });
-        let uniform_trans = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("uniform_trans"),
-            size: std::mem::size_of::<UniformsGpu>() as u64,
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
+        let bloom_v_u_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("bloom_v_u_bg"),
+            layout: &bloom_u_bgl,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: bloom_v_u.as_entire_binding(),
+            }],
         });
-        let line_uniform = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("line_uniform"),
-            size: std::mem::size_of::<LineUniforms>() as u64,
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
+
+        let line_uniform = make_ubuf("line_uniform", std::mem::size_of::<LineUniforms>());
         let line_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("line_bg"),
             layout: &line_bgl,
@@ -324,12 +757,28 @@ impl SceneRenderer {
         Self {
             device,
             queue,
-            opaque_pipeline,
+            gbuffer_pipeline,
             trans_pipeline,
+            bilateral_pipeline,
+            resolve_pipeline,
+            bloom_extract_pipeline,
+            bloom_blur_pipeline,
+            bloom_composite_pipeline,
             line_pipeline,
             particle_bgl,
+            bilateral_bgl,
+            resolve_bgl,
+            bloom_extract_bgl,
+            bloom_sample_bgl,
+            linear_sampler,
+            empty_bg,
             uniform_opaque,
             uniform_trans,
+            bilateral_h_u,
+            bilateral_v_u,
+            resolve_u,
+            bloom_h_u_bg,
+            bloom_v_u_bg,
             line_uniform,
             line_bg,
             line_vb,
@@ -337,15 +786,15 @@ impl SceneRenderer {
             particle_vb,
             particle_capacity: init_cap,
             particle_count: 0,
+            upload_stride: 1,
             particle_bg_opaque,
             particle_bg_trans,
-            color_tex: None,
-            color_view: None,
-            depth_view: None,
+            targets: None,
             target_size: [0, 0],
             egui_tex_id: None,
             upload_ms: 0.0,
             last_domain: default_dom,
+            last_light: false,
         }
     }
 
@@ -367,7 +816,6 @@ impl SceneRenderer {
             verts.push(LineVertex { pos: b, color: c });
         };
 
-        // Wireframe domain box
         let corners = [
             [0.0, 0.0, 0.0],
             [lx, 0.0, 0.0],
@@ -386,7 +834,6 @@ impl SceneRenderer {
             push_l(corners[i], corners[j], box_c);
         }
 
-        // Subtle floor grid on y = 0
         let step = 0.2f32;
         let mut x = step;
         while x < lx - 0.01 {
@@ -399,7 +846,6 @@ impl SceneRenderer {
             z += step;
         }
 
-        // RGB axis triad at origin
         let axis_len = (lx.min(ly).min(lz) * 0.22).max(0.12);
         push_l([0.0, 0.0, 0.0], [axis_len, 0.0, 0.0], [0.95, 0.28, 0.28, 0.95]);
         push_l([0.0, 0.0, 0.0], [0.0, axis_len, 0.0], [0.22, 0.90, 0.42, 0.95]);
@@ -422,11 +868,13 @@ impl SceneRenderer {
         if (dom[0] - self.last_domain[0]).abs() > 1e-4
             || (dom[1] - self.last_domain[1]).abs() > 1e-4
             || (dom[2] - self.last_domain[2]).abs() > 1e-4
+            || light != self.last_light
         {
             let (vb, cnt) = Self::build_domain_lines(&self.device, dom, light);
             self.line_vb = vb;
             self.line_vert_count = cnt;
             self.last_domain = dom;
+            self.last_light = light;
         }
     }
 
@@ -442,8 +890,17 @@ impl SceneRenderer {
         let n = frame.num_particles;
         if n == 0 {
             self.particle_count = 0;
+            self.upload_stride = 1;
             return false;
         }
+
+        // Respect the active GPU's buffer/SSBO binding limits (never panic on huge runs or iGPUs)
+        let lim = self.device.limits();
+        let max_bytes =
+            (lim.max_buffer_size as usize).min(lim.max_storage_buffer_binding_size as usize);
+        let max_fit = (max_bytes / std::mem::size_of::<ParticleGpu>()).max(1);
+        let upload_stride = (n + max_fit - 1) / max_fit;
+        let upload_n = (n + upload_stride - 1) / upload_stride;
 
         let pos = &frame.pos;
         let mats = &frame.mat_id;
@@ -454,25 +911,16 @@ impl SceneRenderer {
         let stress = frame.stress_gpa.as_deref();
         let temp = frame.temp_k.as_deref();
 
-        let gpu_pts: Vec<ParticleGpu> = (0..n)
+        let gpu_pts: Vec<ParticleGpu> = (0..upload_n)
             .into_par_iter()
-            .map(|i| {
+            .map(|k| {
+                let i = k * upload_stride;
                 let m = mats[i] as u32;
-                let ip = projs[i] as f32;
+                let ip = projs[i];
                 let d_val = dmg.map(|a| a[i]).unwrap_or(0.0);
                 let t_val = temp.map(|a| a[i]).unwrap_or(298.0);
                 let rgb = match mode {
-                    VisualMode::Material => {
-                        let mut c = mat_rgb_f32(m);
-                        // Subtle raw-metal brighten on fractured steel/armor
-                        if d_val > 0.65 && matches!(m, 0 | 4 | 9 | 12 | 17 | 18) {
-                            let mix = (d_val - 0.65).min(0.35) * 0.6;
-                            c[0] = (c[0] + mix * 0.28).min(1.0);
-                            c[1] = (c[1] + mix * 0.30).min(1.0);
-                            c[2] = (c[2] + mix * 0.34).min(1.0);
-                        }
-                        c
-                    }
+                    VisualMode::Material => mat_rgb_f32(m),
                     VisualMode::Velocity => cmap_velocity(speed.map(|a| a[i]).unwrap_or(0.0)),
                     VisualMode::Damage => cmap_damage(d_val),
                     VisualMode::Pressure => cmap_pressure(pres.map(|a| a[i]).unwrap_or(0.0)),
@@ -484,22 +932,32 @@ impl SceneRenderer {
                 } else {
                     1.0
                 };
-                let r_mul = if ip > 0.5 { 1.15 } else { 1.0 };
+                let r = ((rgb[0].clamp(0.0, 1.0) * 255.0).round() as u32).min(255);
+                let g = ((rgb[1].clamp(0.0, 1.0) * 255.0).round() as u32).min(255);
+                let b = ((rgb[2].clamp(0.0, 1.0) * 255.0).round() as u32).min(255);
+                let a = ((alpha.clamp(0.0, 1.0) * 255.0).round() as u32).min(255);
+                let rgba8 = r | (g << 8) | (b << 16) | (a << 24);
+                let dmg_u8 = ((d_val.clamp(0.0, 1.0) * 255.0).round() as u32).min(255);
+                let flags = (m & 0xFF) | (if ip != 0 { 1u32 << 8 } else { 0u32 }) | (dmg_u8 << 16);
                 ParticleGpu {
-                    pos: [pos[i * 3], pos[i * 3 + 1], pos[i * 3 + 2]],
-                    mat_id: m,
-                    color_alpha: [rgb[0], rgb[1], rgb[2], alpha],
-                    meta: [t_val, d_val, ip, r_mul],
+                    px: pos[i * 3],
+                    py: pos[i * 3 + 1],
+                    pz: pos[i * 3 + 2],
+                    rgba8,
+                    flags,
+                    temp_k: t_val,
                 }
             })
             .collect();
 
         let has_trans = translucent_xray
             && mode == VisualMode::Material
-            && mats.iter().any(|&m| is_translucent_mat(m as u32));
+            && (0..upload_n)
+                .into_par_iter()
+                .any(|k| is_translucent_mat(mats[k * upload_stride] as u32));
 
-        if n > self.particle_capacity {
-            let new_cap = (n as f64 * 1.25) as usize;
+        if upload_n > self.particle_capacity {
+            let new_cap = ((upload_n as f64 * 1.25) as usize).min(max_fit).max(upload_n);
             self.particle_vb = self.device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("particles_ssbo"),
                 size: (new_cap * std::mem::size_of::<ParticleGpu>()) as u64,
@@ -539,94 +997,156 @@ impl SceneRenderer {
 
         self.queue
             .write_buffer(&self.particle_vb, 0, bytemuck::cast_slice(&gpu_pts));
-        self.particle_count = n as u32;
+        self.particle_count = upload_n as u32;
+        self.upload_stride = upload_stride as u32;
         self.upload_ms = t0.elapsed().as_secs_f32() * 1000.0;
         has_trans
     }
 
-    pub fn ensure_targets(&mut self, width: u32, height: u32, egui_renderer: Option<&egui_wgpu::Renderer>) -> bool {
+    pub fn ensure_targets(&mut self, width: u32, height: u32, _egui_renderer: Option<&egui_wgpu::Renderer>) -> bool {
         let w = width.max(64).min(4096);
         let h = height.max(64).min(4096);
-        if self.target_size == [w, h] && self.color_view.is_some() {
+        if self.target_size == [w, h] && self.targets.is_some() {
             return false;
         }
-        let color_tex = self.device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("vp_color"),
-            size: wgpu::Extent3d {
-                width: w,
-                height: h,
-                depth_or_array_layers: 1,
-            },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::Rgba8Unorm,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
-            view_formats: &[],
-        });
-        let color_view = color_tex.create_view(&wgpu::TextureViewDescriptor::default());
+        let bw = (w / 4).max(16);
+        let bh = (h / 4).max(16);
+        let rt_bind = wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING;
 
-        let depth_tex = self.device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("vp_depth"),
-            size: wgpu::Extent3d {
-                width: w,
-                height: h,
-                depth_or_array_layers: 1,
-            },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::Depth32Float,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
-            view_formats: &[],
-        });
-        let depth_view = depth_tex.create_view(&wgpu::TextureViewDescriptor::default());
+        let (color_tex, color_view) = make_target_tex(&self.device, "vp_color", w, h, wgpu::TextureFormat::Rgba8Unorm, rt_bind);
+        let (depth_tex, depth_view) = make_target_tex(&self.device, "vp_depth", w, h, wgpu::TextureFormat::Depth32Float, wgpu::TextureUsages::RENDER_ATTACHMENT);
+        let (g_albedo_tex, g_albedo_view) = make_target_tex(&self.device, "g_albedo", w, h, wgpu::TextureFormat::Rgba8Unorm, rt_bind);
+        let (g_depth_a_tex, g_depth_a_view) = make_target_tex(&self.device, "g_depth_a", w, h, wgpu::TextureFormat::R32Float, rt_bind);
+        let (g_depth_b_tex, g_depth_b_view) = make_target_tex(&self.device, "g_depth_b", w, h, wgpu::TextureFormat::R32Float, rt_bind);
+        let (g_attr_tex, g_attr_view) = make_target_tex(&self.device, "g_attr", w, h, wgpu::TextureFormat::Rgba16Float, rt_bind);
+        let (bloom_a_tex, bloom_a_view) = make_target_tex(&self.device, "bloom_a", bw, bh, wgpu::TextureFormat::Rgba16Float, rt_bind);
+        let (bloom_b_tex, bloom_b_view) = make_target_tex(&self.device, "bloom_b", bw, bh, wgpu::TextureFormat::Rgba16Float, rt_bind);
 
-        self.color_tex = Some(color_tex);
-        self.color_view = Some(color_view);
-        self.depth_view = Some(depth_view);
+        let bilateral_h_bg = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("bilateral_h_bg"),
+            layout: &self.bilateral_bgl,
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: self.bilateral_h_u.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&g_depth_a_view) },
+                wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(&g_albedo_view) },
+            ],
+        });
+        let bilateral_v_bg = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("bilateral_v_bg"),
+            layout: &self.bilateral_bgl,
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: self.bilateral_v_u.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&g_depth_b_view) },
+                wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(&g_albedo_view) },
+            ],
+        });
+        let resolve_bg = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("resolve_bg"),
+            layout: &self.resolve_bgl,
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: self.resolve_u.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&g_albedo_view) },
+                wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(&g_depth_a_view) },
+                wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(&g_attr_view) },
+            ],
+        });
+        let bloom_extract_bg = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("bloom_extract_bg"),
+            layout: &self.bloom_extract_bgl,
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&g_attr_view) },
+                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&g_albedo_view) },
+            ],
+        });
+        let bloom_a_sample_bg = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("bloom_a_sample_bg"),
+            layout: &self.bloom_sample_bgl,
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&bloom_a_view) },
+                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(&self.linear_sampler) },
+            ],
+        });
+        let bloom_b_sample_bg = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("bloom_b_sample_bg"),
+            layout: &self.bloom_sample_bgl,
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&bloom_b_view) },
+                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(&self.linear_sampler) },
+            ],
+        });
+
+        self.targets = Some(OffscreenTargets {
+            _color_tex: color_tex,
+            color_view,
+            _depth_tex: depth_tex,
+            depth_view,
+            _g_albedo_tex: g_albedo_tex,
+            g_albedo_view,
+            _g_depth_a_tex: g_depth_a_tex,
+            g_depth_a_view,
+            _g_depth_b_tex: g_depth_b_tex,
+            g_depth_b_view,
+            _g_attr_tex: g_attr_tex,
+            g_attr_view,
+            _bloom_a_tex: bloom_a_tex,
+            bloom_a_view,
+            _bloom_b_tex: bloom_b_tex,
+            bloom_b_view,
+            bilateral_h_bg,
+            bilateral_v_bg,
+            resolve_bg,
+            bloom_extract_bg,
+            bloom_a_sample_bg,
+            bloom_b_sample_bg,
+        });
         self.target_size = [w, h];
-
-        let _ = egui_renderer; // handled by caller via render_state.renderer.write()
         true
     }
 
     pub fn sync_egui_texture(&mut self, render_state: &egui_wgpu::RenderState) {
-        let Some(ref view) = self.color_view else { return };
+        let Some(ref t) = self.targets else { return };
         let mut r = render_state.renderer.write();
         if let Some(id) = self.egui_tex_id {
-            r.update_egui_texture_from_wgpu_texture(&self.device, view, wgpu::FilterMode::Linear, id);
+            r.update_egui_texture_from_wgpu_texture(&self.device, &t.color_view, wgpu::FilterMode::Linear, id);
         } else {
-            let id = r.register_native_texture(&self.device, view, wgpu::FilterMode::Linear);
+            let id = r.register_native_texture(&self.device, &t.color_view, wgpu::FilterMode::Linear);
             self.egui_tex_id = Some(id);
         }
     }
 
     pub fn render(&self, params: &RenderParams) {
-        let (Some(ref cview), Some(ref dview)) = (&self.color_view, &self.depth_view) else {
-            return;
-        };
-
-        let bg = if params.light_theme {
-            wgpu::Color { r: 0.80, g: 0.88, b: 0.96, a: 1.0 }
-        } else {
-            wgpu::Color { r: 0.04, g: 0.06, b: 0.11, a: 1.0 }
-        };
+        let Some(ref t) = self.targets else { return };
+        let [tw, th] = self.target_size;
+        let aspect = tw as f32 / th.max(1) as f32;
+        let tan_half_fov = (FOV_Y_DEG.to_radians() * 0.5).tan();
 
         let [lx, ly, lz] = params.domain_size;
         let stride = params.lod_stride.max(1);
         let instances = (self.particle_count + stride - 1) / stride;
+        let eff_radius = params.point_radius_m
+            * if self.upload_stride > 1 {
+                (self.upload_stride as f32).sqrt().min(2.0)
+            } else {
+                1.0
+            };
 
         let make_u = |pass_mode: f32| UniformsGpu {
             view_proj: params.view_proj.to_cols_array_2d(),
             cam_right: [params.cam_right.x, params.cam_right.y, params.cam_right.z, 0.0],
             cam_up: [params.cam_up.x, params.cam_up.y, params.cam_up.z, 0.0],
             cam_fwd: [params.cam_fwd.x, params.cam_fwd.y, params.cam_fwd.z, 0.0],
+            cam_pos: [params.cam_pos.x, params.cam_pos.y, params.cam_pos.z, Z_NEAR],
+            proj_info: [
+                Z_FAR,
+                tan_half_fov,
+                params.armor_radius_scale,
+                params.proj_radius_scale,
+            ],
             slice_min: [params.slice_min[0], params.slice_min[1], params.slice_min[2], 0.0],
             slice_max: [params.slice_max[0], params.slice_max[1], params.slice_max[2], 0.0],
             domain_center: [lx * 0.5, ly * 0.5, lz * 0.5, 0.0],
             params: [
-                params.point_radius_m,
+                eff_radius,
                 params.spall_scale,
                 if params.hide_he { 1.0 } else { 0.0 },
                 pass_mode,
@@ -634,7 +1154,7 @@ impl SceneRenderer {
             extra: [
                 stride,
                 if params.slice_quarter { 1 } else { 0 },
-                0,
+                if params.hide_spall_dust { 1 } else { 0 },
                 if params.light_theme { 1 } else { 0 },
             ],
             mat_vis_mask: params.mat_vis_mask,
@@ -647,6 +1167,42 @@ impl SceneRenderer {
         if params.has_translucent {
             self.queue.write_buffer(&self.uniform_trans, 0, bytemuck::bytes_of(&make_u(1.0)));
         }
+
+        let z_thresh = (eff_radius * 3.2).max(0.008);
+        self.queue.write_buffer(
+            &self.bilateral_h_u,
+            0,
+            bytemuck::bytes_of(&BilateralUniformsGpu {
+                dir_step: [1, 0, 3, 0],
+                params: [z_thresh, 2.0, 0.0, 0.0],
+            }),
+        );
+        self.queue.write_buffer(
+            &self.bilateral_v_u,
+            0,
+            bytemuck::bytes_of(&BilateralUniformsGpu {
+                dir_step: [0, 1, 3, 0],
+                params: [z_thresh, 2.0, 0.0, 0.0],
+            }),
+        );
+
+        let ru = ResolveUniformsGpu {
+            size_info: [tw as f32, th as f32, tan_half_fov, aspect],
+            fx_params: [
+                eff_radius,
+                params.fx_exposure,
+                if params.smooth_surface { 1.0 } else { 0.0 },
+                if params.cinema_fx { 1.0 } else { 0.0 },
+            ],
+            fx_flags: [
+                if params.fx_shadows && !params.is_dragging { 1 } else { 0 },
+                if params.fx_vignette { 1 } else { 0 },
+                if params.light_theme { 1 } else { 0 },
+                if params.is_material_mode { 1 } else { 0 },
+            ],
+        };
+        self.queue.write_buffer(&self.resolve_u, 0, bytemuck::bytes_of(&ru));
+
         let lu = LineUniforms {
             view_proj: params.view_proj.to_cols_array_2d(),
         };
@@ -655,19 +1211,39 @@ impl SceneRenderer {
         let mut encoder = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("vp_encoder"),
         });
+
+        // 1. Opaque G-Buffer Pass
         {
             let mut rpass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("vp_pass"),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: cview,
-                    resolve_target: None,
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(bg),
-                        store: wgpu::StoreOp::Store,
-                    },
-                })],
+                label: Some("gbuffer_pass"),
+                color_attachments: &[
+                    Some(wgpu::RenderPassColorAttachment {
+                        view: &t.g_albedo_view,
+                        resolve_target: None,
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                            store: wgpu::StoreOp::Store,
+                        },
+                    }),
+                    Some(wgpu::RenderPassColorAttachment {
+                        view: &t.g_depth_a_view,
+                        resolve_target: None,
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                            store: wgpu::StoreOp::Store,
+                        },
+                    }),
+                    Some(wgpu::RenderPassColorAttachment {
+                        view: &t.g_attr_view,
+                        resolve_target: None,
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                            store: wgpu::StoreOp::Store,
+                        },
+                    }),
+                ],
                 depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                    view: dview,
+                    view: &t.depth_view,
                     depth_ops: Some(wgpu::Operations {
                         load: wgpu::LoadOp::Clear(1.0),
                         store: wgpu::StoreOp::Store,
@@ -677,27 +1253,206 @@ impl SceneRenderer {
                 timestamp_writes: None,
                 occlusion_query_set: None,
             });
+            if instances > 0 {
+                rpass.set_pipeline(&self.gbuffer_pipeline);
+                rpass.set_bind_group(0, &self.particle_bg_opaque, &[]);
+                rpass.draw(0..6, 0..instances);
+            }
+        }
 
-            // Domain wireframe box & grid
+        // 2. Separable Crease-Preserving Bilateral Depth Smoothing
+        if params.smooth_surface && instances > 0 {
+            let eff_iters = if params.is_dragging {
+                1
+            } else {
+                params.smooth_iters.clamp(1, 6)
+            };
+            for _ in 0..eff_iters {
+                {
+                    let mut rp = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                        label: Some("bilateral_h"),
+                        color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                            view: &t.g_depth_b_view,
+                            resolve_target: None,
+                            ops: wgpu::Operations {
+                                load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                                store: wgpu::StoreOp::Store,
+                            },
+                        })],
+                        depth_stencil_attachment: None,
+                        timestamp_writes: None,
+                        occlusion_query_set: None,
+                    });
+                    rp.set_pipeline(&self.bilateral_pipeline);
+                    rp.set_bind_group(0, &t.bilateral_h_bg, &[]);
+                    rp.draw(0..3, 0..1);
+                }
+                {
+                    let mut rp = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                        label: Some("bilateral_v"),
+                        color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                            view: &t.g_depth_a_view,
+                            resolve_target: None,
+                            ops: wgpu::Operations {
+                                load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                                store: wgpu::StoreOp::Store,
+                            },
+                        })],
+                        depth_stencil_attachment: None,
+                        timestamp_writes: None,
+                        occlusion_query_set: None,
+                    });
+                    rp.set_pipeline(&self.bilateral_pipeline);
+                    rp.set_bind_group(0, &t.bilateral_v_bg, &[]);
+                    rp.draw(0..3, 0..1);
+                }
+            }
+        }
+
+        // 3. Deferred PBR + Cinema FX Resolve Pass
+        {
+            let mut rp = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("resolve_pass"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &t.color_view,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: None,
+                timestamp_writes: None,
+                occlusion_query_set: None,
+            });
+            rp.set_pipeline(&self.resolve_pipeline);
+            rp.set_bind_group(0, &t.resolve_bg, &[]);
+            rp.draw(0..3, 0..1);
+        }
+
+        // 4. Optional Quarter-Res HDR Thermal Bloom
+        if params.cinema_fx && params.fx_bloom && !params.is_dragging && instances > 0 {
+            {
+                let mut rp = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("bloom_extract"),
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view: &t.bloom_a_view,
+                        resolve_target: None,
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                            store: wgpu::StoreOp::Store,
+                        },
+                    })],
+                    depth_stencil_attachment: None,
+                    timestamp_writes: None,
+                    occlusion_query_set: None,
+                });
+                rp.set_pipeline(&self.bloom_extract_pipeline);
+                rp.set_bind_group(0, &self.bloom_h_u_bg, &[]);
+                rp.set_bind_group(1, &t.bloom_extract_bg, &[]);
+                rp.draw(0..3, 0..1);
+            }
+            {
+                let mut rp = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("bloom_blur_h"),
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view: &t.bloom_b_view,
+                        resolve_target: None,
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                            store: wgpu::StoreOp::Store,
+                        },
+                    })],
+                    depth_stencil_attachment: None,
+                    timestamp_writes: None,
+                    occlusion_query_set: None,
+                });
+                rp.set_pipeline(&self.bloom_blur_pipeline);
+                rp.set_bind_group(0, &self.bloom_h_u_bg, &[]);
+                rp.set_bind_group(1, &self.empty_bg, &[]);
+                rp.set_bind_group(2, &t.bloom_a_sample_bg, &[]);
+                rp.draw(0..3, 0..1);
+            }
+            {
+                let mut rp = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("bloom_blur_v"),
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view: &t.bloom_a_view,
+                        resolve_target: None,
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                            store: wgpu::StoreOp::Store,
+                        },
+                    })],
+                    depth_stencil_attachment: None,
+                    timestamp_writes: None,
+                    occlusion_query_set: None,
+                });
+                rp.set_pipeline(&self.bloom_blur_pipeline);
+                rp.set_bind_group(0, &self.bloom_v_u_bg, &[]);
+                rp.set_bind_group(1, &self.empty_bg, &[]);
+                rp.set_bind_group(2, &t.bloom_b_sample_bg, &[]);
+                rp.draw(0..3, 0..1);
+            }
+            {
+                let mut rp = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("bloom_composite"),
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view: &t.color_view,
+                        resolve_target: None,
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Load,
+                            store: wgpu::StoreOp::Store,
+                        },
+                    })],
+                    depth_stencil_attachment: None,
+                    timestamp_writes: None,
+                    occlusion_query_set: None,
+                });
+                rp.set_pipeline(&self.bloom_composite_pipeline);
+                rp.set_bind_group(0, &self.bloom_h_u_bg, &[]);
+                rp.set_bind_group(1, &self.empty_bg, &[]);
+                rp.set_bind_group(2, &t.bloom_a_sample_bg, &[]);
+                rp.draw(0..3, 0..1);
+            }
+        }
+
+        // 5. Overlay Pass: Domain wireframe lines + Translucent X-Ray particles
+        {
+            let mut rpass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("overlay_pass"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &t.color_view,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Load,
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                    view: &t.depth_view,
+                    depth_ops: Some(wgpu::Operations {
+                        load: wgpu::LoadOp::Load,
+                        store: wgpu::StoreOp::Store,
+                    }),
+                    stencil_ops: None,
+                }),
+                timestamp_writes: None,
+                occlusion_query_set: None,
+            });
+
             rpass.set_pipeline(&self.line_pipeline);
             rpass.set_bind_group(0, &self.line_bg, &[]);
             rpass.set_vertex_buffer(0, self.line_vb.slice(..));
             rpass.draw(0..self.line_vert_count, 0..1);
 
-            if instances > 0 {
-                // Pass 0: opaque particles (depth write ON)
-                rpass.set_pipeline(&self.opaque_pipeline);
-                rpass.set_bind_group(0, &self.particle_bg_opaque, &[]);
+            if instances > 0 && params.has_translucent {
+                rpass.set_pipeline(&self.trans_pipeline);
+                rpass.set_bind_group(0, &self.particle_bg_trans, &[]);
                 rpass.draw(0..6, 0..instances);
-
-                // Pass 1: translucent Gel / Glass / Water / Ice (depth test ON, depth write OFF)
-                if params.has_translucent {
-                    rpass.set_pipeline(&self.trans_pipeline);
-                    rpass.set_bind_group(0, &self.particle_bg_trans, &[]);
-                    rpass.draw(0..6, 0..instances);
-                }
             }
         }
+
         self.queue.submit(Some(encoder.finish()));
     }
 }
@@ -705,10 +1460,26 @@ impl SceneRenderer {
 #[cfg(test)]
 mod tests {
     #[test]
+    fn particle_gpu_layout_is_24_bytes() {
+        assert_eq!(std::mem::size_of::<super::ParticleGpu>(), 24);
+    }
+
+    #[test]
+    fn uniform_layouts_are_16_byte_aligned() {
+        assert_eq!(std::mem::size_of::<super::UniformsGpu>() % 16, 0);
+        assert_eq!(std::mem::size_of::<super::BilateralUniformsGpu>() % 16, 0);
+        assert_eq!(std::mem::size_of::<super::ResolveUniformsGpu>() % 16, 0);
+        assert_eq!(std::mem::size_of::<super::BloomUniformsGpu>() % 16, 0);
+    }
+
+    #[test]
     fn validate_wgsl_shaders() {
         for (name, src) in [
             ("particles.wgsl", include_str!("shaders/particles.wgsl")),
             ("lines.wgsl", include_str!("shaders/lines.wgsl")),
+            ("bilateral.wgsl", include_str!("shaders/bilateral.wgsl")),
+            ("resolve.wgsl", include_str!("shaders/resolve.wgsl")),
+            ("bloom.wgsl", include_str!("shaders/bloom.wgsl")),
         ] {
             let module = naga::front::wgsl::parse_str(src)
                 .unwrap_or_else(|e| panic!("WGSL parse error in {name}:\n{}", e.emit_to_string(src)));

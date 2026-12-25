@@ -1,4 +1,4 @@
-//! Native egui UI, camera controls, transport bar, Surface Pro 5 scaling & bookmarks.
+//! Native egui UI, camera controls, transport bar, performance scaling & bookmarks.
 
 use std::collections::HashMap;
 use std::fs;
@@ -69,7 +69,7 @@ pub struct FrameViewerApp {
     fps_smooth: f32,
 
     // Active GPU state
-    uploaded_key: Option<(u64, usize, VisualMode, bool)>,
+    uploaded_key: Option<(u64, usize, VisualMode, bool, u32)>,
     has_translucent: bool,
     last_particle_count: usize,
     last_load_ms: f32,
@@ -91,6 +91,16 @@ pub struct FrameViewerApp {
     hide_he: bool,
     point_radius_mm: f32,
     spall_scale: f32,
+    armor_radius_scale: f32,
+    proj_radius_scale: f32,
+    hide_spall_dust: bool,
+    smooth_surface: bool,
+    smooth_iters: u32,
+    cinema_fx: bool,
+    fx_shadows: bool,
+    fx_bloom: bool,
+    fx_vignette: bool,
+    fx_exposure: f32,
     mat_vis_mask: u32,
     slice_preset: SlicePreset,
     slice_min_n: [f32; 3],
@@ -98,7 +108,7 @@ pub struct FrameViewerApp {
     slice_slab_pos: f32,
     slice_slab_half: f32,
 
-    // Surface Pro 5 / performance settings
+    // Performance settings
     render_scale: f32,
     drag_lod_mode: u32, // 0=Auto, 1=1x, 2=2x, 4=4x
     cache_budget_mb: usize,
@@ -167,6 +177,16 @@ impl FrameViewerApp {
             hide_he: false,
             point_radius_mm: 5.0,
             spall_scale: 0.55,
+            armor_radius_scale: 1.25,
+            proj_radius_scale: 1.35,
+            hide_spall_dust: false,
+            smooth_surface: true,
+            smooth_iters: 3,
+            cinema_fx: true,
+            fx_shadows: true,
+            fx_bloom: true,
+            fx_vignette: true,
+            fx_exposure: 1.0,
             mat_vis_mask: u32::MAX,
             slice_preset: SlicePreset::None,
             slice_min_n: [0.0, 0.0, 0.0],
@@ -196,13 +216,71 @@ impl FrameViewerApp {
 
     fn needed_fields(&self) -> NeededFields {
         match self.visual_mode {
-            VisualMode::Material => NeededFields::NONE,
+            VisualMode::Material => {
+                if self.cinema_fx || self.hide_spall_dust || self.spall_scale < 0.99 {
+                    NeededFields(NeededFields::DAMAGE.0 | NeededFields::TEMP.0)
+                } else {
+                    NeededFields::NONE
+                }
+            }
             VisualMode::Velocity => NeededFields::VEL,
             VisualMode::Damage => NeededFields::DAMAGE,
             VisualMode::Pressure => NeededFields::PRESSURE,
             VisualMode::Stress => NeededFields::STRESS,
             VisualMode::Temperature => NeededFields::TEMP,
         }
+    }
+
+    fn apply_visual_preset(&mut self, preset: &str) {
+        match preset {
+            "studio_metal" => {
+                self.visual_mode = VisualMode::Material;
+                self.smooth_surface = true;
+                self.smooth_iters = 3;
+                self.cinema_fx = true;
+                self.fx_shadows = true;
+                self.fx_bloom = true;
+                self.fx_vignette = true;
+                self.fx_exposure = 1.0;
+                self.translucent_xray = true;
+                self.hide_spall_dust = false;
+                self.armor_radius_scale = 1.25;
+                self.proj_radius_scale = 1.35;
+                self.spall_scale = 0.55;
+            }
+            "thermal_stress" => {
+                self.visual_mode = VisualMode::Temperature;
+                self.smooth_surface = true;
+                self.smooth_iters = 3;
+                self.cinema_fx = true;
+                self.fx_shadows = true;
+                self.fx_bloom = true;
+                self.fx_vignette = true;
+                self.fx_exposure = 1.08;
+                self.translucent_xray = false;
+            }
+            "xray_damage" => {
+                self.visual_mode = VisualMode::Damage;
+                self.smooth_surface = false;
+                self.cinema_fx = false;
+                self.translucent_xray = false;
+                self.hide_spall_dust = false;
+                self.spall_scale = 0.75;
+            }
+            "clean_raw" => {
+                self.visual_mode = VisualMode::Material;
+                self.smooth_surface = false;
+                self.cinema_fx = false;
+                self.translucent_xray = false;
+                self.hide_spall_dust = false;
+                self.armor_radius_scale = 1.0;
+                self.proj_radius_scale = 1.0;
+                self.spall_scale = 1.0;
+            }
+            _ => {}
+        }
+        self.uploaded_key = None;
+        self.request_around_current();
     }
 
     fn refresh_run_dirs(&mut self) {
@@ -382,6 +460,14 @@ impl FrameViewerApp {
                 self.translucent_xray = !self.translucent_xray;
                 self.uploaded_key = None;
             }
+            if inp.key_pressed(egui::Key::S) {
+                self.smooth_surface = !self.smooth_surface;
+            }
+            if inp.key_pressed(egui::Key::C) {
+                self.cinema_fx = !self.cinema_fx;
+                self.uploaded_key = None;
+                self.request_around_current();
+            }
             if inp.key_pressed(egui::Key::Tab) || inp.key_pressed(egui::Key::F11) {
                 self.sidebar_visible = !self.sidebar_visible;
             }
@@ -398,7 +484,7 @@ impl FrameViewerApp {
         });
     }
 
-    fn compute_camera(&self, aspect: f32, target: Vec3) -> (Mat4, Vec3, Vec3, Vec3) {
+    fn compute_camera(&self, aspect: f32, target: Vec3) -> (Mat4, Vec3, Vec3, Vec3, Vec3) {
         let az = self.azimuth_deg.to_radians();
         let el = self.elevation_deg.clamp(-88.0, 88.0).to_radians();
         // Azimuth 0°, Elevation 0° -> camera on +Z looking toward -Z (level side view!)
@@ -413,8 +499,13 @@ impl FrameViewerApp {
         let right = fwd.cross(world_up).normalize_or_zero();
         let up = right.cross(fwd).normalize_or_zero();
         let view = Mat4::look_at_rh(eye, target, up);
-        let proj = Mat4::perspective_rh(42.0_f32.to_radians(), aspect.max(0.1), 0.02, 50.0);
-        (proj * view, right, up, fwd)
+        let proj = Mat4::perspective_rh(
+            crate::renderer::FOV_Y_DEG.to_radians(),
+            aspect.max(0.1),
+            crate::renderer::Z_NEAR,
+            crate::renderer::Z_FAR,
+        );
+        (proj * view, eye, right, up, fwd)
     }
 
     fn current_lod_stride(&self) -> u32 {
@@ -488,7 +579,13 @@ impl eframe::App for FrameViewerApp {
 
         // Upload active frame if changed
         let needed = self.needed_fields();
-        let wanted_key = (self.cache.generation, self.cur_pos, self.visual_mode, self.translucent_xray);
+        let wanted_key = (
+            self.cache.generation,
+            self.cur_pos,
+            self.visual_mode,
+            self.translucent_xray,
+            needed.0,
+        );
         let mut cam_target = Vec3::new(
             self.domain_size[0] * 0.5,
             self.domain_size[1] * 0.5,
@@ -644,6 +741,17 @@ impl eframe::App for FrameViewerApp {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if ui.button(if self.light_theme { "🌙" } else { "☀" }).clicked() {
                         self.light_theme = !self.light_theme;
+                        self.renderer.update_domain_lines(self.domain_size, self.light_theme);
+                    }
+                    let cin_lbl = if self.cinema_fx { "🎬 Cinema: ON" } else { "🎬 Cinema: OFF" };
+                    if ui.selectable_label(self.cinema_fx, cin_lbl).on_hover_text("Toggle Cinema FX PBR/SSAO/Bloom/ACES (C)").clicked() {
+                        self.cinema_fx = !self.cinema_fx;
+                        self.uploaded_key = None;
+                        self.request_around_current();
+                    }
+                    let sm_lbl = if self.smooth_surface { "✨ Smooth: ON" } else { "⚪ Smooth: OFF" };
+                    if ui.selectable_label(self.smooth_surface, sm_lbl).on_hover_text("Toggle Smooth Plate Fusion (S)").clicked() {
+                        self.smooth_surface = !self.smooth_surface;
                     }
                     ui.label(
                         RichText::new(format!("{:.0} FPS | {:.1} ms load | {:.0}k pts", self.fps_smooth, self.last_load_ms, self.last_particle_count as f32 / 1000.0))
@@ -713,7 +821,51 @@ impl eframe::App for FrameViewerApp {
                         }
                         ui.checkbox(&mut self.hide_he, "Hide Explosive (HE/ERA)");
                         ui.add(egui::Slider::new(&mut self.point_radius_mm, 1.5..=14.0).text("Point mm"));
-                        ui.add(egui::Slider::new(&mut self.spall_scale, 0.1..=1.2).text("Spall scale"));
+
+                        ui.add_space(3.0);
+                        ui.label(RichText::new("Visual Look Presets").size(11.0).color(Color32::from_gray(175)));
+                        ui.horizontal_wrapped(|ui| {
+                            if ui.button("✨ Studio Metal").clicked() {
+                                self.apply_visual_preset("studio_metal");
+                            }
+                            if ui.button("🔥 Thermal").clicked() {
+                                self.apply_visual_preset("thermal_stress");
+                            }
+                            if ui.button("🩻 X-Ray Damage").clicked() {
+                                self.apply_visual_preset("xray_damage");
+                            }
+                            if ui.button("⚪ Clean Raw").clicked() {
+                                self.apply_visual_preset("clean_raw");
+                            }
+                        });
+
+                        ui.separator();
+                        ui.heading("Smooth Surface & Cinema FX");
+                        ui.checkbox(&mut self.smooth_surface, "Solid Plate Fusion (Smooth) (S)");
+                        ui.add_enabled(
+                            self.smooth_surface,
+                            egui::Slider::new(&mut self.smooth_iters, 1..=6).text("Smooth Passes"),
+                        );
+                        ui.add(egui::Slider::new(&mut self.armor_radius_scale, 0.4..=2.2).text("Armor Overlap"));
+                        ui.add(egui::Slider::new(&mut self.proj_radius_scale, 0.4..=2.2).text("Shell Overlap"));
+                        if ui.add(egui::Slider::new(&mut self.spall_scale, 0.1..=1.2).text("Broken Spall Size")).changed() {
+                            self.request_around_current();
+                        }
+                        if ui.checkbox(&mut self.hide_spall_dust, "Hide Pulverized Spall Dust").changed() {
+                            self.request_around_current();
+                        }
+                        if ui.checkbox(&mut self.cinema_fx, "Cinema FX (PBR/SSAO/Bloom/ACES) (C)").changed() {
+                            self.uploaded_key = None;
+                            self.request_around_current();
+                        }
+                        if self.cinema_fx {
+                            ui.indent("cinema_sub", |ui| {
+                                ui.checkbox(&mut self.fx_shadows, "SSAO & Cast Shadows");
+                                ui.checkbox(&mut self.fx_bloom, "Thermal Bloom");
+                                ui.checkbox(&mut self.fx_vignette, "Studio Vignette");
+                                ui.add(egui::Slider::new(&mut self.fx_exposure, 0.6..=1.8).text("Exposure"));
+                            });
+                        }
 
                         ui.separator();
                         ui.heading("Cross-Section Slice");
@@ -749,7 +901,7 @@ impl eframe::App for FrameViewerApp {
                         }
 
                         ui.separator();
-                        ui.heading("Surface Pro 5 / Performance");
+                        ui.heading("Performance");
                         ui.label(RichText::new(&self.adapter_label).size(10.5).color(Color32::from_gray(170)));
                         ui.horizontal(|ui| {
                             ui.label("Scale:");
@@ -841,7 +993,7 @@ impl eframe::App for FrameViewerApp {
             {
                 let d = resp.drag_delta();
                 let scale = self.distance * 0.0012;
-                let (_, right, up, _) = self.compute_camera(avail.x / avail.y.max(1.0), cam_target);
+                let (_, _, right, up, _) = self.compute_camera(avail.x / avail.y.max(1.0), cam_target);
                 self.pan_offset += (-right * d.x + up * d.y) * scale;
             }
             if resp.hovered() {
@@ -863,10 +1015,11 @@ impl eframe::App for FrameViewerApp {
                     self.renderer.sync_egui_texture(rs);
                 }
 
-                let (vp, right, up, fwd) = self.compute_camera(target_w as f32 / target_h as f32, cam_target);
+                let (vp, eye, right, up, fwd) = self.compute_camera(target_w as f32 / target_h as f32, cam_target);
                 let [lx, ly, lz] = self.domain_size;
                 let params = RenderParams {
                     view_proj: vp,
+                    cam_pos: eye,
                     cam_right: right,
                     cam_up: up,
                     cam_fwd: fwd,
@@ -881,6 +1034,18 @@ impl eframe::App for FrameViewerApp {
                     lod_stride: self.current_lod_stride(),
                     light_theme: self.light_theme,
                     has_translucent: self.has_translucent,
+                    smooth_surface: self.smooth_surface,
+                    smooth_iters: self.smooth_iters,
+                    armor_radius_scale: self.armor_radius_scale,
+                    proj_radius_scale: self.proj_radius_scale,
+                    hide_spall_dust: self.hide_spall_dust,
+                    cinema_fx: self.cinema_fx,
+                    fx_shadows: self.fx_shadows,
+                    fx_bloom: self.fx_bloom,
+                    fx_vignette: self.fx_vignette,
+                    fx_exposure: self.fx_exposure,
+                    is_material_mode: self.visual_mode == VisualMode::Material,
+                    is_dragging: self.dragging_cam,
                 };
                 self.renderer.render(&params);
 
