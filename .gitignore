@@ -1,6 +1,7 @@
 logs_3d/
 runs/
 scratch/
+sandbox/
 __pycache__/
 *.pyc
 *.nbc
