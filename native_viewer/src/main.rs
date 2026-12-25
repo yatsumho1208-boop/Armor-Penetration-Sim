@@ -159,7 +159,20 @@ fn run_self_test(dir: &PathBuf) {
     );
 }
 
+fn error_log_path() -> PathBuf {
+    std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(|d| d.join("APS_FrameViewer_error.log")))
+        .unwrap_or_else(|| PathBuf::from("APS_FrameViewer_error.log"))
+}
+
 fn main() {
+    std::panic::set_hook(Box::new(|info| {
+        let msg = format!("{info}\n");
+        let _ = std::fs::write(error_log_path(), &msg);
+        eprintln!("{msg}");
+    }));
+
     let (log_dir, self_test, bench) = parse_args();
     if bench {
         run_bench(&log_dir.unwrap_or_else(|| PathBuf::from("scratch/reg_logs_jhp_sapi_gel")));
@@ -189,9 +202,13 @@ fn main() {
         ..Default::default()
     };
 
-    let _ = eframe::run_native(
+    if let Err(err) = eframe::run_native(
         "APS Native GPU Viewer",
         options,
         Box::new(move |cc| Ok(Box::new(FrameViewerApp::new(cc, log_dir)))),
-    );
+    ) {
+        let msg = format!("eframe::run_native error: {err}\n");
+        let _ = std::fs::write(error_log_path(), &msg);
+        eprintln!("{msg}");
+    }
 }

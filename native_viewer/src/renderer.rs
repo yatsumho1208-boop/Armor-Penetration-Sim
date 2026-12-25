@@ -701,3 +701,24 @@ impl SceneRenderer {
         self.queue.submit(Some(encoder.finish()));
     }
 }
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn validate_wgsl_shaders() {
+        for (name, src) in [
+            ("particles.wgsl", include_str!("shaders/particles.wgsl")),
+            ("lines.wgsl", include_str!("shaders/lines.wgsl")),
+        ] {
+            let module = naga::front::wgsl::parse_str(src)
+                .unwrap_or_else(|e| panic!("WGSL parse error in {name}:\n{}", e.emit_to_string(src)));
+            let mut validator = naga::valid::Validator::new(
+                naga::valid::ValidationFlags::all(),
+                naga::valid::Capabilities::all(),
+            );
+            validator
+                .validate(&module)
+                .unwrap_or_else(|e| panic!("WGSL validation error in {name}: {e:?}"));
+        }
+    }
+}
