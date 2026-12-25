@@ -183,11 +183,6 @@ fn main() {
         return;
     }
 
-    // Prefer DirectX 12 on Windows (best Intel HD 620 / Surface Pro 5 & RTX driver support)
-    if std::env::var_os("WGPU_BACKEND").is_none() {
-        std::env::set_var("WGPU_BACKEND", "dx12");
-    }
-
     let mut vp = egui::ViewportBuilder::default()
         .with_title("APS 3D Terminal Ballistics Lab V9.8.0 — Native GPU Viewer")
         .with_inner_size([1400.0, 840.0])
