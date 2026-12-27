@@ -38,7 +38,7 @@ from data_logger_3d import DataLogger3D
 from version import APP_VERSION
 
 __version__ = APP_VERSION
-__module_version__ = "9.11.0"
+__module_version__ = "9.12.0"
 
 
 # ---------------------------------------------------------------------------
@@ -1580,7 +1580,7 @@ def create_3d_shell_projectile(solver, proj_dict, spacing, target_pos=(0.9, 0.5,
                         core_r = radius_m * (1.0 - (tip_prog**1.1))
 
                     if r <= core_r:
-                        is_driving_band = (x_axial >= length_m * 0.06 and x_axial <= length_m * 0.16 and r > radius_m * 0.86)
+                        is_driving_band = (x_axial >= length_m * 0.06 and x_axial <= length_m * 0.16 and r > max(radius_m * 0.92, radius_m - p_spacing * 1.15))
                         is_tracer_plug = (x_axial >= length_m * 0.02 and x_axial <= length_m * 0.10 and r <= radius_m * 0.18)
 
                         # High-strength projectile steel body ogive under cap
@@ -1651,7 +1651,7 @@ def create_3d_shell_projectile(solver, proj_dict, spacing, target_pos=(0.9, 0.5,
                         else:
                             is_explosive_cavity = False
 
-                        is_driving_band = (x_axial >= length_m * 0.06 and x_axial <= length_m * 0.16 and r > radius_m * 0.86)
+                        is_driving_band = (x_axial >= length_m * 0.06 and x_axial <= length_m * 0.16 and r > max(radius_m * 0.92, radius_m - p_spacing * 1.15))
 
                         # High-strength projectile steel body ogive under cap
                         x_body_ogive_start = length_m * 0.36
@@ -1717,7 +1717,7 @@ def create_3d_shell_projectile(solver, proj_dict, spacing, target_pos=(0.9, 0.5,
                         core_r = radius_m * 0.92 * math.sqrt(max(0.0, 1.0 - prog**2))
 
                     if r <= core_r:
-                        is_driving_band = (x_axial >= length_m * 0.08 and x_axial <= length_m * 0.22 and r > radius_m * 0.86)
+                        is_driving_band = (x_axial >= length_m * 0.08 and x_axial <= length_m * 0.18 and r > max(radius_m * 0.92, radius_m - p_spacing * 1.15))
                         is_tracer_plug = (x_axial >= length_m * 0.03 and x_axial <= length_m * 0.12 and r <= radius_m * 0.20)
 
                         x_body_ogive_start = length_m * 0.55
@@ -1767,7 +1767,7 @@ def create_3d_shell_projectile(solver, proj_dict, spacing, target_pos=(0.9, 0.5,
                             )
                         else:
                             is_cavity = False
-                        is_driving_band = (x_axial >= length_m * 0.08 and x_axial <= length_m * 0.18 and r > radius_m * 0.86)
+                        is_driving_band = (x_axial >= length_m * 0.08 and x_axial <= length_m * 0.18 and r > max(radius_m * 0.92, radius_m - p_spacing * 1.15))
 
                         in_projectile = True
                         if is_cavity:

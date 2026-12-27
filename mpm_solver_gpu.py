@@ -37,7 +37,7 @@ from material_models_3d import (
     MAT_RUBBLE_FRICTION, MAT_PYRO_PARAMS, MAT_WEIBULL_PARAMS,
     MAT_RHA, MAT_TUNGSTEN, MAT_AL, MAT_EXPLOSIVE, MAT_SOFT_STEEL, MAT_COPPER,
     MAT_FUZE, MAT_DU, MAT_CERAMIC, MAT_PROJECTILE_STEEL, MAT_RUBBER, MAT_TITANIUM,
-    MAT_FHA, MAT_WC, MAT_KEVLAR, MAT_AL_FOAM, MAT_TEXTOLITE,
+    MAT_FHA, MAT_WC, MAT_KEVLAR, MAT_AL_FOAM, MAT_TEXTOLITE, MAT_CHA, MAT_HHS,
     MAT_CONCRETE, MAT_GOLD, MAT_SAND, MAT_WATER, MAT_FABRIC, MAT_JELLY,
     MAT_GLASS, MAT_LEAD, MAT_BONE, MAT_WOOD, MAT_ICE, DENSITY_MAP,
     FUZE_CONTACT, FUZE_INERTIAL_DECEL, FUZE_CRUSH, FUZE_TIME_DELAY,
@@ -47,7 +47,7 @@ from material_models_3d import (
 from version import APP_VERSION
 
 __version__ = APP_VERSION
-__module_version__ = "9.11.0"
+__module_version__ = "9.12.0"
 
 
 # Probe NVIDIA GPU hardware name via nvidia-smi
@@ -656,6 +656,8 @@ def handle_explosives_kernel_3d(
     # 0. Authentic Mechanical Inertia Setback Striker Integrator (APHE/APHECBC base fuzes)
     proj_vax_sum = np.zeros(32, dtype=np.float32)
     proj_mass_sum = np.zeros(32, dtype=np.float32)
+    proj_fuze_tot = np.zeros(32, dtype=np.int32)
+    proj_fuze_shat = np.zeros(32, dtype=np.int32)
     for i in range(proj_start, n_particles):
         if mass[i] > 0.0 and mat_id[i] == MAT_PROJECTILE_STEEL:
             fm = fuze_mode[i]
@@ -668,6 +670,12 @@ def handle_explosives_kernel_3d(
                     v_ax_i = vel[i, 0] * ax + vel[i, 1] * ay + vel[i, 2] * az
                     proj_vax_sum[pid_i] += mass[i] * v_ax_i
                     proj_mass_sum[pid_i] += mass[i]
+        elif mass[i] > 0.0 and mat_id[i] == MAT_FUZE and fuze_mode[i] == 3:
+            pid_f = is_proj[i]
+            if 0 < pid_f < 32:
+                proj_fuze_tot[pid_f] += 1
+                if damage[i] > 0.85:
+                    proj_fuze_shat[pid_f] += 1
 
     for k in range(1, 32):
         m_tot = proj_mass_sum[k]
@@ -694,7 +702,7 @@ def handle_explosives_kernel_3d(
                 if a_ema > a_pre:
                     accum += (a_ema - a_pre) * dt
                 elif a_ema < 0.5 * a_pre:
-                    accum -= 2.0e5 * dt
+                    accum -= 2.5e4 * dt
                     if accum < 0.0:
                         accum = 0.0
                 proj_fuze_cfg[k, 4] = accum
@@ -744,8 +752,9 @@ def handle_explosives_kernel_3d(
         mid = mat_id[i]
         if mid == MAT_FUZE:
             fmode = fuze_mode[i]
-            # V9.1.0 Modular Fuze Failure (APHE base fuze shattered before delay expires -> DUD_SHATTERED)
-            if fmode == 3 and detonation_timer[i] > dt and damage[i] > 0.92:
+            # V9.12 Assembly-level Fuze Failure (>50% of base fuze shattered before delay expires -> DUD_SHATTERED)
+            pid_d = is_proj[i]
+            if fmode == 3 and detonation_timer[i] > dt and 0 < pid_d < 32 and proj_fuze_tot[pid_d] > 0 and (2 * proj_fuze_shat[pid_d] > proj_fuze_tot[pid_d]):
                 is_triggered[i] = -1
                 continue
             detonation_timer[i] -= dt
@@ -1083,10 +1092,16 @@ def g2p_and_constitutive_kernel_cpu(
             V_rel = max(0.25, j_new)
             term1 = A_jwl * (1.0 - omega / (R1 * V_rel)) * math.exp(-R1 * V_rel)
             term2 = B_jwl * (1.0 - omega / (R2 * V_rel)) * math.exp(-R2 * V_rel)
-            term3 = (omega * E0) / V_rel
+            # V9.12 True adiabatic JWL ideal-gas tail (V^(1+omega)) & high-expansion venting for non-HESH explosives (HESH strictly preserved)
+            if fuze_mode[p] == HESH_PLASTIC_HE:
+                term3 = (omega * E0) / V_rel
+                vent_fade = 1.0
+            else:
+                term3 = (omega * E0) / (V_rel ** (1.0 + omega))
+                vent_fade = max(0.0, min(1.0, (14.0 - j_new) / 6.0)) if is_proj[p] > 0 else 1.0
             y_scale = max(0.05, min(4.0, he_yield[p]))
             jwl_cap = 18.0e9 if is_proj[p] == 0 else min(90.0e9, 45.0e9 * max(1.0, y_scale))
-            p_val = min(jwl_cap, max(0.0, (term1 + term2 + term3) * y_scale))
+            p_val = min(jwl_cap, max(0.0, (term1 + term2 + term3) * y_scale * vent_fade))
         else:
             # V8.23 True 3D Mie-Grüneisen Shock Hugoniot EOS using exact mu = rho/rho0 - 1 = 1/J - 1
             if eta > 0.0:
@@ -1117,15 +1132,31 @@ def g2p_and_constitutive_kernel_cpu(
         # -----------------------------------------------------------------------
         # Phase 2: 3D von Neumann-Richtmyer Shock Bulk Viscosity Dissipation
         # -----------------------------------------------------------------------
+        # V9.12 Richard's-Rule latent heat of fusion arrest across the melting mushy zone
+        Cp_eff = Cp
+        T_now_cp = temp[p]
+        if mid == MAT_ICE:
+            if 271.15 <= T_now_cp <= 275.15:
+                Cp_eff = Cp + 83500.0  # 334 kJ/kg spread over 4 K
+        elif Tm > 450.0 and mid != MAT_EXPLOSIVE and mid != MAT_WATER and mid != MAT_JELLY:
+            if abs(T_now_cp - Tm) <= 25.0:
+                Cp_eff = Cp + (0.35 * Cp * Tm) / 50.0
+
         # Only applies to non-detonated materials under genuine volumetric compression (eta > 0)
         if tr_d < 0.0 and eta > 0.0 and not (mid == MAT_EXPLOSIVE and is_detonated[p] == 1):
             # MPM quadratic B-spline already smears shocks across 3*dx; use calibrated von Neumann-Richtmyer
             # viscosity (C_Q=0.25, C_L=0.04) so shocks stabilize without creating artificial drag walls
             q_bulk = min(4.0e9, rho_p * (0.25 * (dx * dx) * (tr_d * tr_d) - 0.04 * dx * C0 * tr_d))
             p_val += q_bulk
-            # V8.23 Physical shock-front viscous entropy heating (no artificial 15 K clamp)
-            dT_q = min(180.0, (q_bulk * abs(tr_d) * dt) / (rho_p * Cp + 1e-6))
+            # V8.23 Physical shock-front viscous entropy heating (with V9.12 latent-heat Cp_eff)
+            dT_q = min(180.0, (q_bulk * abs(tr_d) * dt) / (rho0 * Cp_eff + 1e-6))
             temp[p] = min(5500.0, temp[p] + dT_q)
+
+        # V9.12 Grüneisen adiabatic compression/expansion temperature coupling (intact/lightly-damaged solids)
+        if not (mid == MAT_EXPLOSIVE and is_detonated[p] == 1) and damage[p] < 0.92 and j_new < 1.35:
+            dT_grun = min(80.0, max(-40.0, -gamma0 * temp[p] * tr_d * dt))
+            t_floor = 258.0 if mid == MAT_ICE else 298.0
+            temp[p] = min(5500.0, max(t_floor, temp[p] + dT_grun))
 
         pressure[p] = p_val
 
@@ -1321,7 +1352,7 @@ def g2p_and_constitutive_kernel_cpu(
         # plastic cavity-expansion zone smeared across 3*dx (~2.2x-3.0x oversized cross-sectional area).
         # Softens high-pressure/high-rate metallic crater zones smoothly and vanishes as dx -> 0,
         # while leaving low-pressure elastic/WWII AP oblique ricochets untouched.
-        if is_proj[p] == 0 and (mid == MAT_RHA or mid == MAT_FHA or mid == MAT_SOFT_STEEL or mid == MAT_AL or mid == MAT_TITANIUM):
+        if is_proj[p] == 0 and (mid == MAT_RHA or mid == MAT_FHA or mid == MAT_CHA or mid == MAT_HHS or mid == MAT_SOFT_STEEL or mid == MAT_AL or mid == MAT_TITANIUM):
             if (p_val > 1.8e9 or ep_pl[p] > 0.04) and eps_dot_eff > 400.0:
                 p_gate = max(0.0, min(1.0, (p_val - 1.5e9) / 3.0e9))
                 s_gate = max(0.0, min(1.0, (ep_pl[p] - 0.03) / 0.18))
@@ -1335,7 +1366,7 @@ def g2p_and_constitutive_kernel_cpu(
         # so that glancing/oblique impacts transmit bending moment rather than liquefying into powder
         res_factor = 0.0
         if is_proj[p] > 0 and (mid == MAT_PROJECTILE_STEEL or mid == MAT_TUNGSTEN or mid == MAT_DU or mid == MAT_FHA):
-            res_factor = 0.35 if p_val > 0.0 else 0.15
+            res_factor = 0.35 if p_val > 0.0 else (0.15 if dmg < 0.90 else 0.0)
         elif is_proj[p] > 0 and mid == MAT_WC:
             # Sintered WC-Co cermet: retains modest compressive confinement cohesion, 0 in tension
             res_factor = 0.14 if p_val > 0.0 else 0.0
@@ -1358,6 +1389,8 @@ def g2p_and_constitutive_kernel_cpu(
             rubble_cap = 0.0  # Inviscid fluid
         elif mid == MAT_EXPLOSIVE or mid == MAT_FUZE or mid == MAT_RUBBER:
             rubble_cap = 0.02 * flow_stress  # Fluidized or soft filler
+        elif mid == MAT_RHA or mid == MAT_CHA or mid == MAT_HHS or mid == MAT_FHA or mid == MAT_SOFT_STEEL:
+            rubble_cap = 0.08 * flow_stress  # V9.12 Calibrated sheared armor/mild-steel plug friction cap
         else:
             rubble_cap = 0.12 * flow_stress  # Ductile metallic debris / fragmented slurry cap (~12% residual)
 
@@ -1381,8 +1414,8 @@ def g2p_and_constitutive_kernel_cpu(
             ep_pl[p] += deps_p
             stress_eff[p] = yield_stress
 
-            # Taylor-Quinney adiabatic heat generation on plastic yield
-            dT = (0.90 * yield_stress * deps_p) / (rho_p * Cp + 1e-6)
+            # Taylor-Quinney adiabatic heat generation on plastic yield (with V9.12 latent-heat Cp_eff)
+            dT = (0.90 * yield_stress * deps_p) / (rho0 * Cp_eff + 1e-6)
             temp[p] = min(5500.0, temp[p] + dT)
         elif yield_stress <= 1e3:
             s00_new = 0.0; s11_new = 0.0; s22_new = 0.0
@@ -1417,8 +1450,8 @@ def g2p_and_constitutive_kernel_cpu(
                 # Sintered WC-Co cermet: weak pressure-ductility gain; still shatters under bending/shear
                 bridgman_factor = 1.0 + 0.6 * min(5.0, p_val / yield_stress)
             elif mid == MAT_PROJECTILE_STEEL and p_val < 0.95 * s_eff:
-                # Unconfined hard martensitic steel tip (e.g. bare AP on FHA) has limited ductility
-                bridgman_factor = 1.0 + 0.8 * min(5.0, p_val / yield_stress)
+                # V9.12 Calibrated martensitic AP steel compressive ductility (stays intact vs 300 HB RHA, still shatters on 650 HB FHA/ceramic)
+                bridgman_factor = 1.0 + 1.8 * min(8.0, p_val / yield_stress)
             else:
                 bridgman_factor = 1.0 + 3.5 * min(15.0, p_val / yield_stress)
 
@@ -1438,7 +1471,7 @@ def g2p_and_constitutive_kernel_cpu(
         elif mid == MAT_WC:
             eps_f_max = 0.35   # Sintered WC-Co cermet: near-zero ductility, brittle under bending
         elif mid == MAT_PROJECTILE_STEEL:
-            eps_f_max = 0.45   # Hardened martensitic AP steel (~55 HRC): limited ductility
+            eps_f_max = 0.75   # V9.12 Calibrated hardened martensitic AP steel (~55 HRC)
         elif mid == MAT_CONCRETE:
             eps_f_max = 0.04   # Brittle concrete fracture & rear scabbing
         elif mid == MAT_SAND:
@@ -1459,8 +1492,32 @@ def g2p_and_constitutive_kernel_cpu(
             eps_f_max = 0.28   # Fibrous hardwood crushing & splintering
         elif mid == MAT_ICE:
             eps_f_max = 0.02   # Brittle crystalline shatter
+        elif mid == MAT_RHA:
+            # V9.12 Quenched-and-tempered RHA: ~14-22% tensile petaling ductility (p<0) vs ~55% confined shear plugging (p>=0)
+            if p_val < 0.0:
+                eps_f_max = max(0.14, 0.45 * math.exp(-2.2 * sigma_star))
+            else:
+                eps_f_max = 0.55
+        elif mid == MAT_CHA:
+            # V9.12 Cast homogeneous armor: lower tensile ductility (~9-15%) & 42% shear plugging
+            if p_val < 0.0:
+                eps_f_max = max(0.09, 0.32 * math.exp(-2.4 * sigma_star))
+            else:
+                eps_f_max = 0.42
+        elif mid == MAT_HHS or mid == MAT_FHA:
+            # V9.12 High-hardness / face-hardened armor (500-650 HB): brittle 7-12% tensile & 36% shear plugging
+            if p_val < 0.0:
+                eps_f_max = max(0.07, 0.26 * math.exp(-2.6 * sigma_star))
+            else:
+                eps_f_max = 0.36
+        elif mid == MAT_SOFT_STEEL:
+            # V9.12 Mild structural steel (A36 / boilerplate): ~22-32% tensile tear vs 70% shear plugging
+            if p_val < 0.0:
+                eps_f_max = max(0.22, 0.55 * math.exp(-1.8 * sigma_star))
+            else:
+                eps_f_max = 0.70
         else:
-            eps_f_max = 1.25   # Standard ductile metals (RHA, Steel, Al, Cu)
+            eps_f_max = 1.25   # Standard ductile metals (Steel, Al, Cu)
 
         if eps_f < 0.005:
             eps_f = 0.005
@@ -1483,15 +1540,22 @@ def g2p_and_constitutive_kernel_cpu(
         # triggers adiabatic shear-band (ASB) plugging/flow in the crater wall, or on DU's sheared outer lip.
         can_grow_void = (
             (p_val < 1.2 * yield_stress)
+            or (ep_pl[p] > 0.45 and mid == MAT_RHA)
+            or (ep_pl[p] > 0.35 and (mid == MAT_CHA or mid == MAT_HHS or mid == MAT_FHA))
+            or (ep_pl[p] > 0.60 and mid == MAT_SOFT_STEEL)
             or (ep_pl[p] > 1.25 and mid != MAT_TUNGSTEN and mid != MAT_DU)
             or (mid == MAT_DU and T_star > 0.45 and ep_pl[p] > 0.65)
-            or (mid == MAT_PROJECTILE_STEEL and p_val < 0.95 * s_eff and s_eff > 1.80e9)
+            or (mid == MAT_PROJECTILE_STEEL and p_val < 0.95 * s_eff and s_eff > 2.35e9)
         )
         if mid == MAT_WC and p_val > 0.35 * yield_stress:
             can_grow_void = False
+        # V9.12 Two-Stage Bažant Crack-Band Mesh-Convergent Fracture (nucleation <= 0.10 stays mesh-independent)
+        bazant_rate = 1.0
+        if is_proj[p] == 0 and damage[p] > 0.10 and mid != MAT_WATER and mid != MAT_JELLY and mid != MAT_EXPLOSIVE and mid != MAT_RUBBER:
+            bazant_rate = min(2.20, max(0.50, dx / 0.0075))
         # No artificial damage suppression cliff (keeps material strength uniform across the entire plate)
         if deps_p > 0.0 and can_grow_void:
-            damage[p] += (deps_p / eps_f) * crack_loc
+            damage[p] += (deps_p / eps_f) * crack_loc * bazant_rate
 
         # V9.0.1 Peak-Plane Dynamic Tensile Spallation (pure hydrostatic peak p < -1.35*P_spall ≈ -1.62 GPa RHA):
         # Only the narrow focal plane where the reflected rarefaction wave peaks snaps to damage=1.0,
@@ -2341,6 +2405,12 @@ if TAICHI_CUDA_AVAILABLE:
                             v_ax_i = self.vel[i, 0] * ax + self.vel[i, 1] * ay + self.vel[i, 2] * az
                             ti.atomic_add(self.proj_vax_sum[pid_i], self.mass[i] * v_ax_i)
                             ti.atomic_add(self.proj_mass_sum[pid_i], self.mass[i])
+                elif self.mass[i] > 0.0 and self.mat_id[i] == MAT_FUZE and self.fuze_mode[i] == 3:
+                    pid_f = self.is_proj[i]
+                    if 0 < pid_f < 32:
+                        ti.atomic_add(self.proj_body_cnt[pid_f], 1)
+                        if self.damage[i] > 0.85:
+                            ti.atomic_add(self.proj_impacted[pid_f], 1)
 
             for k in range(1, 32):
                 m_tot = self.proj_mass_sum[k]
@@ -2362,7 +2432,7 @@ if TAICHI_CUDA_AVAILABLE:
                         if a_ema > a_pre:
                             accum = accum + (a_ema - a_pre) * dt
                         elif a_ema < 0.5 * a_pre:
-                            accum = ti.max(0.0, accum - 2.0e5 * dt)
+                            accum = ti.max(0.0, accum - 2.5e4 * dt)
                         self.proj_fuze_cfg[k, 4] = accum
 
             # 1. Multi-Mode Fuze Trigger Phase
@@ -2409,8 +2479,9 @@ if TAICHI_CUDA_AVAILABLE:
                     mid = self.mat_id[i]
                     if mid == MAT_FUZE:
                         fmode = self.fuze_mode[i]
-                        # V9.1.0 Modular Fuze Failure (APHE base fuze shattered before delay expires -> DUD_SHATTERED)
-                        if fmode == 3 and self.detonation_timer[i] > dt and self.damage[i] > 0.92:
+                        # V9.12 Assembly-level Fuze Failure (>50% of base fuze shattered before delay expires -> DUD_SHATTERED)
+                        pid_d = self.is_proj[i]
+                        if fmode == 3 and self.detonation_timer[i] > dt and 0 < pid_d < 32 and self.proj_body_cnt[pid_d] > 0 and (2 * self.proj_impacted[pid_d] > self.proj_body_cnt[pid_d]):
                             self.is_triggered[i] = -1
                             continue
                         self.detonation_timer[i] -= dt
@@ -2726,9 +2797,14 @@ if TAICHI_CUDA_AVAILABLE:
                         term1 = A_jwl * (1.0 - omega / (R1 * V_rel)) * ti.exp(-R1 * V_rel)
                         term2 = B_jwl * (1.0 - omega / (R2 * V_rel)) * ti.exp(-R2 * V_rel)
                         term3 = (omega * E0) / V_rel
+                        vent_fade = 1.0
+                        if self.fuze_mode[p] != HESH_PLASTIC_HE:
+                            term3 = (omega * E0) / (V_rel ** (1.0 + omega))
+                            if self.is_proj[p] > 0:
+                                vent_fade = ti.max(0.0, ti.min(1.0, (14.0 - j_new) / 6.0))
                         y_scale = ti.max(0.05, ti.min(4.0, self.he_yield[p]))
                         jwl_cap = 18.0e9 if self.is_proj[p] == 0 else ti.min(90.0e9, 45.0e9 * ti.max(1.0, y_scale))
-                        p_val = ti.min(jwl_cap, ti.max(0.0, (term1 + term2 + term3) * y_scale))
+                        p_val = ti.min(jwl_cap, ti.max(0.0, (term1 + term2 + term3) * y_scale * vent_fade))
                     else:
                         if eta > 0.0:
                             # V8.23 Exact Mie-Gruneisen Shock Hugoniot EOS using mu = 1/J - 1
@@ -2751,12 +2827,28 @@ if TAICHI_CUDA_AVAILABLE:
                             if self.temp[p] >= T_vapor or self.damage[p] >= 1.0:
                                 p_val = 0.0
 
+                    # V9.12 Richard's-Rule latent heat of fusion arrest across the melting mushy zone
+                    Cp_eff = Cp
+                    T_now_cp = self.temp[p]
+                    if mid == MAT_ICE:
+                        if 271.15 <= T_now_cp <= 275.15:
+                            Cp_eff = Cp + 83500.0
+                    elif Tm > 450.0 and mid != MAT_EXPLOSIVE and mid != MAT_WATER and mid != MAT_JELLY:
+                        if ti.abs(T_now_cp - Tm) <= 25.0:
+                            Cp_eff = Cp + (0.35 * Cp * Tm) / 50.0
+
                     # Phase 2: 3D von Neumann-Richtmyer Shock Bulk Viscosity
                     if tr_d < 0.0 and eta > 0.0 and not (mid == MAT_EXPLOSIVE and self.is_detonated[p] == 1):
                         q_bulk = ti.min(4.0e9, rho_p * (0.25 * (dx * dx) * (tr_d * tr_d) - 0.04 * dx * C0 * tr_d))
                         p_val += q_bulk
-                        dT_q = ti.min(180.0, (q_bulk * ti.abs(tr_d) * dt) / (rho_p * Cp + 1e-6))
+                        dT_q = ti.min(180.0, (q_bulk * ti.abs(tr_d) * dt) / (rho0 * Cp_eff + 1e-6))
                         self.temp[p] = ti.min(5500.0, self.temp[p] + dT_q)
+
+                    # V9.12 Grüneisen adiabatic compression/expansion temperature coupling (intact/lightly-damaged solids)
+                    if not (mid == MAT_EXPLOSIVE and self.is_detonated[p] == 1) and self.damage[p] < 0.92 and j_new < 1.35:
+                        dT_grun = ti.min(80.0, ti.max(-40.0, -gamma0 * self.temp[p] * tr_d * dt))
+                        t_floor = 258.0 if mid == MAT_ICE else 298.0
+                        self.temp[p] = ti.min(5500.0, ti.max(t_floor, self.temp[p] + dT_grun))
 
                     self.pressure[p] = p_val
 
@@ -2934,7 +3026,7 @@ if TAICHI_CUDA_AVAILABLE:
                         if t_node > 290.0:
                             self.temp[p] = ti.min(5500.0, ti.max(298.0, self.temp[p] + 0.012 * (t_node - self.temp[p])))
 
-                    if self.is_proj[p] == 0 and (mid == MAT_RHA or mid == MAT_FHA or mid == MAT_SOFT_STEEL or mid == MAT_AL or mid == MAT_TITANIUM):
+                    if self.is_proj[p] == 0 and (mid == MAT_RHA or mid == MAT_FHA or mid == MAT_CHA or mid == MAT_HHS or mid == MAT_SOFT_STEEL or mid == MAT_AL or mid == MAT_TITANIUM):
                         if (p_val > 1.8e9 or self.ep_pl[p] > 0.04) and eps_dot_eff > 400.0:
                             p_gate = ti.max(0.0, ti.min(1.0, (p_val - 1.5e9) / 3.0e9))
                             s_gate = ti.max(0.0, ti.min(1.0, (self.ep_pl[p] - 0.03) / 0.18))
@@ -2946,7 +3038,7 @@ if TAICHI_CUDA_AVAILABLE:
                     # Projectile structural integrity: preserve residual cohesion under compression
                     res_factor = 0.0
                     if self.is_proj[p] > 0 and (mid == MAT_PROJECTILE_STEEL or mid == MAT_TUNGSTEN or mid == MAT_DU or mid == MAT_FHA):
-                        res_factor = 0.35 if p_val > 0.0 else 0.15
+                        res_factor = 0.35 if p_val > 0.0 else (0.15 if dmg < 0.90 else 0.0)
                     elif self.is_proj[p] > 0 and mid == MAT_WC:
                         res_factor = 0.14 if p_val > 0.0 else 0.0
                     if f_m_p == 8:
@@ -2965,6 +3057,8 @@ if TAICHI_CUDA_AVAILABLE:
                         rubble_cap = 0.0
                     elif mid == MAT_EXPLOSIVE or mid == MAT_FUZE or mid == MAT_RUBBER:
                         rubble_cap = 0.02 * flow_stress
+                    elif mid == MAT_RHA or mid == MAT_CHA or mid == MAT_HHS or mid == MAT_FHA or mid == MAT_SOFT_STEEL:
+                        rubble_cap = 0.08 * flow_stress
 
                     sigma_rubble = ti.min(rubble_cap, mu_f * ti.max(0.0, p_val))
                     yield_stress = cohesion + dmg * sigma_rubble
@@ -2986,7 +3080,7 @@ if TAICHI_CUDA_AVAILABLE:
                         self.ep_pl[p] += deps_p
                         self.stress_eff[p] = yield_stress
 
-                        dT = (0.90 * yield_stress * deps_p) / (rho_p * Cp + 1e-6)
+                        dT = (0.90 * yield_stress * deps_p) / (rho0 * Cp_eff + 1e-6)
                         self.temp[p] = ti.min(5500.0, self.temp[p] + dT)
                     elif yield_stress <= 1e3:
                         s00_new = 0.0; s11_new = 0.0; s22_new = 0.0
@@ -3012,7 +3106,7 @@ if TAICHI_CUDA_AVAILABLE:
                         if mid == MAT_WC:
                             bridgman_factor = 1.0 + 0.6 * ti.min(5.0, p_val / yield_stress)
                         elif mid == MAT_PROJECTILE_STEEL and p_val < 0.95 * s_eff:
-                            bridgman_factor = 1.0 + 0.8 * ti.min(5.0, p_val / yield_stress)
+                            bridgman_factor = 1.0 + 1.8 * ti.min(8.0, p_val / yield_stress)
                         else:
                             bridgman_factor = 1.0 + 3.5 * ti.min(15.0, p_val / yield_stress)
 
@@ -3032,7 +3126,7 @@ if TAICHI_CUDA_AVAILABLE:
                     elif mid == MAT_WC:
                         eps_f_max = 0.35
                     elif mid == MAT_PROJECTILE_STEEL:
-                        eps_f_max = 0.45
+                        eps_f_max = 0.75
                     elif mid == MAT_CONCRETE:
                         eps_f_max = 0.04
                     elif mid == MAT_SAND:
@@ -3053,6 +3147,26 @@ if TAICHI_CUDA_AVAILABLE:
                         eps_f_max = 0.28
                     elif mid == MAT_ICE:
                         eps_f_max = 0.02
+                    elif mid == MAT_RHA:
+                        if p_val < 0.0:
+                            eps_f_max = ti.max(0.14, 0.45 * ti.exp(-2.2 * sigma_star))
+                        else:
+                            eps_f_max = 0.55
+                    elif mid == MAT_CHA:
+                        if p_val < 0.0:
+                            eps_f_max = ti.max(0.09, 0.32 * ti.exp(-2.4 * sigma_star))
+                        else:
+                            eps_f_max = 0.42
+                    elif mid == MAT_HHS or mid == MAT_FHA:
+                        if p_val < 0.0:
+                            eps_f_max = ti.max(0.07, 0.26 * ti.exp(-2.6 * sigma_star))
+                        else:
+                            eps_f_max = 0.36
+                    elif mid == MAT_SOFT_STEEL:
+                        if p_val < 0.0:
+                            eps_f_max = ti.max(0.22, 0.55 * ti.exp(-1.8 * sigma_star))
+                        else:
+                            eps_f_max = 0.70
 
                     eps_f = ti.min(eps_f_max, ti.max(0.005, eps_f))
                     if f_m_p == 8:
@@ -3068,14 +3182,21 @@ if TAICHI_CUDA_AVAILABLE:
 
                     can_grow_void = (
                         (p_val < 1.2 * yield_stress)
+                        or (self.ep_pl[p] > 0.45 and mid == MAT_RHA)
+                        or (self.ep_pl[p] > 0.35 and (mid == MAT_CHA or mid == MAT_HHS or mid == MAT_FHA))
+                        or (self.ep_pl[p] > 0.60 and mid == MAT_SOFT_STEEL)
                         or (self.ep_pl[p] > 1.25 and mid != MAT_TUNGSTEN and mid != MAT_DU)
                         or (mid == MAT_DU and T_star > 0.45 and self.ep_pl[p] > 0.65)
-                        or (mid == MAT_PROJECTILE_STEEL and p_val < 0.95 * s_eff and s_eff > 1.80e9)
+                        or (mid == MAT_PROJECTILE_STEEL and p_val < 0.95 * s_eff and s_eff > 2.35e9)
                     )
                     if mid == MAT_WC and p_val > 0.35 * yield_stress:
                         can_grow_void = False
+                    # V9.12 Two-Stage Bažant Crack-Band Mesh-Convergent Fracture (nucleation <= 0.10 stays mesh-independent)
+                    bazant_rate = 1.0
+                    if self.is_proj[p] == 0 and self.damage[p] > 0.10 and mid != MAT_WATER and mid != MAT_JELLY and mid != MAT_EXPLOSIVE and mid != MAT_RUBBER:
+                        bazant_rate = ti.min(2.20, ti.max(0.50, dx / 0.0075))
                     if deps_p > 0.0 and can_grow_void:
-                        self.damage[p] += (deps_p / eps_f) * crack_loc
+                        self.damage[p] += (deps_p / eps_f) * crack_loc * bazant_rate
 
                     P_spall = self.spall[mid] * ff_p
                     P_peak = 1.35 * P_spall
@@ -3307,9 +3428,9 @@ class MPMSolver3D:
             dv_arm = 1.0
             sens = 0.0
         else:
-            scale_L = float(np.clip(0.31 / max(0.08, float(length_m)), 0.5, 3.0))
+            scale_L = float(np.clip(0.31 / max(0.08, float(length_m)), 0.40, 3.0))
             sens = float(max(1.0, sensitivity_mm))
-            a_preload = float(np.clip(6.5e5 * scale_L * ((sens / 14.0) ** 0.35), 3.5e5, 2.5e6))
+            a_preload = float(np.clip(5.5e5 * scale_L * ((sens / 14.0) ** 0.25), 2.5e5, 2.5e6))
             dv_arm = float(np.clip(18.0 * scale_L * (sens / 14.0), 6.0, 80.0))
         self.proj_fuze_cfg[pid, 0] = a_preload
         self.proj_fuze_cfg[pid, 1] = dv_arm

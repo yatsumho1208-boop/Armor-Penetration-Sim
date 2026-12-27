@@ -23,7 +23,7 @@ from material_models_3d import MATERIAL_PALETTE, MATERIAL_NAMES
 from version import APP_VERSION
 
 __version__ = APP_VERSION
-__module_version__ = "9.8.0"
+__module_version__ = "9.12.0"
 
 
 VISUAL_MODES = {
@@ -2491,7 +2491,7 @@ def fast_render_3d_viewport(pos, data_dict, visual_mode="mat_id", azimuth=45.0, 
         else:
             slice_tag = f"  |  CUT: {slice_mode.upper()}"
 
-    line1 = "APS 3D TERMINAL BALLISTICS LAB V9.0"
+    line1 = f"APS 3D TERMINAL BALLISTICS LAB V{APP_VERSION}"
     line2 = f"FRAME {frame_idx:04d}  |  TIME: {sim_time_us:5.1f} µs  |  ACTIVE: {num_pts:,} pts"
     line3 = f"MODE: {clean_mode}{slice_tag}"
     hud_w = int(max(draw.textlength(line1, font=f_hdr), draw.textlength(line2, font=f_txt), draw.textlength(line3, font=f_txt))) + 24
@@ -2724,7 +2724,7 @@ def render_3d_frame(pos, data_dict, visual_mode="mat_id", azimuth=45.0, elevatio
 
     slice_tag = f" | Section: {slice_mode.upper()}" if slice_mode != "none" else ""
     ax.set_title(
-        f"APS 3D Ballistics Lab V9.0 | Frame {frame_idx:04d} (T = {sim_time_us:.1f} µs) | N = {num_pts:,} pts\n"
+        f"APS 3D Ballistics Lab V{APP_VERSION} | Frame {frame_idx:04d} (T = {sim_time_us:.1f} µs) | N = {num_pts:,} pts\n"
         f"Mode: {cfg['label']}{slice_tag} | View: Azim {azimuth:.0f}°, Elev {elevation:.0f}°",
         fontsize=9, color='#00E5FF', fontweight='bold', pad=10
     )

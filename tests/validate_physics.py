@@ -33,7 +33,7 @@ if SIM_DIR not in sys.path:
 from version import APP_VERSION
 
 __version__ = APP_VERSION
-__module_version__ = "9.11.0"
+__module_version__ = "9.12.0"
 
 
 def _resolve_py():
@@ -197,7 +197,7 @@ def run_suite(preset="fast"):
             "x": -100.0, "y": 0.0, "z": 0.0, "pitch": 0.0, "yaw": 0.0, "enabled": True,
         }],
     }
-    r1 = _run_case("De Marre 88mm AP vs 100mm RHA", cfg_demarre, preset, 50, "val_demarre_88mm_100rha.gif", "val_demarre")
+    r1 = _run_case("De Marre 88mm AP vs 100mm RHA", cfg_demarre, preset, 60, "val_demarre_88mm_100rha.gif", "val_demarre")
     gifs.append(("De Marre 88mm AP vs 100mm RHA", r1["gif"]))
     s1 = _proj_x_stats(r1["ckpt"])
     plate_rear_x = 0.9 + 0.050
@@ -324,6 +324,50 @@ def run_suite(preset="fast"):
     pass4b = (trig4b == 1 and det4b == 1 and det_t_us is not None and r4b["nan_cnt"] == 0)
     rows.append(("Setback 4B (Sherman+Log)", "Det time [us] | dv_acc", f"{det_t_us if det_t_us else 'NONE'} | {acc4b:.1f} m/s", "Armed on RHA", "N/A", "PASS" if pass4b else "FAIL"))
 
+    # ------------------------------------------------------------------
+    # 5. Oblique 60 deg RHA Ricochet Check (76mm M79 AP vs 80mm RHA @ -60 deg)
+    # ------------------------------------------------------------------
+    cfg_ric = {
+        "arena": {"width_m": 2.0, "height_m": 1.2, "depth_m": 0.8, "target_x_m": 1.0, "target_y_m": 0.5, "target_z_m": 0.4},
+        "plates": [{
+            "name": "80mm RHA Sloped Plate (-60 deg)", "type": "box", "shape": "box",
+            "x": 100.0, "y": 0.0, "z": 0.0, "pitch": -60.0, "yaw": 0.0, "roll": 0.0,
+            "height": 680.0, "width": 500.0,
+            "layers": [{"material": "MAT_RHA", "thickness": 80.0}],
+            "is_fixed": True, "anchor_mode": "both_edges",
+        }],
+        "projectiles": [{
+            "name": "76mm M79 AP", "type": "AP",
+            "calibre": 76.2, "length": 260.0, "speed": 792.0, "spin_rpm": 25010.0,
+            "x": -120.0, "y": 0.0, "z": 0.0, "pitch": 0.0, "yaw": 0.0, "enabled": True,
+        }],
+    }
+    r5 = _run_case("Oblique 60 deg Ricochet (76mm M79 vs 80mm RHA)", cfg_ric, preset, 50, "val_oblique_60deg_ricochet.gif", "val_oblique")
+    gifs.append(("Oblique 60 deg Ricochet (76mm M79)", r5["gif"]))
+    s5 = _proj_x_stats(r5["ckpt"])
+    vy_mean_5 = 0.0
+    if r5["ckpt"]:
+        pm5 = (r5["ckpt"]["is_proj"] > 0) & (r5["ckpt"]["mass"] > 0.0)
+        intact5 = pm5 & (r5["ckpt"]["damage"] < 0.85)
+        use5 = intact5 if np.any(intact5) else pm5
+        if np.any(use5):
+            vy_mean_5 = float(np.mean(r5["ckpt"]["vel"][use5, 1]))
+    # Check signed distance along plate outward-normal (-cos(-60°), sin(-60°)) or rear-normal (+0.5, -0.866)
+    # Plate center is (1.10, 0.50), half_thick = 0.040 m, pitch = -60 deg
+    behind_plate_5 = False
+    if r5["ckpt"]:
+        pm5 = (r5["ckpt"]["is_proj"] > 0) & (r5["ckpt"]["mass"] > 0.0)
+        intact5 = pm5 & (r5["ckpt"]["damage"] < 0.85)
+        use5 = intact5 if np.any(intact5) else pm5
+        if np.any(use5):
+            pts5 = r5["ckpt"]["pos"][use5]
+            vy_mean_5 = float(np.mean(r5["ckpt"]["vel"][use5, 1]))
+            # Rz(-60) @ [+1, 0, 0] = [cos(-60), sin(-60), 0] = [0.5, -0.866, 0] points INTO/BEHIND plate
+            d_rear = (pts5[:, 0] - 1.10) * 0.5 + (pts5[:, 1] - 0.50) * (-0.8660254)
+            behind_plate_5 = bool(np.percentile(d_rear, 90) > 0.06)
+    pass5 = (not behind_plate_5 and r5["nan_cnt"] == 0)
+    rows.append(("Oblique 60 deg Ricochet", "vy_deflect [m/s]", f"{vy_mean_5:+.1f} ({'PERF!' if behind_plate_5 else 'RICOCHET'})", "DEFLECT/STOP", "N/A", "PASS" if pass5 else "FAIL"))
+
     # Print Scorecard
     print("\n" + "=" * 98)
     print(f"APS 3D Terminal Ballistics Lab v{APP_VERSION} — Quantitative Physics Validation Scorecard ({preset.upper()})")
@@ -334,7 +378,7 @@ def run_suite(preset="fast"):
         print(f"{t:<25} | {m:<22} | {sim:<19} | {ref:<16} | {err:<7} | {st}")
     print("-" * 98)
     print("GPU Throughput Summary:")
-    for label, res in [("De Marre 88mm", r1), ("Lanz-Odermatt DM53", r2), ("Gel + CFL", r3), ("Oak Only", r4a), ("Sherman+Logs", r4b)]:
+    for label, res in [("De Marre 88mm", r1), ("Lanz-Odermatt DM53", r2), ("Gel + CFL", r3), ("Oak Only", r4a), ("Sherman+Logs", r4b), ("Oblique 60°", r5)]:
         print(f"  {label:<20}: {res['n_pts']:>7,} pts | {res['avg_ms_sub']:5.2f} ms/substep | {res['mpts_s']:6.1f} M pts·steps/s | NaN={res['nan_cnt']} | {res['elapsed']:5.1f}s")
     print("=" * 98)
     print("Saved Verification GIFs (elevation = 0°):")

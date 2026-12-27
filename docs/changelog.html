@@ -251,7 +251,21 @@
 
     <div class="release latest">
       <div class="rel-top">
-        <div class="rel-ver">v9.11.0 <span class="pill-new" style="margin-left:8px;vertical-align:middle;">Current</span></div>
+        <div class="rel-ver">v9.12.0 <span class="pill-new" style="margin-left:8px;vertical-align:middle;">Current</span></div>
+        <div class="rel-date">Dec 27, 2026</div>
+      </div>
+      <ul class="rel-list">
+        <li><strong>🔬 Two-Stage Bažant Mesh-Convergent Fracture:</strong> Post-nucleation crack-band scaling (<code>dx / 7.5 mm</code>) keeps nucleation mesh-independent while aligning <code>fast</code> and <code>HD</code>/<code>Ultra</code> failure rates, plus <code>MAT_CHA</code>/<code>MAT_HHS</code> ASB shear-band support.</li>
+        <li><strong>🔥 Gr&uuml;neisen Shock Heating, Latent Melt Arrest &amp; <code>rho0</code> Heating Fix:</strong> Added Richard's-Rule latent heat arrest (<code>Cp_eff</code>) and Gr&uuml;neisen adiabatic coupling, and fixed a <code>25&times;</code> artificial Taylor-Quinney heat spike on expanded debris (post-exit <code>T_max</code>: <code>1,669 K &rarr; 739 K</code>).</li>
+        <li><strong>🎯 Triaxial Armor-Steel Petaling &amp; 4-Case HD Calibration:</strong> Calibrated <code>MAT_RHA</code>/<code>CHA</code>/<code>HHS</code>/<code>FHA</code> with realistic <code>14–22%</code> tensile petaling (<code>p &lt; 0</code>) vs <code>55%</code> confined shear plugging (<code>p &ge; 0</code>, <code>ep_pl &gt; 0.45</code>, <code>rubble_cap = 0.08Y</code>) plus hardened <code>MAT_PROJECTILE_STEEL</code>. Verified at <code>HD</code> (<code>5.0 mm</code>, <code>NaN = 0</code>): <strong>De Marre <code>88 mm</code> vs <code>100 mm RHA</code></strong> at <code>406.5 m/s</code> (<code>-1.0%</code>) / <code>418.4 m/s</code> behind (<code>+1.9%</code>) vs <code>410.5 m/s</code>; <strong>Oblique <code>60&deg;</code></strong> clean ricochet (<code>0%</code> behind, <code>+51.0&deg;</code>); <strong>Tiger I <code>88 mm</code> vs T-34 <code>45 mm @ 60&deg;</code></strong> (<code>80.1%</code> core / <code>98.7%</code> HE / <code>100%</code> fuze, <code>-9.2&deg;</code>); <strong>Panzer IV H/J <code>75 mm</code> vs T-34</strong> full breach (<code>63.6%</code> HE / <code>100%</code> fuze / <code>31.7%</code> core behind).</li>
+        <li><strong>💥 Steel-Grade Fracture Separation, Assembly Dud, JWL Venting &amp; Driving-Band Fixes:</strong> Gave <code>MAT_SOFT_STEEL</code> (<code>22–32%</code> tensile / <code>70%</code> shear), <code>MAT_CHA</code> (<code>9–15%</code> / <code>42%</code>), and <code>MAT_HHS</code>/<code>MAT_FHA</code> (<code>7–12%</code> / <code>36%</code>) distinct fracture bounds (preserving <code>MAT_RHA</code>); fixed assembly-level <code>DUD_SHATTERED</code> (&gt;50% fuze shattered) and spaced-plate setback bleed-back (<code>2.0e5 &rarr; 2.5e4&middot;dt</code>); fixed non-HESH JWL ideal-gas tail to adiabatic <code>V<sup>1+&omega;</sup></code> with high-expansion projectile venting (<code>J = 8&rarr;14</code>) and zeroed shattered casing tensile glue (<code>dmg &ge; 0.90</code>); and trimmed oversized copper driving bands (<code>r &gt; 0.92R</code>, cutting Cu mass ~50%).</li>
+        <li><strong>🏷️ Dynamic HUD Version Sync:</strong> Fixed hardcoded <code>V9.0</code> banner strings in <code>render_3d_batch.py</code> to pull <code>APP_VERSION</code> dynamically.</li>
+      </ul>
+    </div>
+
+    <div class="release">
+      <div class="rel-top">
+        <div class="rel-ver">v9.11.0</div>
         <div class="rel-date">Dec 27, 2026</div>
       </div>
       <ul class="rel-list">
