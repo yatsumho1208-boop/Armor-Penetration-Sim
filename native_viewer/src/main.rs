@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod app;
+mod exporter;
 mod frame_cache;
 mod materials;
 mod npz_loader;
@@ -221,7 +222,7 @@ fn main() {
     }
 
     let mut vp = egui::ViewportBuilder::default()
-        .with_title("APS 3D Terminal Ballistics Lab V9.8.0 — Native GPU Viewer")
+        .with_title("APS 3D Terminal Ballistics Lab V9.10.0 — Native GPU Viewer")
         .with_inner_size([1400.0, 840.0])
         .with_min_inner_size([840.0, 520.0]);
     if let Some(icon) = load_app_icon() {

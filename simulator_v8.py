@@ -38,7 +38,7 @@ from data_logger_3d import DataLogger3D
 from version import APP_VERSION
 
 __version__ = APP_VERSION
-__module_version__ = "9.9.0"
+__module_version__ = "9.10.0"
 
 
 # ---------------------------------------------------------------------------
@@ -797,9 +797,13 @@ def create_3d_armor_plate(solver, plate_dict, spacing, target_pos=(0.9, 0.5, 0.4
         return len(world_pts)
 
     elif shape_type in ("cylinder", "rod", "rods"):
-        # Solid or concentric multi-layer cylinder / rod where total_thickness IS the radius R (diameter = 2R).
+        # Solid, hollow pipe/tube, or concentric multi-layer cylinder / rod where total_thickness IS outer radius R (diameter = 2R).
+        # Optional inner_radius [mm] carves a hollow bore down the center axis (wall >= 1 particle).
         # Default axis is vertical (local Y, length = height); use pitch/yaw/roll (e.g. roll=90 deg) for horizontal bars.
         radius_m = max(spacing, total_thickness)
+        inner_radius_m = max(0.0, float(plate_dict.get("inner_radius", 0.0) or 0.0) / 1000.0)
+        if inner_radius_m > 1e-6:
+            inner_radius_m = min(inner_radius_m, max(0.0, radius_m - spacing))
         length_m = max(spacing, height)
         nx_c = max(3, int(round((2.0 * radius_m) / spacing)) | 1)
         nz_c = nx_c
@@ -811,7 +815,10 @@ def create_3d_armor_plate(solver, plate_dict, spacing, target_pos=(0.9, 0.5, 0.4
 
         gx, gy, gz = np.meshgrid(x_vals, y_vals, z_vals, indexing="ij")
         r_xz_3d = np.sqrt(gx * gx + gz * gz)
-        cyl_mask = r_xz_3d <= (radius_m + 0.25 * spacing)
+        if inner_radius_m > 1e-6:
+            cyl_mask = (r_xz_3d <= (radius_m + 0.25 * spacing)) & (r_xz_3d >= (inner_radius_m - 0.15 * spacing))
+        else:
+            cyl_mask = r_xz_3d <= (radius_m + 0.25 * spacing)
         local_pts = np.stack((gx[cyl_mask], gy[cyl_mask], gz[cyl_mask]), axis=-1).astype(np.float32)
         r_kept = r_xz_3d[cyl_mask]
         d_from_outer = np.maximum(0.0, radius_m - r_kept) * 1000.0  # mm from outer surface inward
@@ -854,6 +861,8 @@ def create_3d_armor_plate(solver, plate_dict, spacing, target_pos=(0.9, 0.5, 0.4
                 & (np.abs(local_pts[:, 1]) < (0.5 * length_m - 1.2 * spacing))
                 & (mat_all != MAT_WATER) & (mat_all != MAT_EXPLOSIVE) & (mat_all != MAT_JELLY)
             )
+            if inner_radius_m > 1e-6:
+                int_mask &= (r_kept > (inner_radius_m + 1.2 * spacing))
             n_int = int(np.sum(int_mask))
             if n_int > 0:
                 rng = np.random.default_rng(seed=99001 + int(plate_id))

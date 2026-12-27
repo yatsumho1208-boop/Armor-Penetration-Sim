@@ -1029,8 +1029,9 @@ impl SceneRenderer {
         let bw = (w / 4).max(16);
         let bh = (h / 4).max(16);
         let rt_bind = wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING;
+        let color_usage = rt_bind | wgpu::TextureUsages::COPY_SRC;
 
-        let (color_tex, color_view) = make_target_tex(&self.device, "vp_color", w, h, wgpu::TextureFormat::Rgba8Unorm, rt_bind);
+        let (color_tex, color_view) = make_target_tex(&self.device, "vp_color", w, h, wgpu::TextureFormat::Rgba8Unorm, color_usage);
         let (depth_tex, depth_view) = make_target_tex(&self.device, "vp_depth", w, h, wgpu::TextureFormat::Depth32Float, wgpu::TextureUsages::RENDER_ATTACHMENT);
         let (g_albedo_tex, g_albedo_view) = make_target_tex(&self.device, "g_albedo", w, h, wgpu::TextureFormat::Rgba8Unorm, rt_bind);
         let (g_depth_a_tex, g_depth_a_view) = make_target_tex(&self.device, "g_depth_a", w, h, wgpu::TextureFormat::R32Float, rt_bind);
@@ -1118,6 +1119,78 @@ impl SceneRenderer {
         });
         self.target_size = [w, h];
         true
+    }
+
+    pub fn target_size(&self) -> [u32; 2] {
+        self.target_size
+    }
+
+    /// Reads back the current offscreen `vp_color` texture (`Rgba8Unorm`) into tightly packed RGBA bytes.
+    pub fn readback_rgba(&self) -> Result<(u32, u32, Vec<u8>), String> {
+        let t = self
+            .targets
+            .as_ref()
+            .ok_or_else(|| "Render target not initialized".to_string())?;
+        let [w, h] = self.target_size;
+        let unpadded_bpr = w * 4;
+        let align = wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
+        let padded_bpr = ((unpadded_bpr + align - 1) / align) * align;
+        let buf_size = (padded_bpr as u64) * (h as u64);
+
+        let staging = self.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("vp_readback_staging"),
+            size: buf_size,
+            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+
+        let mut encoder = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("vp_readback_encoder"),
+        });
+        encoder.copy_texture_to_buffer(
+            wgpu::ImageCopyTexture {
+                texture: &t._color_tex,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            wgpu::ImageCopyBuffer {
+                buffer: &staging,
+                layout: wgpu::ImageDataLayout {
+                    offset: 0,
+                    bytes_per_row: Some(padded_bpr),
+                    rows_per_image: Some(h),
+                },
+            },
+            wgpu::Extent3d {
+                width: w,
+                height: h,
+                depth_or_array_layers: 1,
+            },
+        );
+        self.queue.submit(Some(encoder.finish()));
+
+        let slice = staging.slice(..);
+        let (tx, rx) = std::sync::mpsc::channel();
+        slice.map_async(wgpu::MapMode::Read, move |res| {
+            let _ = tx.send(res);
+        });
+        self.device.poll(wgpu::Maintain::Wait);
+        rx.recv()
+            .map_err(|_| "GPU readback channel closed".to_string())?
+            .map_err(|e| format!("GPU readback map failed: {e}"))?;
+
+        let data = slice.get_mapped_range();
+        let mut out = vec![0u8; (unpadded_bpr as usize) * (h as usize)];
+        for row in 0..h as usize {
+            let src_start = row * (padded_bpr as usize);
+            let dst_start = row * (unpadded_bpr as usize);
+            out[dst_start..dst_start + unpadded_bpr as usize]
+                .copy_from_slice(&data[src_start..src_start + unpadded_bpr as usize]);
+        }
+        drop(data);
+        staging.unmap();
+        Ok((w, h, out))
     }
 
     pub fn sync_egui_texture(&mut self, render_state: &egui_wgpu::RenderState) {

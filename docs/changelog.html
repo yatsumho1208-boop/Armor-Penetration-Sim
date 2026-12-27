@@ -251,7 +251,19 @@
 
     <div class="release latest">
       <div class="rel-top">
-        <div class="rel-ver">v9.9.0 <span class="pill-new" style="margin-left:8px;vertical-align:middle;">Current</span></div>
+        <div class="rel-ver">v9.10.0 <span class="pill-new" style="margin-left:8px;vertical-align:middle;">Current</span></div>
+        <div class="rel-date">Dec 27, 2026</div>
+      </div>
+      <ul class="rel-list">
+        <li><strong>🛢️ Hollow Cylinder / Pipe &amp; Slat Cage Array (<code>presets/plates/hollow_pipe.json</code>):</strong> Added optional <code>inner_radius</code> bore support to <code>cylinder</code>/<code>rod</code> armor (annular mass/particle budget, shaded inner bore, annular end caps &amp; hollow cutaway preview), plus a new <strong><code>Rods/Bars:</code></strong> row with <strong><code>🔩 + Rod</code></strong>, <strong><code>🛢️ + Pipe</code></strong>, and <strong><code>🧱 + Slat Cage</code></strong> (5 horizontal slope-aligned steel bars, 15 plate presets total).</li>
+        <li><strong>🚀 Native Rust GPU Viewer v9.10.0 (<code>APS_FrameViewer.exe</code>):</strong> Added <code>wgpu</code> GPU readback, <strong><code>📸 Snap</code></strong> PNG export, non-blocking GPU <strong><code>.mp4</code></strong> (<code>ffmpeg</code> pipe) &amp; pure-Rust <strong><code>.gif</code></strong> export (<code>1280&times;720</code>, <code>960&times;540</code>, <code>720&times;1280</code> Short), <strong>Director Mode keyframes</strong> (<code>+KF</code> / <code>Prev KF</code> cosine glide), <strong>2-point <code>mm</code> Caliper Ruler</strong>, <strong>Viewport HUD (<code>H</code>)</strong>, and <strong>persistent material colors</strong>.</li>
+        <li><strong>📦 Automated GitHub Releases Publishing:</strong> Tagging <code>v*</code> now automatically builds, tests, zips, and attaches <code>APS_FrameViewer.exe</code> to GitHub Releases.</li>
+      </ul>
+    </div>
+
+    <div class="release">
+      <div class="rel-top">
+        <div class="rel-ver">v9.9.0</div>
         <div class="rel-date">Dec 26, 2026</div>
       </div>
       <ul class="rel-list">

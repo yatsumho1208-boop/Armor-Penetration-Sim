@@ -1,6 +1,6 @@
 [package]
 name = "aps_frame_viewer"
-version = "9.8.0"
+version = "9.10.0"
 edition = "2021"
 description = "Standalone native Rust + wgpu (DX12) + egui 3D Frame Viewer for APS Terminal Ballistics Lab"
 
@@ -16,7 +16,7 @@ serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 rfd = "0.15"
 rayon = "1.10"
-image = { version = "0.25", default-features = false, features = ["ico", "png"] }
+image = { version = "0.25", default-features = false, features = ["ico", "png", "gif"] }
 
 [dev-dependencies]
 naga = { version = "22", features = ["wgsl-in"] }

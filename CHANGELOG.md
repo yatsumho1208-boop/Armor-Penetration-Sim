@@ -10,7 +10,8 @@ Format adheres to [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) and [
 
 | Version | Release Date | Primary Highlights | Status |
 | :--- | :--- | :--- | :--- |
-| **[v9.9.0](#990---2026-12-26)** | Dec 26, 2026 | 🛡️ **6-Field Multi-Plate Contact Decoupling (`Field 5: t2` Alternating Parity + Removed Redundant `grid_m`/`grid_v` Atomics)**, 🎯 **APIC-Synced COM Rifling Spin (`C_init = W_spin`, `|L_end|/|L_0| = 1.0001`) + Separate `Attack Pitch`/`Attack Yaw` & `⚡ Auto Spin`**, 🔩 **New `cylinder` / `rod` Armor Shape (`thickness = radius`, Vertical Y Default + `Roll [°]` UI + 3D Shaded Preview + 1-Click `cylinder_rod.json` Preset)** | **Current** |
+| **[v9.10.0](#9100---2026-12-27)** | Dec 27, 2026 | 🛢️ **Hollow Cylinder / Pipe (`inner_radius`) + 1-Click `🛢️ + Pipe` & `🧱 + Slat Cage` Rod Array (`15` Plate Presets)**, 🚀 **Native Rust GPU Viewer `APS_FrameViewer.exe` v9.10.0 (`wgpu` Readback, `📸 Snap` PNG, Non-Blocking GPU `.mp4` / Pure-Rust `.gif` Export, Director Mode Keyframes, 2-Point `mm` Caliper Ruler, Viewport HUD `H`, Persistent Material Colors)**, 📦 **Auto GitHub Releases Publishing on `v*` Tags** | **Current** |
+| **[v9.9.0](#990---2026-12-26)** | Dec 26, 2026 | 🛡️ **6-Field Multi-Plate Contact Decoupling (`Field 5: t2` Alternating Parity + Removed Redundant `grid_m`/`grid_v` Atomics)**, 🎯 **APIC-Synced COM Rifling Spin (`C_init = W_spin`, `|L_end|/|L_0| = 1.0001`) + Separate `Attack Pitch`/`Attack Yaw` & `⚡ Auto Spin`**, 🔩 **New `cylinder` / `rod` Armor Shape (`thickness = radius`, Vertical Y Default + `Roll [°]` UI + 3D Shaded Preview + 1-Click `cylinder_rod.json` Preset)** | Verified |
 | **[v9.8.0](#980---2026-12-25)** | Dec 25, 2026 | 🧹 **v9.8.0 Architecture Cleanup & Native Warm-CUDA Tools Suite**: Hybrid Versioning (`version.py` `APP_VERSION` + per-file `__module_version__`), Consolidated Single-Source `presets/` Library (`41` Ammo JSONs + `13` Plate JSONs, Removed Redundant `simulation_config.json` Block & Deduplicated `builtin_extra`), Pure-NumPy Headless `mesh_utils.py` (Zero-Tkinter CLI/CUDA Imports), Native PySide6 Warm-CUDA **`Validate Physics`**, **`V50 Finder`** & **`Batch Sweep`** (Retiring Legacy `aps_v8_app.py` & `smooth_frame_viewer_3d.py`), and Automated Headless Regression Suite (`tests/run_regression.py`) | Verified |
 | **[v9.7.0](#970---2026-12-24)** | Dec 24, 2026 | 🔫 **True Jacketed Bullets (`SHELL_FMJ = 13` / `SHELL_JHP = 14`: Copper Gilding-Metal Jacket in Field 2 `SACRIFICIAL_JACKET` Around Lead/Steel Core + Hollow-Point Nose Cavity on `JHP`, Plus `.50 BMG JHP` & `20mm Copper-Jacketed Hollow-Point` Presets)**, 🦺 **1-Click Contoured Level IV SAPI Chest Plate (`presets/sapi_chest_plate.stl` + `🦺 + SAPI Vest` Button w/ Multi-Layer Curved Solid STL Mapping: `12mm SiC Ceramic` Front + `12mm Kevlar` Rear Hugging Ballistic Dummy)**, 🎬 **1-Click A/B Side-by-Side MP4 Video Exporter (`frame_viewer_3d.py`: 16:9 Side-by-Side & 9:16 Vertical Short Layouts, Synchronized Frames, Run Banners & End-Screen Hold)**, 🔮 **Live OpenGL 3.3 Translucent Gel / Glass / Water Mode (`gl_viewport_3d.py` + `aps_desktop_app.py`: 2-Pass Alpha-Blended X-Ray Toggle at 60–144 FPS)** | Verified |
 | **[v9.6.0](#960---2026-12-24)** | Dec 24, 2026 | ⚡ **Frame Viewer V9.6 QoL & Performance Overhaul (`frame_viewer_3d.py`, `render_3d_batch.py`: Removed 7 Duplicate Sidebar Camera Buttons, New Video-Editor Bottom Transport Bar w/ `0.25×–2.0×` Speed & `⚡ Cache Playback` Background Pre-Renderer, Adaptive Half-Res Interactive LOD + `120 ms` Auto-Refine Debounce, `O(1)` `telemetry.csv` Lookup, `⛶ Zen` Fullscreen Canvas (`Tab`/`F11`), `HUD: ON/OFF` (`H`), Translucent Hotkey (`T`), and Silent `1`/`2`/`3` Saved View Shortcuts)** | Verified |
@@ -57,6 +58,26 @@ Format adheres to [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) and [
 | **[v8.4.1](#841---2026-10-27)** | Oct 27, 2026 | 🎯 **Terminal Ballistics Physics Recalibration**, 🛡️ **Armor Over-Strength Fixed**, 📉 **Compressive Failure Strain Capped**, ⛰️ **Failed Rubble Shear Limits** | Verified |
 | **[v8.4.0](#840---2026-10-27)** | Oct 27, 2026 | 🔄 **Complete BHN Hardness Removal & Revert**, 🎯 **3D Shell Nose-Tip Coordinate Alignment**, 🌐 **Arena Domain Resizing & Persistence**, 📦 **3D Domain Constraint Wireframe Box**, 📥 **3D CAD Model Importer (.stl/.obj)** | Verified |
 | **[v8.3.0](#830---2026-10-27)** | Oct 27, 2026 | 🎨 **Complete Dark Theme Overhaul** (Zero White Backgrounds), ⏱️ **HESH Fuze Delay Halved** | Verified |
+
+---
+
+## [9.10.0] - 2026-12-27
+
+### Added & Improved
+- **Hollow Cylinder / Pipe & Slat Cage Array (`simulator_v8.py`, `armor_builder_3d.py`, `presets/plates/hollow_pipe.json`):**
+  - Added optional **`inner_radius` [mm]** hollow bore support to `"cylinder"` / `"rod"` shapes (wall clamped `>= 1` particle, smooth inner bore preserved under microstructure jitter, annular mass/particle budget, and shaded inner-bore / annular-cap / cutaway 3D preview in Armor Builder).
+  - Added `presets/plates/hollow_pipe.json` (`15` plate presets total) and a new **`Rods/Bars:`** Armor Builder quick-add row with **`🔩 + Rod`**, **`🛢️ + Pipe`**, and **`🧱 + Slat Cage`** (spawns 5 horizontal `roll=90°` `R=14mm` steel rods spaced `70 mm` apart, slope-aligned in front of the selected plate).
+- **Native Rust GPU Viewer `APS_FrameViewer.exe` v9.10.0 (`native_viewer/`):**
+  - Added `wgpu` framebuffer readback (`COPY_SRC` + 256-byte row-aligned staging buffer), **`📸 Snap`** PNG export, and non-blocking GPU **`.mp4`** (`ffmpeg` pipe, auto-detects `PATH` or `aps_cuda_venv` `imageio_ffmpeg`) & pure-Rust **`.gif`** export (`1280×720`, `960×540`, `720×1280` vertical Short @ `12/20/30 FPS`, live progress bar + cancel).
+  - Added **Director Mode Keyframes** (`📌 +KF(n)`, `Prev KF` cosine-eased orbit/zoom/pan interpolation), **2-Point `mm` Caliper Ruler** (`📏 Ruler`, right-click/`Esc` clears), **Viewport Telemetry HUD** (`H`), **Persistent Material Colors** (`native_viewer_colors.json`), and synced title/banner to **`v9.10.0`**.
+- **Automated GitHub Releases Publishing (`.github/workflows/build_native_viewer.yml`):**
+  - Pushing a `v*` tag now automatically builds, tests, zips, and publishes `APS_FrameViewer.exe`, `APS_FrameViewer-Windows-x64.zip`, and `aps_lab.ico` to GitHub Releases with auto-generated release notes.
+
+### Verification
+- `tests/run_regression.py --quick`: `14/14` `.py` files passed, `41` ammo | `15` plate | `12` armor/scenario presets validated (`0` errors, zero-Tkinter check passed).
+- Static WGSL check against `naga-22.1.0` `RESERVED` keywords: `0` errors across all 5 shaders (`particles.wgsl`, `lines.wgsl`, `bilateral.wgsl`, `resolve.wgsl`, `bloom.wgsl`).
+- `Cargo.lock` synced cleanly for `image` `gif` feature (`gif 0.14.2`, `zip 9.10.1` unchanged).
+- GPU verification on RTX 4070 SUPER (`scratch/` GIFs at `elevation = 0°`): `v910_hollow_pipe.gif` (`P_max = 18.8 GPa`, `V_pen 952.6 → 720.1 m/s`, `0.4–0.6 ms/substep`, `NaN = 0`) and `v910_slat_cage.gif` (2-stage shock spikes `36.4 GPa` bar + `27.8 GPa` backing plate, `V_pen 950.0 → 561.2 m/s`, `0.4–0.5 ms/substep`, `NaN = 0`).
 
 ---
 

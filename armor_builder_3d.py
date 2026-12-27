@@ -32,7 +32,7 @@ from version import APP_VERSION
 from mesh_utils import simplify_mesh_grid, decimate_mesh_to_target, parse_3d_model_file
 
 __version__ = APP_VERSION
-__module_version__ = "9.9.0"
+__module_version__ = "9.10.0"
 
 
 def make_json_serializable(obj):
@@ -1030,7 +1030,13 @@ class ArmorBuilder3DApp:
         ttk.Button(btn_row3d, text="🪟 + BP Glass", command=lambda: self.add_plate_preset("bulletproof_glass")).pack(side=tk.LEFT, padx=2)
         ttk.Button(btn_row3d, text="🪵 + Oak", command=lambda: self.add_plate_preset("oak_timber")).pack(side=tk.LEFT, padx=2)
         ttk.Button(btn_row3d, text="🧊 + Ice", command=lambda: self.add_plate_preset("ice_wall")).pack(side=tk.LEFT, padx=2)
-        ttk.Button(btn_row3d, text="🔩 + Rod", command=lambda: self.add_plate_preset("cylinder_rod")).pack(side=tk.LEFT, padx=2)
+
+        btn_row3e = ttk.Frame(card_list, style="CardInner.TFrame")
+        btn_row3e.pack(fill=tk.X, pady=(3, 0))
+        ttk.Label(btn_row3e, text="Rods/Bars:", font=("Segoe UI", 8), foreground="#90A4AE").pack(side=tk.LEFT, padx=(2, 4))
+        ttk.Button(btn_row3e, text="🔩 + Rod", command=lambda: self.add_plate_preset("cylinder_rod")).pack(side=tk.LEFT, padx=2)
+        ttk.Button(btn_row3e, text="🛢️ + Pipe", command=lambda: self.add_plate_preset("hollow_pipe")).pack(side=tk.LEFT, padx=2)
+        ttk.Button(btn_row3e, text="🧱 + Slat Cage", command=lambda: self.add_plate_preset("slat_cage")).pack(side=tk.LEFT, padx=2)
 
         btn_row4 = ttk.Frame(card_list, style="CardInner.TFrame")
         btn_row4.pack(fill=tk.X, pady=(4, 0))
@@ -1143,6 +1149,12 @@ class ArmorBuilder3DApp:
         )
         self.cbo_plate_shape.grid(row=6, column=1, columnspan=3, sticky="we", padx=4, pady=3)
 
+        self.lbl_plate_inner_r = ttk.Label(gf, text="Inner R [mm]:")
+        self.lbl_plate_inner_r.grid(row=7, column=0, sticky="w", padx=4, pady=3)
+        self.ent_plate_inner_r = tk.Entry(gf, width=10, bg="#1E293B", fg="#00E5FF", insertbackground="#00E5FF", relief="solid", bd=1)
+        self.ent_plate_inner_r.grid(row=7, column=1, sticky="w", padx=4, pady=3)
+        ttk.Label(gf, text="(0 = solid cylinder)", font=("Segoe UI", 8), foreground="#78909C").grid(row=7, column=2, columnspan=2, sticky="w", padx=4, pady=3)
+
         # Slope-Aligned Plate Movement Controls (Move Up/Down along current tilt angle + Normal standoff)
         slope_box = ttk.Frame(card_geom, style="CardInner.TFrame")
         slope_box.pack(fill=tk.X, pady=(4, 2))
@@ -1179,6 +1191,7 @@ class ArmorBuilder3DApp:
         self.cbo_plate_primary_mat.bind("<<ComboboxSelected>>", self._on_plate_primary_mat_changed)
         for ent in [self.ent_plate_name, self.ent_plate_height, self.ent_plate_width,
                     self.ent_plate_pitch, self.ent_plate_yaw, self.ent_plate_roll,
+                    self.ent_plate_inner_r,
                     self.ent_plate_x, self.ent_plate_y, self.ent_plate_z]:
             ent.bind("<KeyRelease>", self._on_plate_field_changed)
 
@@ -1572,16 +1585,18 @@ class ArmorBuilder3DApp:
             t = sum(float(l.get("thickness", 50.0)) for l in layers_p) / 1000.0
             if shape_p in ("cylinder", "rod", "rods"):
                 rad_m = max(sp, t)
+                r_in_bore = min(rad_m * 0.95, max(0.0, float(p.get("inner_radius", 0.0) or 0.0) / 1000.0))
                 area_m2 = 2.0 * rad_m * h
                 max_face_area = max(max_face_area, area_m2)
-                pts = int((math.pi * rad_m * rad_m * h) / (sp ** 3))
+                pts = int((math.pi * (rad_m * rad_m - r_in_bore * r_in_bore) * h) / (sp ** 3))
                 total_pts += pts
                 p_kg = 0.0
                 r_out = rad_m
                 for l in layers_p:
-                    r_in = max(0.0, r_out - float(l.get("thickness", 0.0)) / 1000.0)
+                    r_in = max(r_in_bore, r_out - float(l.get("thickness", 0.0)) / 1000.0)
                     rho_l = mat_rho_str.get(str(l.get("material", "MAT_RHA")), 7850.0)
-                    p_kg += math.pi * (r_out * r_out - r_in * r_in) * h * rho_l
+                    if r_out > r_in:
+                        p_kg += math.pi * (r_out * r_out - r_in * r_in) * h * rho_l
                     r_out = r_in
             else:
                 area_m2 = h * w
@@ -2073,6 +2088,7 @@ class ArmorBuilder3DApp:
             elif str(p.get("shape", p.get("type", "box"))).lower() in ("cylinder", "rod", "rods"):
                 layers = p.get("layers", [])
                 radius_m = max(0.005, sum(float(l.get("thickness", 0.0)) for l in layers) / 1000.0)
+                r_in_bore = min(radius_m * 0.92, max(0.0, float(p.get("inner_radius", 0.0) or 0.0) / 1000.0))
                 half_len = 0.5 * max(0.01, float(p.get("height", 450.0)) / 1000.0)
                 c_mat = layers[0].get("material", "MAT_RHA") if layers else "MAT_RHA"
                 c_set = MAT_FACE_COLORS.get(c_mat, MAT_FACE_COLORS["MAT_RHA"])
@@ -2102,21 +2118,51 @@ class ArmorBuilder3DApp:
                     ps = [project_3d(v) for v in v_side]
                     render_polys.append((sum(q[2] for q in ps) / 4.0, [(q[0], q[1]) for q in ps], f_col, b_col, 1))
 
-                # Top & bottom end caps (drawn concentrically for multi-layer rods)
+                    # Hollow pipe inner bore surface (darkened interior wall)
+                    if r_in_bore > 0.002:
+                        ix0, iz0 = r_in_bore * math.cos(a0), r_in_bore * math.sin(a0)
+                        ix1, iz1 = r_in_bore * math.cos(a1), r_in_bore * math.sin(a1)
+                        n_in = rot_p @ np.array([-math.cos(am), 0.0, -math.sin(am)], dtype=np.float32)
+                        d_in = max(0.0, float(np.dot(n_in, light_dir)))
+                        in_col = shade_hex_color(c_set["shadow"], 0.55 + 0.40 * d_in)
+                        v_in = [
+                            base + rot_p @ np.array([ix0, -half_len, iz0], dtype=np.float32),
+                            base + rot_p @ np.array([ix1, -half_len, iz1], dtype=np.float32),
+                            base + rot_p @ np.array([ix1,  half_len, iz1], dtype=np.float32),
+                            base + rot_p @ np.array([ix0,  half_len, iz0], dtype=np.float32),
+                        ]
+                        pin = [project_3d(v) for v in v_in]
+                        render_polys.append((sum(q[2] for q in pin) / 4.0, [(q[0], q[1]) for q in pin], in_col, b_col, 1))
+
+                # Top & bottom end caps (annular rings for hollow pipe, solid disks otherwise)
                 for y_sign, key_c in ((1.0, "hi"), (-1.0, "shadow")):
                     y_cap = y_sign * half_len
                     cap_col = c_set[key_c]
-                    cap_pts = [base + rot_p @ np.array([radius_m * math.cos(float(a)), y_cap, radius_m * math.sin(float(a))], dtype=np.float32) for a in angs[:-1]]
-                    if self.cutaway_active:
-                        cap_pts.append(base + rot_p @ np.array([radius_m * math.cos(float(angs[-1])), y_cap, radius_m * math.sin(float(angs[-1]))], dtype=np.float32))
-                    pc = [project_3d(v) for v in cap_pts]
-                    render_polys.append((sum(q[2] for q in pc) / len(pc), [(q[0], q[1]) for q in pc], cap_col, b_col, 2 if is_sel else 1))
+                    if r_in_bore > 0.002:
+                        for k_s in range(len(angs) - 1):
+                            a0, a1 = float(angs[k_s]), float(angs[k_s + 1])
+                            v_ring = [
+                                base + rot_p @ np.array([r_in_bore * math.cos(a0), y_cap, r_in_bore * math.sin(a0)], dtype=np.float32),
+                                base + rot_p @ np.array([radius_m * math.cos(a0), y_cap, radius_m * math.sin(a0)], dtype=np.float32),
+                                base + rot_p @ np.array([radius_m * math.cos(a1), y_cap, radius_m * math.sin(a1)], dtype=np.float32),
+                                base + rot_p @ np.array([r_in_bore * math.cos(a1), y_cap, r_in_bore * math.sin(a1)], dtype=np.float32),
+                            ]
+                            prng = [project_3d(v) for v in v_ring]
+                            render_polys.append((sum(q[2] for q in prng) / 4.0, [(q[0], q[1]) for q in prng], cap_col, b_col, 1))
+                    else:
+                        cap_pts = [base + rot_p @ np.array([radius_m * math.cos(float(a)), y_cap, radius_m * math.sin(float(a))], dtype=np.float32) for a in angs[:-1]]
+                        if self.cutaway_active:
+                            cap_pts.append(base + rot_p @ np.array([radius_m * math.cos(float(angs[-1])), y_cap, radius_m * math.sin(float(angs[-1]))], dtype=np.float32))
+                        pc = [project_3d(v) for v in cap_pts]
+                        render_polys.append((sum(q[2] for q in pc) / len(pc), [(q[0], q[1]) for q in pc], cap_col, b_col, 2 if is_sel else 1))
 
                 if self.cutaway_active:
                     r_out = radius_m
                     for lyr in layers:
                         thk_m = float(lyr.get("thickness", 0.0)) / 1000.0
-                        r_in = max(0.0, r_out - thk_m)
+                        r_in = max(r_in_bore, r_out - thk_m)
+                        if r_out <= r_in:
+                            continue
                         lc = MAT_FACE_COLORS.get(lyr.get("material", "MAT_RHA"), MAT_FACE_COLORS["MAT_RHA"])["base"]
                         for x_s in (-1.0, 1.0):
                             vc = [
@@ -2428,6 +2474,10 @@ class ArmorBuilder3DApp:
         shape_val = str(p.get("shape", p.get("type", "box"))).lower()
         if hasattr(self, "cbo_plate_shape"):
             self.cbo_plate_shape.set(shape_val)
+        if hasattr(self, "ent_plate_inner_r"):
+            self.ent_plate_inner_r.config(state=tk.NORMAL)
+            self.ent_plate_inner_r.delete(0, tk.END)
+            self.ent_plate_inner_r.insert(0, str(p.get("inner_radius", 0.0)))
         self._update_plate_shape_labels(shape_val)
 
         self.layer_tree.delete(*self.layer_tree.get_children())
@@ -2670,6 +2720,8 @@ class ArmorBuilder3DApp:
             self.lbl_plate_thick.config(text="Radius [mm]:" if is_cyl else "Total Thick:")
         if hasattr(self, "lbl_plate_height"):
             self.lbl_plate_height.config(text="Length [mm]:" if is_cyl else "Height [mm]:")
+        if hasattr(self, "ent_plate_inner_r"):
+            self.ent_plate_inner_r.config(state=tk.NORMAL if is_cyl else tk.DISABLED)
 
     def _on_plate_shape_changed(self, event=None):
         plates = self.config.get("plates", [])
@@ -3044,6 +3096,47 @@ class ArmorBuilder3DApp:
             self.refresh_ui()
             return
 
+        if preset_key == "slat_cage":
+            # 1-click 5-bar horizontal RHA slat / cage armor array mounted in front of selected plate
+            plates = self.config.get("plates", [])
+            pitch, yaw = 0.0, 0.0
+            cx, cy, cz = -45.0, 0.0, 0.0
+            bar_len = 420.0
+            if 0 <= self.selected_plate_idx < len(plates):
+                ref = plates[self.selected_plate_idx]
+                ref_thick = sum(float(l.get("thickness", 50.0)) for l in ref.get("layers", []))
+                pitch = float(ref.get("pitch", 0.0))
+                yaw = float(ref.get("yaw", 0.0))
+                R_ref = rotation_matrix_3d(pitch, yaw, float(ref.get("roll", 0.0)))
+                delta_w = R_ref @ np.array([-(0.5 * ref_thick + 14.0 + 45.0), 0.0, 0.0], dtype=np.float32)
+                cx = round(float(ref.get("x", 0.0)) + float(delta_w[0]), 1)
+                cy = round(float(ref.get("y", 0.0)) + float(delta_w[1]), 1)
+                cz = round(float(ref.get("z", 0.0)) + float(delta_w[2]), 1)
+                bar_len = max(240.0, min(520.0, float(ref.get("width", 420.0))))
+            R_bar = rotation_matrix_3d(pitch, yaw, 0.0)
+            for k_bar in range(5):
+                dy_local = (k_bar - 2) * 70.0
+                off = R_bar @ np.array([0.0, dy_local, 0.0], dtype=np.float32)
+                self.config.setdefault("plates", []).append({
+                    "name": f"Slat Bar #{k_bar + 1} (R=14mm)",
+                    "type": "cylinder",
+                    "shape": "cylinder",
+                    "x": round(cx + float(off[0]), 1),
+                    "y": round(cy + float(off[1]), 1),
+                    "z": round(cz + float(off[2]), 1),
+                    "pitch": pitch,
+                    "yaw": yaw,
+                    "roll": 90.0,
+                    "height": bar_len,
+                    "width": 28.0,
+                    "layers": [{"material": "MAT_RHA", "thickness": 14.0}],
+                    "is_fixed": False,
+                    "anchor_mode": "free",
+                })
+            self.selected_plate_idx = len(self.config["plates"]) - 1
+            self.refresh_ui()
+            return
+
         # Standard plate & special target presets loaded from presets/plates/*.json (keeps smart ERA slope-matching!)
         plates_preset_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "presets", "plates")
         spec_path = os.path.join(plates_preset_dir, f"{preset_key}.json")
@@ -3105,6 +3198,8 @@ class ArmorBuilder3DApp:
             "layers": [dict(l) for l in spec["layers"]],
             "is_fixed": is_fixed, "anchor_mode": anchor_mode,
         }
+        if "inner_radius" in spec and float(spec["inner_radius"] or 0.0) > 0.0:
+            new_p["inner_radius"] = float(spec["inner_radius"])
         self.config.setdefault("plates", []).append(new_p)
         self.selected_plate_idx = len(self.config["plates"]) - 1
         self.refresh_ui()
@@ -3842,6 +3937,13 @@ class ArmorBuilder3DApp:
             p["yaw"] = float(self.ent_plate_yaw.get() or 0.0)
             if hasattr(self, "ent_plate_roll"):
                 p["roll"] = float(self.ent_plate_roll.get() or 0.0)
+            if hasattr(self, "ent_plate_inner_r") and str(p.get("shape", "box")).lower() in ("cylinder", "rod", "rods"):
+                ir_s = self.ent_plate_inner_r.get().strip()
+                ir_v = max(0.0, float(ir_s)) if ir_s else 0.0
+                if ir_v > 1e-6:
+                    p["inner_radius"] = ir_v
+                elif "inner_radius" in p:
+                    del p["inner_radius"]
             p["x"] = float(self.ent_plate_x.get() or 0.0)
             p["y"] = float(self.ent_plate_y.get() or 0.0)
             p["z"] = float(self.ent_plate_z.get() or 0.0)

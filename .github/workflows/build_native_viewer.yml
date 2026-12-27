@@ -4,6 +4,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
+    tags: ["v*"]
     paths:
       - "native_viewer/**"
       - ".github/workflows/build_native_viewer.yml"
@@ -11,6 +12,8 @@ on:
 jobs:
   build-windows:
     runs-on: windows-latest
+    permissions:
+      contents: write
     defaults:
       run:
         shell: pwsh
@@ -42,6 +45,7 @@ jobs:
           if (Test-Path "aps_lab.ico") {
             Copy-Item "aps_lab.ico" "dist/aps_lab.ico" -Force
           }
+          Compress-Archive -Path "dist/APS_FrameViewer.exe", "dist/aps_lab.ico" -DestinationPath "dist/APS_FrameViewer-Windows-x64.zip" -Force
           Get-ChildItem dist | Select-Object Name, Length
 
       - name: Upload APS_FrameViewer.exe
@@ -50,3 +54,13 @@ jobs:
           name: APS_FrameViewer-Windows-x64
           path: dist/
           retention-days: 30
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            dist/APS_FrameViewer.exe
+            dist/APS_FrameViewer-Windows-x64.zip
+            dist/aps_lab.ico

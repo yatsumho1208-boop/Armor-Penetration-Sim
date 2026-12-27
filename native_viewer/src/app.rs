@@ -3,15 +3,20 @@
 use std::collections::HashMap;
 use std::fs;
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use eframe::egui::{self, Color32, RichText, Sense, Vec2};
 use glam::{Mat4, Vec3};
 use serde::{Deserialize, Serialize};
 
+use crate::exporter::{self, VideoSink};
 use crate::frame_cache::AsyncFrameCache;
 use crate::materials::{VisualMode, MAT_NAMES, MAT_RGB, NUM_MATERIALS};
-use crate::npz_loader::{load_domain_size, load_telemetry_csv, scan_frame_files, NeededFields, TelemetryRow};
+use crate::npz_loader::{
+    load_domain_size, load_frame_npz, load_static_meta, load_telemetry_csv, scan_frame_files,
+    NeededFields, StaticMeta, TelemetryRow,
+};
 use crate::renderer::{RenderParams, SceneRenderer};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -20,6 +25,115 @@ struct Bookmark {
     elevation: f32,
     distance: f32,
     pan: [f32; 3],
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct DirectorKeyframe {
+    frame_pos: usize,
+    azimuth: f32,
+    elevation: f32,
+    distance: f32,
+    pan: [f32; 3],
+    smooth_surface: bool,
+    cinema_fx: bool,
+    smooth_glide: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ExportFormat {
+    Mp4,
+    Gif,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ExportRes {
+    Hd720,
+    Mid540,
+    Short9x16,
+}
+
+impl ExportRes {
+    fn dims(self) -> (u32, u32) {
+        match self {
+            ExportRes::Hd720 => (1280, 720),
+            ExportRes::Mid540 => (960, 540),
+            ExportRes::Short9x16 => (720, 1280),
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            ExportRes::Hd720 => "1280×720 (16:9)",
+            ExportRes::Mid540 => "960×540 (16:9)",
+            ExportRes::Short9x16 => "720×1280 (9:16)",
+        }
+    }
+}
+
+struct ExportJob {
+    sink: Option<VideoSink>,
+    out_path: PathBuf,
+    width: u32,
+    height: u32,
+    fps: u32,
+    next_pos: usize,
+    total_frames: usize,
+    use_director: bool,
+    static_meta: Option<Arc<StaticMeta>>,
+    saved_target_size: [u32; 2],
+}
+
+fn lerp_angle_deg(a: f32, b: f32, t: f32) -> f32 {
+    let mut d = (b - a) % 360.0;
+    if d > 180.0 {
+        d -= 360.0;
+    }
+    if d < -180.0 {
+        d += 360.0;
+    }
+    a + d * t
+}
+
+fn screen_to_target_plane(
+    pos: egui::Pos2,
+    rect: egui::Rect,
+    vp_inv: Mat4,
+    plane_pt: Vec3,
+    plane_n: Vec3,
+) -> Option<Vec3> {
+    let u = ((pos.x - rect.left()) / rect.width().max(1.0)) * 2.0 - 1.0;
+    let v = 1.0 - ((pos.y - rect.top()) / rect.height().max(1.0)) * 2.0;
+    let p_near4 = vp_inv * glam::Vec4::new(u, v, 0.0, 1.0);
+    let p_far4 = vp_inv * glam::Vec4::new(u, v, 1.0, 1.0);
+    if p_near4.w.abs() < 1e-6 || p_far4.w.abs() < 1e-6 {
+        return None;
+    }
+    let p_near = p_near4.truncate() / p_near4.w;
+    let p_far = p_far4.truncate() / p_far4.w;
+    let dir = (p_far - p_near).normalize_or_zero();
+    let denom = dir.dot(plane_n);
+    if denom.abs() < 1e-5 {
+        return None;
+    }
+    let t = (plane_pt - p_near).dot(plane_n) / denom;
+    if t < 0.0 {
+        return None;
+    }
+    Some(p_near + dir * t)
+}
+
+fn world_to_screen(pt: Vec3, vp: Mat4, rect: egui::Rect) -> Option<egui::Pos2> {
+    let clip = vp * glam::Vec4::new(pt.x, pt.y, pt.z, 1.0);
+    if clip.w <= 1e-5 {
+        return None;
+    }
+    let ndc = clip.truncate() / clip.w;
+    if ndc.x < -1.5 || ndc.x > 1.5 || ndc.y < -1.5 || ndc.y > 1.5 {
+        return None;
+    }
+    let sx = rect.left() + (ndc.x * 0.5 + 0.5) * rect.width();
+    let sy = rect.top() + (0.5 - ndc.y * 0.5) * rect.height();
+    Some(egui::pos2(sx, sy))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -74,6 +188,7 @@ pub struct FrameViewerApp {
     last_particle_count: usize,
     last_load_ms: f32,
     status_err: Option<String>,
+    status_msg: Option<String>,
 
     // Camera (default elevation = 0° per workspace rules!)
     azimuth_deg: f32,
@@ -118,6 +233,20 @@ pub struct FrameViewerApp {
     // UI layout
     sidebar_visible: bool,
     light_theme: bool,
+    show_hud: bool,
+
+    // 2-point mm Caliper Ruler
+    ruler_mode: bool,
+    ruler_pts: Vec<Vec3>,
+
+    // Director Mode & Video Export
+    director_kfs: Vec<DirectorKeyframe>,
+    preview_director: bool,
+    export_format: ExportFormat,
+    export_res: ExportRes,
+    export_fps: u32,
+    export_use_director: bool,
+    export_job: Option<ExportJob>,
 }
 
 impl FrameViewerApp {
@@ -166,6 +295,7 @@ impl FrameViewerApp {
             last_particle_count: 0,
             last_load_ms: 0.0,
             status_err: None,
+            status_msg: None,
             azimuth_deg: 0.0,
             elevation_deg: 0.0,
             distance: 2.1,
@@ -202,9 +332,20 @@ impl FrameViewerApp {
             cache_budget_mb,
             sidebar_visible: true,
             light_theme: false,
+            show_hud: true,
+            ruler_mode: false,
+            ruler_pts: Vec::new(),
+            director_kfs: Vec::new(),
+            preview_director: false,
+            export_format: ExportFormat::Mp4,
+            export_res: ExportRes::Hd720,
+            export_fps: 20,
+            export_use_director: true,
+            export_job: None,
         };
 
         app.load_bookmarks();
+        app.load_colors();
         app.refresh_run_dirs();
         if let Some(dir) = initial_log_dir {
             if dir.is_dir() {
@@ -453,6 +594,291 @@ impl FrameViewerApp {
         }
     }
 
+    fn colors_path(&self) -> PathBuf {
+        self.base_dir.join("native_viewer_colors.json")
+    }
+
+    fn load_colors(&mut self) {
+        if let Ok(txt) = fs::read_to_string(self.colors_path()) {
+            if let Ok(v) = serde_json::from_str::<Vec<[u8; 3]>>(&txt) {
+                for (i, c) in v.into_iter().take(NUM_MATERIALS).enumerate() {
+                    self.mat_palette[i] = c;
+                }
+            }
+        }
+    }
+
+    fn save_colors(&self) {
+        if let Ok(txt) = serde_json::to_string_pretty(&self.mat_palette.to_vec()) {
+            let _ = fs::write(self.colors_path(), txt);
+        }
+    }
+
+    fn add_or_update_kf(&mut self) {
+        let kf = DirectorKeyframe {
+            frame_pos: self.cur_pos,
+            azimuth: self.azimuth_deg,
+            elevation: self.elevation_deg,
+            distance: self.distance,
+            pan: self.pan_offset.to_array(),
+            smooth_surface: self.smooth_surface,
+            cinema_fx: self.cinema_fx,
+            smooth_glide: true,
+        };
+        if let Some(existing) = self.director_kfs.iter_mut().find(|k| k.frame_pos == self.cur_pos) {
+            *existing = kf;
+        } else {
+            self.director_kfs.push(kf);
+            self.director_kfs.sort_by_key(|k| k.frame_pos);
+        }
+        self.status_msg = Some(format!("Saved keyframe #{} at frame {}", self.director_kfs.len(), self.cur_pos + 1));
+    }
+
+    fn evaluate_director_at(&self, pos: usize) -> Option<(f32, f32, f32, Vec3, bool, bool)> {
+        let kfs = &self.director_kfs;
+        if kfs.is_empty() {
+            return None;
+        }
+        if kfs.len() == 1 || pos <= kfs[0].frame_pos {
+            let k = &kfs[0];
+            return Some((k.azimuth, k.elevation, k.distance, Vec3::from_array(k.pan), k.smooth_surface, k.cinema_fx));
+        }
+        if pos >= kfs[kfs.len() - 1].frame_pos {
+            let k = &kfs[kfs.len() - 1];
+            return Some((k.azimuth, k.elevation, k.distance, Vec3::from_array(k.pan), k.smooth_surface, k.cinema_fx));
+        }
+        for w in kfs.windows(2) {
+            let (a, b) = (&w[0], &w[1]);
+            if pos >= a.frame_pos && pos <= b.frame_pos {
+                let span = (b.frame_pos - a.frame_pos).max(1) as f32;
+                let t_lin = ((pos - a.frame_pos) as f32 / span).clamp(0.0, 1.0);
+                let t = if a.smooth_glide {
+                    0.5 - 0.5 * (t_lin * std::f32::consts::PI).cos()
+                } else {
+                    0.0
+                };
+                let az = lerp_angle_deg(a.azimuth, b.azimuth, t);
+                let el = a.elevation + (b.elevation - a.elevation) * t;
+                let dist = a.distance + (b.distance - a.distance) * t;
+                let pan = Vec3::from_array(a.pan).lerp(Vec3::from_array(b.pan), t);
+                return Some((az, el, dist, pan, a.smooth_surface, a.cinema_fx));
+            }
+        }
+        None
+    }
+
+    fn snap_png(&mut self) {
+        if self.renderer.target_size() == [0, 0] {
+            self.status_err = Some("No rendered frame available to snapshot.".to_string());
+            return;
+        }
+        let default_name = format!("aps_frame_{:04}.png", self.cur_pos + 1);
+        let Some(path) = rfd::FileDialog::new()
+            .add_filter("PNG Image", &["png"])
+            .set_file_name(&default_name)
+            .save_file()
+        else {
+            return;
+        };
+        match self.renderer.readback_rgba().and_then(|(w, h, rgba)| exporter::save_png(&path, w, h, rgba)) {
+            Ok(()) => {
+                self.status_err = None;
+                self.status_msg = Some(format!("Saved snapshot: {}", path.display()));
+            }
+            Err(e) => {
+                self.status_err = Some(e);
+            }
+        }
+    }
+
+    fn start_export_video(&mut self) {
+        if self.frame_files.is_empty() {
+            self.status_err = Some("Load a run folder before exporting video.".to_string());
+            return;
+        }
+        let (ext, filter_name) = match self.export_format {
+            ExportFormat::Mp4 => ("mp4", "MP4 Video"),
+            ExportFormat::Gif => ("gif", "Animated GIF"),
+        };
+        let default_name = format!("aps_export.{ext}");
+        let Some(out_path) = rfd::FileDialog::new()
+            .add_filter(filter_name, &[ext])
+            .set_file_name(&default_name)
+            .save_file()
+        else {
+            return;
+        };
+        let (w, h) = self.export_res.dims();
+        let sink_res = match self.export_format {
+            ExportFormat::Mp4 => VideoSink::open_mp4(&out_path, w, h, self.export_fps),
+            ExportFormat::Gif => VideoSink::open_gif(&out_path),
+        };
+        let sink = match sink_res {
+            Ok(s) => s,
+            Err(e) => {
+                self.status_err = Some(e);
+                return;
+            }
+        };
+        let static_meta = self.current_run_dir.as_deref().and_then(load_static_meta).map(Arc::new);
+        self.playing = false;
+        self.status_err = None;
+        self.status_msg = Some(format!("Exporting {} ({w}×{h} @ {} FPS)...", out_path.display(), self.export_fps));
+        self.export_job = Some(ExportJob {
+            sink: Some(sink),
+            out_path,
+            width: w,
+            height: h,
+            fps: self.export_fps,
+            next_pos: 0,
+            total_frames: self.frame_files.len(),
+            use_director: self.export_use_director && !self.director_kfs.is_empty(),
+            static_meta,
+            saved_target_size: self.renderer.target_size(),
+        });
+    }
+
+    fn step_export_job(&mut self, ctx: &egui::Context) {
+        let Some(mut job) = self.export_job.take() else { return };
+        if job.next_pos >= job.total_frames {
+            if let Some(sink) = job.sink.take() {
+                match sink.finish() {
+                    Ok(()) => {
+                        self.status_msg = Some(format!("Export complete: {}", job.out_path.display()));
+                    }
+                    Err(e) => {
+                        self.status_err = Some(e);
+                    }
+                }
+            }
+            let [sw, sh] = job.saved_target_size;
+            if sw >= 64 && sh >= 64 {
+                self.renderer.ensure_targets(sw, sh, None);
+                self.renderer.egui_tex_id = None;
+            }
+            return;
+        }
+
+        let pos = job.next_pos;
+        let saved_cam = (
+            self.azimuth_deg,
+            self.elevation_deg,
+            self.distance,
+            self.pan_offset,
+            self.smooth_surface,
+            self.cinema_fx,
+        );
+        if job.use_director {
+            if let Some((az, el, dist, pan, sm, cin)) = self.evaluate_director_at(pos) {
+                self.azimuth_deg = az;
+                self.elevation_deg = el;
+                self.distance = dist;
+                self.pan_offset = pan;
+                self.smooth_surface = sm;
+                self.cinema_fx = cin;
+            }
+        }
+
+        let needed = self.needed_fields();
+        let (fi, fp) = self.frame_files[pos].clone();
+        let upload_res: Result<Vec3, String> = (|| {
+            let mut cam_target = Vec3::new(
+                self.domain_size[0] * 0.5,
+                self.domain_size[1] * 0.5,
+                self.domain_size[2] * 0.5,
+            ) + self.pan_offset;
+            if let Some(df) = self.cache.get(pos, needed) {
+                if self.follow_shell {
+                    if let Some(c) = df.projectile_centroid() {
+                        cam_target = Vec3::from_array(c) + self.pan_offset;
+                    }
+                } else if self.follow_armor {
+                    if let Some(c) = df.armor_centroid() {
+                        cam_target = Vec3::from_array(c) + self.pan_offset;
+                    }
+                }
+                self.has_translucent = self.renderer.upload_frame(df, self.visual_mode, self.translucent_xray);
+            } else {
+                let df = load_frame_npz(&fp, fi, needed, job.static_meta.as_ref())?;
+                if self.follow_shell {
+                    if let Some(c) = df.projectile_centroid() {
+                        cam_target = Vec3::from_array(c) + self.pan_offset;
+                    }
+                } else if self.follow_armor {
+                    if let Some(c) = df.armor_centroid() {
+                        cam_target = Vec3::from_array(c) + self.pan_offset;
+                    }
+                }
+                self.has_translucent = self.renderer.upload_frame(&df, self.visual_mode, self.translucent_xray);
+            }
+            self.uploaded_key = None; // Force UI refresh after export finishes
+            Ok(cam_target)
+        })();
+
+        let frame_res: Result<(), String> = upload_res.and_then(|cam_target| {
+            self.renderer.ensure_targets(job.width, job.height, None);
+            let (vp, eye, right, up, fwd) = self.compute_camera(job.width as f32 / job.height as f32, cam_target);
+            let [lx, ly, lz] = self.domain_size;
+            self.renderer.render(&RenderParams {
+                view_proj: vp,
+                cam_pos: eye,
+                cam_right: right,
+                cam_up: up,
+                cam_fwd: fwd,
+                domain_size: self.domain_size,
+                slice_min: [self.slice_min_n[0] * lx, self.slice_min_n[1] * ly, self.slice_min_n[2] * lz],
+                slice_max: [self.slice_max_n[0] * lx, self.slice_max_n[1] * ly, self.slice_max_n[2] * lz],
+                slice_quarter: self.slice_preset == SlicePreset::Quarter,
+                point_radius_m: self.point_radius_mm * 0.001,
+                spall_scale: self.spall_scale,
+                hide_he: self.hide_he,
+                mat_vis_mask: self.mat_vis_mask,
+                lod_stride: 1,
+                light_theme: self.light_theme,
+                has_translucent: self.has_translucent,
+                smooth_surface: self.smooth_surface,
+                smooth_iters: self.smooth_iters,
+                armor_radius_scale: self.armor_radius_scale,
+                proj_radius_scale: self.proj_radius_scale,
+                hide_spall_dust: self.hide_spall_dust,
+                cinema_fx: self.cinema_fx,
+                fx_shadows: self.fx_shadows,
+                fx_bloom: self.fx_bloom,
+                fx_vignette: self.fx_vignette,
+                fx_exposure: self.fx_exposure,
+                is_material_mode: self.visual_mode == VisualMode::Material,
+                is_dragging: false,
+                mat_palette: self.mat_palette,
+            });
+            let (rw, rh, rgba) = self.renderer.readback_rgba()?;
+            let sink = job.sink.as_mut().ok_or_else(|| "Video sink closed".to_string())?;
+            sink.write_frame(rw, rh, rgba, job.fps)
+        });
+
+        self.azimuth_deg = saved_cam.0;
+        self.elevation_deg = saved_cam.1;
+        self.distance = saved_cam.2;
+        self.pan_offset = saved_cam.3;
+        self.smooth_surface = saved_cam.4;
+        self.cinema_fx = saved_cam.5;
+
+        match frame_res {
+            Ok(()) => {
+                job.next_pos += 1;
+                self.export_job = Some(job);
+                ctx.request_repaint();
+            }
+            Err(e) => {
+                self.status_err = Some(format!("Export failed at frame {}: {e}", pos + 1));
+                let [sw, sh] = job.saved_target_size;
+                if sw >= 64 && sh >= 64 {
+                    self.renderer.ensure_targets(sw, sh, None);
+                    self.renderer.egui_tex_id = None;
+                }
+            }
+        }
+    }
+
     fn handle_hotkeys(&mut self, ctx: &egui::Context) {
         if ctx.wants_keyboard_input() {
             return;
@@ -498,6 +924,12 @@ impl FrameViewerApp {
             }
             if inp.key_pressed(egui::Key::Tab) || inp.key_pressed(egui::Key::F11) {
                 self.sidebar_visible = !self.sidebar_visible;
+            }
+            if inp.key_pressed(egui::Key::H) {
+                self.show_hud = !self.show_hud;
+            }
+            if inp.key_pressed(egui::Key::Escape) && !self.ruler_pts.is_empty() {
+                self.ruler_pts.clear();
             }
             for (slot, key) in [(0, egui::Key::Num1), (1, egui::Key::Num2), (2, egui::Key::Num3)] {
                 if inp.key_pressed(key) {
@@ -737,10 +1169,27 @@ impl eframe::App for FrameViewerApp {
                 });
             });
 
+        // Step non-blocking GPU video export (1 frame per tick) if active
+        if self.export_job.is_some() {
+            self.step_export_job(ctx);
+        }
+
+        // Apply Director keyframe interpolation during interactive preview
+        if self.export_job.is_none() && self.preview_director && !self.director_kfs.is_empty() {
+            if let Some((az, el, dist, pan, sm, cin)) = self.evaluate_director_at(self.cur_pos) {
+                self.azimuth_deg = az;
+                self.elevation_deg = el;
+                self.distance = dist;
+                self.pan_offset = pan;
+                self.smooth_surface = sm;
+                self.cinema_fx = cin;
+            }
+        }
+
         // --- Top Compact Camera Bar ---
         egui::TopBottomPanel::top("topbar").exact_height(34.0).show(ctx, |ui| {
             ui.horizontal_centered(|ui| {
-                ui.label(RichText::new("⚡ APS NATIVE VIEWER v9.8").strong().color(Color32::from_rgb(56, 189, 248)));
+                ui.label(RichText::new("⚡ APS NATIVE VIEWER v9.10").strong().color(Color32::from_rgb(56, 189, 248)));
                 ui.separator();
                 if ui.button(if self.sidebar_visible { "⛶ Zen (Tab)" } else { "☰ Panel (Tab)" }).clicked() {
                     self.sidebar_visible = !self.sidebar_visible;
@@ -759,6 +1208,18 @@ impl eframe::App for FrameViewerApp {
                 }
                 ui.checkbox(&mut self.follow_shell, "Follow Shell");
                 ui.checkbox(&mut self.follow_armor, "Follow Armor");
+                ui.separator();
+                if ui.button(format!("📌 +KF({})", self.director_kfs.len())).on_hover_text("Add/Update Director Keyframe at current frame").clicked() {
+                    self.add_or_update_kf();
+                }
+                ui.checkbox(&mut self.preview_director, "Prev KF");
+                let r_lbl = if self.ruler_mode { "📏 Ruler: ON" } else { "📏 Ruler" };
+                if ui.selectable_label(self.ruler_mode, r_lbl).on_hover_text("2-point caliper ruler (Right-click or Esc to clear)").clicked() {
+                    self.ruler_mode = !self.ruler_mode;
+                }
+                if ui.button("📸 Snap").on_hover_text("Save current GPU frame as PNG").clicked() {
+                    self.snap_png();
+                }
                 ui.separator();
                 for slot in 0..3 {
                     let lbl = if self.bookmarks[slot].is_some() { format!("★{}", slot + 1) } else { format!("☆{}", slot + 1) };
@@ -785,6 +1246,9 @@ impl eframe::App for FrameViewerApp {
                         self.light_theme = !self.light_theme;
                         self.renderer.update_domain_lines(self.domain_size, self.light_theme);
                     }
+                    if ui.selectable_label(self.show_hud, "HUD").on_hover_text("Toggle Viewport Telemetry HUD (H)").clicked() {
+                        self.show_hud = !self.show_hud;
+                    }
                     let cin_lbl = if self.cinema_fx { "🎬 Cinema: ON" } else { "🎬 Cinema: OFF" };
                     if ui.selectable_label(self.cinema_fx, cin_lbl).on_hover_text("Toggle Cinema FX PBR/SSAO/Bloom/ACES (C)").clicked() {
                         self.cinema_fx = !self.cinema_fx;
@@ -796,7 +1260,7 @@ impl eframe::App for FrameViewerApp {
                         self.smooth_surface = !self.smooth_surface;
                     }
                     ui.label(
-                        RichText::new(format!("{:.0} FPS | {:.1} ms load | {:.0}k pts", self.fps_smooth, self.last_load_ms, self.last_particle_count as f32 / 1000.0))
+                        RichText::new(format!("{:.0} FPS | {:.1} ms | {:.0}k pts", self.fps_smooth, self.last_load_ms, self.last_particle_count as f32 / 1000.0))
                             .monospace()
                             .size(11.0),
                     );
@@ -843,6 +1307,9 @@ impl eframe::App for FrameViewerApp {
 
                         if let Some(ref err) = self.status_err {
                             ui.colored_label(Color32::from_rgb(248, 113, 113), err);
+                        }
+                        if let Some(ref msg) = self.status_msg {
+                            ui.colored_label(Color32::from_rgb(52, 211, 153), msg);
                         }
 
                         ui.separator();
@@ -988,6 +1455,58 @@ impl eframe::App for FrameViewerApp {
                         }
 
                         ui.separator();
+                        ui.collapsing("Export & Director", |ui| {
+                            ui.horizontal(|ui| {
+                                if ui.button("📌 Add KF").clicked() {
+                                    self.add_or_update_kf();
+                                }
+                                if ui.button("Clear KFs").clicked() {
+                                    self.director_kfs.clear();
+                                    self.preview_director = false;
+                                }
+                                ui.label(format!("{} KFs", self.director_kfs.len()));
+                            });
+                            ui.checkbox(&mut self.export_use_director, "Use Director KFs");
+                            ui.horizontal(|ui| {
+                                ui.label("Format:");
+                                ui.selectable_value(&mut self.export_format, ExportFormat::Mp4, "MP4");
+                                ui.selectable_value(&mut self.export_format, ExportFormat::Gif, "GIF");
+                            });
+                            egui::ComboBox::from_id_salt("exp_res_cb")
+                                .width(150.0)
+                                .selected_text(self.export_res.label())
+                                .show_ui(ui, |ui| {
+                                    for r in [ExportRes::Hd720, ExportRes::Mid540, ExportRes::Short9x16] {
+                                        ui.selectable_value(&mut self.export_res, r, r.label());
+                                    }
+                                });
+                            ui.horizontal(|ui| {
+                                ui.label("FPS:");
+                                for f in [12u32, 20, 30] {
+                                    ui.selectable_value(&mut self.export_fps, f, format!("{f}"));
+                                }
+                            });
+                            if let Some(ref job) = self.export_job {
+                                let frac = (job.next_pos as f32 / job.total_frames.max(1) as f32).clamp(0.0, 1.0);
+                                ui.add(
+                                    egui::ProgressBar::new(frac)
+                                        .text(format!("Exporting {}/{}", job.next_pos, job.total_frames)),
+                                );
+                                if ui.button("Cancel Export").clicked() {
+                                    let saved = job.saved_target_size;
+                                    self.export_job = None;
+                                    if saved[0] >= 64 && saved[1] >= 64 {
+                                        self.renderer.ensure_targets(saved[0], saved[1], None);
+                                        self.renderer.egui_tex_id = None;
+                                    }
+                                    self.status_msg = Some("Export cancelled.".to_string());
+                                }
+                            } else if ui.button("🎬 Export Video...").clicked() {
+                                self.start_export_video();
+                            }
+                        });
+
+                        ui.separator();
                         ui.collapsing("Materials & Colors", |ui| {
                             ui.horizontal(|ui| {
                                 if ui.button("All").clicked() {
@@ -998,6 +1517,7 @@ impl eframe::App for FrameViewerApp {
                                 }
                                 if ui.button("↺ Reset Colors").clicked() {
                                     self.mat_palette = MAT_RGB;
+                                    self.save_colors();
                                 }
                             });
                             ui.checkbox(&mut self.show_only_present_mats, "In Run Only");
@@ -1016,8 +1536,13 @@ impl eframe::App for FrameViewerApp {
                                 }
                                 let mut vis = (self.mat_vis_mask & bit) != 0;
                                 ui.horizontal(|ui| {
-                                    ui.color_edit_button_srgb(&mut self.mat_palette[mid])
-                                        .on_hover_text("Click to change material color");
+                                    if ui
+                                        .color_edit_button_srgb(&mut self.mat_palette[mid])
+                                        .on_hover_text("Click to change material color (auto-saved)")
+                                        .changed()
+                                    {
+                                        self.save_colors();
+                                    }
                                     if ui.checkbox(&mut vis, MAT_NAMES[mid]).changed() {
                                         if vis {
                                             self.mat_vis_mask |= bit;
@@ -1065,55 +1590,139 @@ impl eframe::App for FrameViewerApp {
             let target_w = (avail.x * ppp * self.render_scale).round().max(128.0) as u32;
             let target_h = (avail.y * ppp * self.render_scale).round().max(128.0) as u32;
 
-            if let Some(rs) = frame.wgpu_render_state() {
-                let resized = self.renderer.ensure_targets(target_w, target_h, None);
-                if resized || self.renderer.egui_tex_id.is_none() {
-                    self.renderer.sync_egui_texture(rs);
-                }
+            let (vp, _, _, _, fwd) = self.compute_camera(target_w as f32 / target_h as f32, cam_target);
 
-                let (vp, eye, right, up, fwd) = self.compute_camera(target_w as f32 / target_h as f32, cam_target);
-                let [lx, ly, lz] = self.domain_size;
-                let params = RenderParams {
-                    view_proj: vp,
-                    cam_pos: eye,
-                    cam_right: right,
-                    cam_up: up,
-                    cam_fwd: fwd,
-                    domain_size: self.domain_size,
-                    slice_min: [self.slice_min_n[0] * lx, self.slice_min_n[1] * ly, self.slice_min_n[2] * lz],
-                    slice_max: [self.slice_max_n[0] * lx, self.slice_max_n[1] * ly, self.slice_max_n[2] * lz],
-                    slice_quarter: self.slice_preset == SlicePreset::Quarter,
-                    point_radius_m: self.point_radius_mm * 0.001,
-                    spall_scale: self.spall_scale,
-                    hide_he: self.hide_he,
-                    mat_vis_mask: self.mat_vis_mask,
-                    lod_stride: self.current_lod_stride(),
-                    light_theme: self.light_theme,
-                    has_translucent: self.has_translucent,
-                    smooth_surface: self.smooth_surface,
-                    smooth_iters: self.smooth_iters,
-                    armor_radius_scale: self.armor_radius_scale,
-                    proj_radius_scale: self.proj_radius_scale,
-                    hide_spall_dust: self.hide_spall_dust,
-                    cinema_fx: self.cinema_fx,
-                    fx_shadows: self.fx_shadows,
-                    fx_bloom: self.fx_bloom,
-                    fx_vignette: self.fx_vignette,
-                    fx_exposure: self.fx_exposure,
-                    is_material_mode: self.visual_mode == VisualMode::Material,
-                    is_dragging: self.dragging_cam,
-                    mat_palette: self.mat_palette,
+            // 2-point mm Caliper Ruler picking
+            if self.ruler_mode {
+                if resp.clicked_by(egui::PointerButton::Secondary) {
+                    self.ruler_pts.clear();
+                } else if resp.clicked_by(egui::PointerButton::Primary) {
+                    if let Some(pos) = resp.interact_pointer_pos() {
+                        if let Some(wp) = screen_to_target_plane(pos, rect, vp.inverse(), cam_target, fwd) {
+                            if self.ruler_pts.len() >= 2 {
+                                self.ruler_pts.clear();
+                            }
+                            self.ruler_pts.push(wp);
+                        }
+                    }
+                }
+            }
+
+            if self.export_job.is_none() {
+                if let Some(rs) = frame.wgpu_render_state() {
+                    let resized = self.renderer.ensure_targets(target_w, target_h, None);
+                    if resized || self.renderer.egui_tex_id.is_none() {
+                        self.renderer.sync_egui_texture(rs);
+                    }
+
+                    let (vp, eye, right, up, fwd) = self.compute_camera(target_w as f32 / target_h as f32, cam_target);
+                    let [lx, ly, lz] = self.domain_size;
+                    let params = RenderParams {
+                        view_proj: vp,
+                        cam_pos: eye,
+                        cam_right: right,
+                        cam_up: up,
+                        cam_fwd: fwd,
+                        domain_size: self.domain_size,
+                        slice_min: [self.slice_min_n[0] * lx, self.slice_min_n[1] * ly, self.slice_min_n[2] * lz],
+                        slice_max: [self.slice_max_n[0] * lx, self.slice_max_n[1] * ly, self.slice_max_n[2] * lz],
+                        slice_quarter: self.slice_preset == SlicePreset::Quarter,
+                        point_radius_m: self.point_radius_mm * 0.001,
+                        spall_scale: self.spall_scale,
+                        hide_he: self.hide_he,
+                        mat_vis_mask: self.mat_vis_mask,
+                        lod_stride: self.current_lod_stride(),
+                        light_theme: self.light_theme,
+                        has_translucent: self.has_translucent,
+                        smooth_surface: self.smooth_surface,
+                        smooth_iters: self.smooth_iters,
+                        armor_radius_scale: self.armor_radius_scale,
+                        proj_radius_scale: self.proj_radius_scale,
+                        hide_spall_dust: self.hide_spall_dust,
+                        cinema_fx: self.cinema_fx,
+                        fx_shadows: self.fx_shadows,
+                        fx_bloom: self.fx_bloom,
+                        fx_vignette: self.fx_vignette,
+                        fx_exposure: self.fx_exposure,
+                        is_material_mode: self.visual_mode == VisualMode::Material,
+                        is_dragging: self.dragging_cam,
+                        mat_palette: self.mat_palette,
+                    };
+                    self.renderer.render(&params);
+
+                    if let Some(tex_id) = self.renderer.egui_tex_id {
+                        ui.painter().image(
+                            tex_id,
+                            rect,
+                            egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+                            Color32::WHITE,
+                        );
+                    }
+                }
+            } else {
+                let job = self.export_job.as_ref().unwrap();
+                ui.painter().rect_filled(rect, 0.0, Color32::from_rgb(10, 16, 28));
+                ui.painter().text(
+                    rect.center(),
+                    egui::Align2::CENTER_CENTER,
+                    format!(
+                        "🎬 Exporting GPU Video: Frame {} / {} ({}×{} @ {} FPS)",
+                        job.next_pos, job.total_frames, job.width, job.height, job.fps
+                    ),
+                    egui::FontId::proportional(18.0),
+                    Color32::from_rgb(56, 189, 248),
+                );
+            }
+
+            // Draw 2-point mm Caliper Ruler overlay
+            if !self.ruler_pts.is_empty() && self.export_job.is_none() {
+                let painter = ui.painter();
+                let s_pts: Vec<egui::Pos2> = self
+                    .ruler_pts
+                    .iter()
+                    .filter_map(|&p| world_to_screen(p, vp, rect))
+                    .collect();
+                for sp in &s_pts {
+                    painter.circle_filled(*sp, 4.5, Color32::from_rgb(56, 189, 248));
+                    painter.circle_stroke(*sp, 5.5, egui::Stroke::new(1.5, Color32::WHITE));
+                }
+                if self.ruler_pts.len() == 2 && s_pts.len() == 2 {
+                    let dist_mm = self.ruler_pts[0].distance(self.ruler_pts[1]) * 1000.0;
+                    painter.line_segment([s_pts[0], s_pts[1]], egui::Stroke::new(2.0, Color32::from_rgb(56, 189, 248)));
+                    let mid = egui::pos2((s_pts[0].x + s_pts[1].x) * 0.5, (s_pts[0].y + s_pts[1].y) * 0.5 - 14.0);
+                    let txt = format!("Δ = {dist_mm:.1} mm");
+                    let bg_r = egui::Rect::from_center_size(mid, egui::vec2(104.0, 20.0));
+                    painter.rect_filled(bg_r, 4.0, Color32::from_black_alpha(200));
+                    painter.text(mid, egui::Align2::CENTER_CENTER, txt, egui::FontId::monospace(11.5), Color32::from_rgb(125, 211, 252));
+                }
+            }
+
+            // Draw viewport telemetry HUD card (toggle with H)
+            if self.show_hud && !self.frame_files.is_empty() && self.export_job.is_none() {
+                let n = self.frame_files.len();
+                let hud_text = if let Some((fi, _)) = self.frame_files.get(self.cur_pos) {
+                    if let Some(tel) = self.telemetry.get(fi) {
+                        format!(
+                            "FRAME {:04}/{:04}  |  t = {:.1} µs\nV_pen: {:.1} m/s  |  P_max: {:.1} GPa\nT_max: {:.0} K  |  D_max: {:.2}  |  KE: {:.1} kJ",
+                            self.cur_pos + 1, n, tel.time_us, tel.v_pen_ms, tel.p_max_gpa, tel.t_max_k, tel.d_max, tel.ke_kj
+                        )
+                    } else {
+                        format!("FRAME {:04}/{:04}  |  {:.0}k pts", self.cur_pos + 1, n, self.last_particle_count as f32 / 1000.0)
+                    }
+                } else {
+                    format!("FRAME {:04}/{:04}", self.cur_pos + 1, n)
                 };
-                self.renderer.render(&params);
-
-                if let Some(tex_id) = self.renderer.egui_tex_id {
-                    ui.painter().image(
-                        tex_id,
-                        rect,
-                        egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
-                        Color32::WHITE,
-                    );
-                }
+                let hud_pos = rect.left_top() + egui::vec2(12.0, 12.0);
+                let hud_rect = egui::Rect::from_min_size(hud_pos, egui::vec2(290.0, 54.0));
+                ui.painter().rect_filled(hud_rect, 6.0, Color32::from_black_alpha(155));
+                ui.painter().rect_stroke(hud_rect, 6.0, egui::Stroke::new(1.0, Color32::from_rgb(56, 189, 248).linear_multiply(0.45)));
+                ui.painter().text(
+                    hud_pos + egui::vec2(10.0, 8.0),
+                    egui::Align2::LEFT_TOP,
+                    hud_text,
+                    egui::FontId::monospace(11.0),
+                    Color32::from_rgb(224, 242, 254),
+                );
             }
 
             // Subtle corner hint
