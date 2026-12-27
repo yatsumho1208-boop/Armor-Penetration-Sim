@@ -7,6 +7,7 @@
     "speed": 935.0,
     "calibre": 75.0,
     "fuze_delay": 0.00028,
+    "fuze_sensitivity_mm": 14.0,
     "he_filler_g": 18.0,
     "he_type": "RDX_WAX",
     "description": "German Panther KwK 42 high-velocity APCBC-HE round with authentic 18g Fp.02/RDX-Wax filler (23.4g TNT eq.) and ultra-thick walls"

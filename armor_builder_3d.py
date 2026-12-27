@@ -32,7 +32,7 @@ from version import APP_VERSION
 from mesh_utils import simplify_mesh_grid, decimate_mesh_to_target, parse_3d_model_file
 
 __version__ = APP_VERSION
-__module_version__ = "9.10.0"
+__module_version__ = "9.11.0"
 
 
 def make_json_serializable(obj):
@@ -1403,6 +1403,11 @@ class ArmorBuilder3DApp:
 
         ttk.Button(pf, text="⚡ Auto Spin", command=self._auto_compute_proj_spin).grid(row=9, column=2, columnspan=2, sticky="we", padx=4, pady=3)
 
+        ttk.Label(pf, text="Fuze Sens [mm]:").grid(row=10, column=0, sticky="w", padx=4, pady=3)
+        self.ent_proj_fuze_sens = tk.Entry(pf, width=10, bg="#1E293B", fg="#FFB300", insertbackground="#FFB300", relief="solid", bd=1)
+        self.ent_proj_fuze_sens.grid(row=10, column=1, sticky="w", padx=4, pady=3)
+        ttk.Label(pf, text="(blank = auto)", font=("Segoe UI", 8), foreground="#94A3B8").grid(row=10, column=2, columnspan=2, sticky="w", padx=4, pady=3)
+
         # V8.24 Engagement Range (0 - 3,000 m) Aerodynamic Velocity Drop Slider
         rng_row = ttk.Frame(card_form, style="CardInner.TFrame")
         rng_row.pack(fill=tk.X, padx=4, pady=(2, 2))
@@ -1457,7 +1462,7 @@ class ArmorBuilder3DApp:
         self.ent_proj_calibre.bind("<KeyRelease>", self._on_proj_calibre_or_speed_changed)
         self.ent_proj_speed.bind("<KeyRelease>", self._on_proj_calibre_or_speed_changed)
         for ent in [self.ent_proj_name,
-                    self.ent_proj_fuze, self.ent_proj_x, self.ent_proj_y,
+                    self.ent_proj_fuze, self.ent_proj_fuze_sens, self.ent_proj_x, self.ent_proj_y,
                     self.ent_proj_z, self.ent_proj_len,
                     self.ent_proj_pitch, self.ent_proj_yaw, self.ent_proj_attack_yaw,
                     self.ent_proj_attack_pitch, self.ent_proj_he_g, self.ent_proj_spin, self.ent_proj_fire_delay]:
@@ -3631,6 +3636,10 @@ class ArmorBuilder3DApp:
             if hasattr(self, "ent_proj_fire_delay"):
                 self.ent_proj_fire_delay.delete(0, tk.END)
                 self.ent_proj_fire_delay.insert(0, str(pr.get("fire_delay_us", 0.0)))
+            if hasattr(self, "ent_proj_fuze_sens"):
+                self.ent_proj_fuze_sens.delete(0, tk.END)
+                if pr.get("fuze_sensitivity_mm") is not None:
+                    self.ent_proj_fuze_sens.insert(0, str(pr.get("fuze_sensitivity_mm")))
             self._update_analytical_pen_label(pr)
             self._sync_he_and_fuze_widgets(pr)
             self.draw_viewport()
@@ -3819,6 +3828,12 @@ class ArmorBuilder3DApp:
                     pr["fire_delay_us"] = fd_v
                 elif "fire_delay_us" in pr:
                     del pr["fire_delay_us"]
+            if hasattr(self, "ent_proj_fuze_sens"):
+                fs_s = self.ent_proj_fuze_sens.get().strip()
+                if fs_s:
+                    pr["fuze_sensitivity_mm"] = max(0.0, float(fs_s))
+                elif "fuze_sensitivity_mm" in pr:
+                    del pr["fuze_sensitivity_mm"]
             self._update_analytical_pen_label(pr)
             if hasattr(self, "ent_proj_he_g") and str(pr.get("type", "")).upper() in ("APHE", "APHECBC", "HE", "HESH"):
                 he_s = self.ent_proj_he_g.get().strip()
@@ -4209,6 +4224,10 @@ class ArmorBuilder3DApp:
             update_dict["he_type"] = str(p_data["he_type"]).upper()
         elif "he_type" in projs[self.selected_proj_idx]:
             del projs[self.selected_proj_idx]["he_type"]
+        if "fuze_sensitivity_mm" in p_data:
+            update_dict["fuze_sensitivity_mm"] = float(p_data["fuze_sensitivity_mm"])
+        elif "fuze_sensitivity_mm" in projs[self.selected_proj_idx]:
+            del projs[self.selected_proj_idx]["fuze_sensitivity_mm"]
         projs[self.selected_proj_idx].update(update_dict)
         self.refresh_ui()
 
@@ -4427,6 +4446,12 @@ class ArmorBuilder3DApp:
                         pr["fire_delay_us"] = fd_v
                     elif "fire_delay_us" in pr:
                         del pr["fire_delay_us"]
+                if hasattr(self, "ent_proj_fuze_sens"):
+                    fs_s = self.ent_proj_fuze_sens.get().strip()
+                    if fs_s:
+                        pr["fuze_sensitivity_mm"] = max(0.0, float(fs_s))
+                    elif "fuze_sensitivity_mm" in pr:
+                        del pr["fuze_sensitivity_mm"]
 
             arena = self.config.setdefault("arena", {})
             arena["width_m"] = float(self.ent_arena_w.get() or 1.8)

@@ -10,7 +10,8 @@ Format adheres to [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) and [
 
 | Version | Release Date | Primary Highlights | Status |
 | :--- | :--- | :--- | :--- |
-| **[v9.10.0](#9100---2026-12-27)** | Dec 27, 2026 | 🛢️ **Hollow Cylinder / Pipe (`inner_radius`) + 1-Click `🛢️ + Pipe` & `🧱 + Slat Cage` Rod Array (`15` Plate Presets)**, 🚀 **Native Rust GPU Viewer `APS_FrameViewer.exe` v9.10.0 (`wgpu` Readback, `📸 Snap` PNG, Non-Blocking GPU `.mp4` / Pure-Rust `.gif` Export, Director Mode Keyframes, 2-Point `mm` Caliper Ruler, Viewport HUD `H`, Persistent Material Colors)**, 📦 **Auto GitHub Releases Publishing on `v*` Tags** | **Current** |
+| **[v9.11.0](#9110---2026-12-27)** | Dec 27, 2026 | 💥 **Authentic Mechanical Setback APHE Base-Fuze (`fuze_sensitivity_mm` Striker Integrator — Zero False Arming on Oak Wood/Sandbags)**, ⚡ **Sparse `2×2×2` Sub-Block GPU `grid_op` (8× Fewer Threads) + Hoisted `p2g` Block Marking + Material-Aware Dynamic Adaptive CFL (`c_L_max` + Shock-Pressure Scaling, `~0.9–1.0 ms/substep` @ 153k HD)**, 📊 **Quantitative Ballistics Validation Suite (`tests/validate_physics.py`: De Marre, Lanz-Odermatt / Tate-Alekseevskii, Gel + CFL, Setback Fuze Filter)** | **Current** |
+| **[v9.10.0](#9100---2026-12-27)** | Dec 27, 2026 | 🛢️ **Hollow Cylinder / Pipe (`inner_radius`) + 1-Click `🛢️ + Pipe` & `🧱 + Slat Cage` Rod Array (`15` Plate Presets)**, 🚀 **Native Rust GPU Viewer `APS_FrameViewer.exe` v9.10.0 (`wgpu` Readback, `📸 Snap` PNG, Non-Blocking GPU `.mp4` / Pure-Rust `.gif` Export, Director Mode Keyframes, 2-Point `mm` Caliper Ruler, Viewport HUD `H`, Persistent Material Colors)**, 📦 **Auto GitHub Releases Publishing on `v*` Tags** | Verified |
 | **[v9.9.0](#990---2026-12-26)** | Dec 26, 2026 | 🛡️ **6-Field Multi-Plate Contact Decoupling (`Field 5: t2` Alternating Parity + Removed Redundant `grid_m`/`grid_v` Atomics)**, 🎯 **APIC-Synced COM Rifling Spin (`C_init = W_spin`, `|L_end|/|L_0| = 1.0001`) + Separate `Attack Pitch`/`Attack Yaw` & `⚡ Auto Spin`**, 🔩 **New `cylinder` / `rod` Armor Shape (`thickness = radius`, Vertical Y Default + `Roll [°]` UI + 3D Shaded Preview + 1-Click `cylinder_rod.json` Preset)** | Verified |
 | **[v9.8.0](#980---2026-12-25)** | Dec 25, 2026 | 🧹 **v9.8.0 Architecture Cleanup & Native Warm-CUDA Tools Suite**: Hybrid Versioning (`version.py` `APP_VERSION` + per-file `__module_version__`), Consolidated Single-Source `presets/` Library (`41` Ammo JSONs + `13` Plate JSONs, Removed Redundant `simulation_config.json` Block & Deduplicated `builtin_extra`), Pure-NumPy Headless `mesh_utils.py` (Zero-Tkinter CLI/CUDA Imports), Native PySide6 Warm-CUDA **`Validate Physics`**, **`V50 Finder`** & **`Batch Sweep`** (Retiring Legacy `aps_v8_app.py` & `smooth_frame_viewer_3d.py`), and Automated Headless Regression Suite (`tests/run_regression.py`) | Verified |
 | **[v9.7.0](#970---2026-12-24)** | Dec 24, 2026 | 🔫 **True Jacketed Bullets (`SHELL_FMJ = 13` / `SHELL_JHP = 14`: Copper Gilding-Metal Jacket in Field 2 `SACRIFICIAL_JACKET` Around Lead/Steel Core + Hollow-Point Nose Cavity on `JHP`, Plus `.50 BMG JHP` & `20mm Copper-Jacketed Hollow-Point` Presets)**, 🦺 **1-Click Contoured Level IV SAPI Chest Plate (`presets/sapi_chest_plate.stl` + `🦺 + SAPI Vest` Button w/ Multi-Layer Curved Solid STL Mapping: `12mm SiC Ceramic` Front + `12mm Kevlar` Rear Hugging Ballistic Dummy)**, 🎬 **1-Click A/B Side-by-Side MP4 Video Exporter (`frame_viewer_3d.py`: 16:9 Side-by-Side & 9:16 Vertical Short Layouts, Synchronized Frames, Run Banners & End-Screen Hold)**, 🔮 **Live OpenGL 3.3 Translucent Gel / Glass / Water Mode (`gl_viewport_3d.py` + `aps_desktop_app.py`: 2-Pass Alpha-Blended X-Ray Toggle at 60–144 FPS)** | Verified |
@@ -58,6 +59,30 @@ Format adheres to [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) and [
 | **[v8.4.1](#841---2026-10-27)** | Oct 27, 2026 | 🎯 **Terminal Ballistics Physics Recalibration**, 🛡️ **Armor Over-Strength Fixed**, 📉 **Compressive Failure Strain Capped**, ⛰️ **Failed Rubble Shear Limits** | Verified |
 | **[v8.4.0](#840---2026-10-27)** | Oct 27, 2026 | 🔄 **Complete BHN Hardness Removal & Revert**, 🎯 **3D Shell Nose-Tip Coordinate Alignment**, 🌐 **Arena Domain Resizing & Persistence**, 📦 **3D Domain Constraint Wireframe Box**, 📥 **3D CAD Model Importer (.stl/.obj)** | Verified |
 | **[v8.3.0](#830---2026-10-27)** | Oct 27, 2026 | 🎨 **Complete Dark Theme Overhaul** (Zero White Backgrounds), ⏱️ **HESH Fuze Delay Halved** | Verified |
+
+---
+
+## [9.11.0] - 2026-12-27
+
+### Added & Improved
+- **Authentic Mechanical Setback APHE Base-Fuze (`mpm_solver_gpu.py`, `simulator_v8.py`, `armor_builder_3d.py`, `presets/ammunition/*.json`):**
+  - Replaced the legacy `1.5% > 1.4 GPa` nose-tip pressure trigger on `FUZE_TIME_DELAY` with a true **rigid-body axial deceleration / setback striker integrator** (`proj_fuze_cfg` on both CUDA GPU and Numba CPU paths, persisted in `checkpoint_latest.npz`).
+  - Integrates excess deceleration above spring preload `a_preload` (5 µs EMA-smoothed axial body velocity) against setback impulse `dv_arm`, parameterized by real **`fuze_sensitivity_mm`** RHA equivalent (`14.0 mm` for German `PzGr 39`, `19.0 mm` for Soviet `BR-365A` / `BR-471B` / `BR-540B`). Soft targets like Oak Hardwood logs and sandbags no longer falsely detonate heavy APHE shells prematurely.
+  - Added **`Fuze Sens [mm]:`** input field in Armor Builder (`blank = auto` historical default) and explicit `"fuze_sensitivity_mm"` metadata on 6 historical APHE/APHECBC ammunition presets.
+- **Sparse `2×2×2` Sub-Block GPU `grid_op` & Material-Aware Dynamic Adaptive CFL (`mpm_solver_gpu.py`, `simulator_v8.py`):**
+  - Upgraded `TaichiMPMCore.grid_op` to a **sparse `2×2×2` sub-block launch** (**8× fewer threads launched** vs full grid sweep, skipping empty `4×4×4` air blocks in 1 cycle) and hoisted `block_active` marking out of the 27-iteration `p2g` stencil loop (`1–8` writes vs `27`).
+  - Added `MPMSolver3D.get_max_material_wave_speed()` computing active longitudinal P-wave speed $c_L = \sqrt{C_0^2 + \frac{4}{3}G/\rho_0}$. Dynamic adaptive CFL now scales substeps from live active `c_L_max`, peak velocity, and shock pressure (`c_shock_extra`), lowering the default `--substeps` floor from `20` to `10` so soft-material runs (Ballistic Gel / Water / Wood) run noticeably faster while explosive blasts automatically tighten `dt`.
+- **Quantitative Ballistics Validation Benchmark Suite (`tests/validate_physics.py`):**
+  - Added headless GPU validation suite checking real empirical terminal ballistics benchmarks (**De Marre** WWII 88 mm AP vs 100 mm RHA, **Lanz-Odermatt / Tate-Alekseevskii** 120 mm DM53 vs 200 mm RHA, **10% Ballistic Gel + Dynamic CFL**, and **Setback APHE Fuze 4A Oak-Only / 4B Angled Sherman 38 mm Side + Oak Logs**) with printed scorecard, GPU throughput (`ms/substep`, `M pts·steps/s`), and `elevation = 0°` animated GIFs in `scratch/`.
+
+### Verification
+- `tests/run_regression.py --quick`: `14/14` `.py` files passed, `41` ammo | `15` plate | `12` armor/scenario presets validated (`0` errors, zero-Tkinter check passed, `APP_VERSION=9.11.0`).
+- `tests/validate_physics.py --quick` on RTX 4070 SUPER (`NaN = 0` across all 5 cases):
+  - **Setback 4A (88 mm APHECBC vs Oak Log Only):** `trig/det = 0/0`, `dv_acc = 0.0 m/s` (**PASS** — HE filler remains intact).
+  - **Setback 4B (88 mm APHECBC vs Angled Sherman 38 mm Side + Oak Logs):** ignored oak logs, armed on RHA (`dv_acc = 27.5 m/s`), detonated at `900.0 µs` behind breached hull (**PASS**; CFL stepped `24 → 31 → 42 → 32` substeps/frame dynamically).
+  - **Gel + Dynamic CFL (`.50 BMG FMJ` vs 300 mm Gel):** `c_L_max = 4,761 m/s` (`-44.0%` vs hardcoded `8,500`), `18 sub/f` (**PASS**).
+  - **Lanz-Odermatt DM53 (`fast`):** perforated 200 mm RHA (`v_lead = 925 m/s`, **PASS**).
+  - **De Marre 88 mm AP vs 100 mm RHA:** stopped on `fast` (`12 mm` staircase effect), verified at `HD` (`5.0 mm`, `153,086 pts`) breaking out the rear face at **`0.9–1.0 ms/substep`** (`~153–170 M pts·steps/s`, `0.05 s/frame`, `V_pen = 327.8 m/s` / `V_max = 430.6 m/s` at `900 µs`).
 
 ---
 

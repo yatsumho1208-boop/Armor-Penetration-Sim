@@ -7,6 +7,7 @@
     "speed": 1000.0,
     "calibre": 88.0,
     "fuze_delay": 0.00028,
+    "fuze_sensitivity_mm": 14.0,
     "he_filler_g": 59.0,
     "he_type": "RDX_WAX",
     "description": "Tiger II KwK 43 high-velocity APCBC-HE shell with authentic 59g Fp.02/RDX-Wax filler (76.7g TNT eq.)"

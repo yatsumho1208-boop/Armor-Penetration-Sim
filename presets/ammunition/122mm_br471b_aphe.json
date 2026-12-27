@@ -7,6 +7,7 @@
     "speed": 795.0,
     "calibre": 122.0,
     "fuze_delay": 0.00015,
+    "fuze_sensitivity_mm": 19.0,
     "he_filler_g": 156.0,
     "he_type": "A_IX_2",
     "description": "Soviet D-25T heavy blunt-nosed APHE round with authentic 156g A-IX-2 filler (240.2g TNT eq.)"

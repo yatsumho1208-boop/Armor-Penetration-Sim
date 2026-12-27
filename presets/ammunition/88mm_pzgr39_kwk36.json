@@ -10,5 +10,6 @@
   "he_filler_g": 59.0,
   "he_type": "RDX_WAX",
   "fuze_delay": 0.0003,
+  "fuze_sensitivity_mm": 14.0,
   "platform": "88mm — 8.8cm KwK 36 L/56 (Tiger I)"
 }

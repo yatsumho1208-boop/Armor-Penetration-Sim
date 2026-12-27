@@ -251,7 +251,19 @@
 
     <div class="release latest">
       <div class="rel-top">
-        <div class="rel-ver">v9.10.0 <span class="pill-new" style="margin-left:8px;vertical-align:middle;">Current</span></div>
+        <div class="rel-ver">v9.11.0 <span class="pill-new" style="margin-left:8px;vertical-align:middle;">Current</span></div>
+        <div class="rel-date">Dec 27, 2026</div>
+      </div>
+      <ul class="rel-list">
+        <li><strong>💥 Authentic Mechanical Setback APHE Base-Fuze (<code>fuze_sensitivity_mm</code>):</strong> Replaced the legacy <code>1.5% &gt; 1.4 GPa</code> nose-tip trigger with a true rigid-body axial deceleration striker integrator (CUDA GPU + Numba CPU, checkpoint-persistent). Soft targets like Oak logs &amp; sandbags no longer falsely detonate heavy APHE rounds (<code>trig/det = 0/0</code> on Oak alone; arms on 38 mm RHA behind logs).</li>
+        <li><strong>⚡ Sparse <code>2&times;2&times;2</code> Sub-Block GPU <code>grid_op</code> &amp; Material-Aware Dynamic CFL:</strong> Launches <strong>8&times; fewer grid threads</strong> (skipping empty air blocks), hoists <code>block_active</code> writes out of the 27-iter <code>p2g</code> loop (<strong>0.9–1.0 ms/substep</strong> on 153k HD pts), and dynamically scales substeps from live active <code>c_L_max</code>, peak velocity &amp; shock pressure (<code>-44%</code> wave speed floor on Gel).</li>
+        <li><strong>📊 Quantitative Ballistics Validation Suite (<code>tests/validate_physics.py</code>):</strong> Automated GPU benchmarks against <strong>De Marre</strong>, <strong>Lanz-Odermatt / Tate-Alekseevskii</strong>, <strong>10% Ballistic Gel + Dynamic CFL</strong>, and <strong>Setback APHE Fuze filtering</strong> with a printed scorecard &amp; <code>elevation = 0&deg;</code> GIFs.</li>
+      </ul>
+    </div>
+
+    <div class="release">
+      <div class="rel-top">
+        <div class="rel-ver">v9.10.0</div>
         <div class="rel-date">Dec 27, 2026</div>
       </div>
       <ul class="rel-list">

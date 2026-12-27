@@ -10,5 +10,6 @@
   "he_filler_g": 660.0,
   "he_type": "TNT",
   "fuze_delay": 0.0005,
+  "fuze_sensitivity_mm": 19.0,
   "platform": "152mm — ML-20S / M-10T (ISU-152 / KV-2)"
 }

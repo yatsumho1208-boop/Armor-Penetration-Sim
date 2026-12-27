@@ -1,6 +1,6 @@
-# APS 3D Terminal Ballistics Lab — V9.10
+# APS 3D Terminal Ballistics Lab — V9.11
 
-[![Version](https://img.shields.io/badge/version-9.10.0-0ea5e9.svg)](#)
+[![Version](https://img.shields.io/badge/version-9.11.0-0ea5e9.svg)](#)
 [![Engine](https://img.shields.io/badge/compute-NVIDIA%20CUDA%20%2B%20Numba%20CPU-10b981.svg)](#)
 [![UI](https://img.shields.io/badge/desktop-PySide6%20%2B%20OpenGL%203.3-6366f1.svg)](#)
 [![Python](https://img.shields.io/badge/python-3.12-f59e0b.svg)](#)
@@ -18,7 +18,7 @@ A high-fidelity **3D GPU/CPU MLS-MPM Hydrocode & Terminal Ballistics Simulation 
 
 ## Table of Contents
 
-- [Key Highlights (V9.10)](#key-highlights-v910)
+- [Key Highlights (V9.11)](#key-highlights-v911)
 - [Quickstart](#quickstart)
 - [NVIDIA CUDA GPU Setup (Recommended)](#nvidia-cuda-gpu-setup-recommended)
 - [Desktop Suite & Tools](#desktop-suite--tools)
@@ -30,7 +30,10 @@ A high-fidelity **3D GPU/CPU MLS-MPM Hydrocode & Terminal Ballistics Simulation 
 
 ---
 
-## Key Highlights (V9.10)
+## Key Highlights (V9.11)
+
+- **Authentic Mechanical Setback APHE Base-Fuze & Material-Aware Dynamic CFL**: Rigid-body axial deceleration striker integrator (`fuze_sensitivity_mm`, zero false arming on Oak logs/sandbags), **sparse `2×2×2` sub-block GPU `grid_op`** (**8× fewer threads**, **`0.9–1.0 ms/substep`** @ 153k HD on RTX 4070 SUPER), hoisted `p2g` block marking, and live `c_L_max` + shock-pressure dynamic CFL scaling.
+- **Quantitative Ballistics Validation Suite (`tests/validate_physics.py`)**: Automated GPU benchmarks against **De Marre**, **Lanz-Odermatt / Tate-Alekseevskii**, **10% Ballistic Gel + Dynamic CFL**, and **Setback APHE Fuze filtering** with printed scorecard & `elevation = 0°` GIFs.
 
 - **Native GPU Desktop App (`APS_Ballistics_Lab.exe`) & Standalone Rust Viewer (`APS_FrameViewer.exe`)**: Modern dark-mode **PySide6** suite + standalone **Rust / `wgpu` / `egui`** GPU viewer with **Smooth Surface Fusion**, **Cinema FX**, **PNG/MP4/GIF GPU export**, **Director Mode keyframes**, **2-point `mm` Caliper Ruler**, **persistent material color pickers**, and **GitHub Releases auto-publish**.
 - **Persistent Warm NVIDIA CUDA Worker**: Keeps Taichi CUDA warm in VRAM between shots (`~1.1s` boot, `~0.4–4 ms/substep` on RTX 4070 SUPER) with cooperative `STOP` and active `4×4×4` sparse block bitmask acceleration.
@@ -192,9 +195,9 @@ python simulator_v8.py --followup --preset hd --frames 40
 aps_simulator/
 ├── APS_Ballistics_Lab.exe   # Native Windows GUI desktop launcher (zero console)
 ├── aps_lab.ico              # Multi-resolution application icon
-├── version.py               # Single source of truth for APP_VERSION (9.10.0)
+├── version.py               # Single source of truth for APP_VERSION (9.11.0)
 ├── mesh_utils.py            # Pure-NumPy headless STL/OBJ parser & decimator
-├── aps_desktop_app.py       # V9.10 PySide6 GPU Desktop App (+ native V50/Sweep/Validate)
+├── aps_desktop_app.py       # V9.11 PySide6 GPU Desktop App (+ native V50/Sweep/Validate)
 ├── gl_viewport_3d.py        # Hardware OpenGL 3.3 Core 3D particle viewport
 ├── cuda_worker_service.py   # Persistent warm Taichi NVIDIA CUDA worker
 ├── simulator_v8.py          # 3D simulation runner, geometry spawner & CLI
@@ -208,7 +211,8 @@ aps_simulator/
 ├── armor_config_3d.json     # Active armor & projectile matchup configuration
 ├── presets/                 # ammunition/ (41), plates/ (15), armor/ (10), scenarios/ (2), STL meshes
 ├── tests/run_regression.py  # Automated headless checks & GPU smoke test suite
-├── CHANGELOG.md             # Full release history (V8.3 -> V9.10.0)
+├── tests/validate_physics.py # Quantitative De Marre / Lanz-Odermatt / Gel / Setback benchmarks
+├── CHANGELOG.md             # Full release history (V8.3 -> V9.11.0)
 └── requirements.txt         # Python dependencies
 ```
 

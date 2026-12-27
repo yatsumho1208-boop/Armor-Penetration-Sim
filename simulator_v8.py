@@ -38,7 +38,7 @@ from data_logger_3d import DataLogger3D
 from version import APP_VERSION
 
 __version__ = APP_VERSION
-__module_version__ = "9.10.0"
+__module_version__ = "9.11.0"
 
 
 # ---------------------------------------------------------------------------
@@ -1980,6 +1980,16 @@ def create_3d_shell_projectile(solver, proj_dict, spacing, target_pos=(0.9, 0.5,
                 if aphe_cav is not None:
                     print(f"        [APHE FILLER] {aphe_cav['he_filler_g']:.1f} g {he_type_key} ({aphe_cav['tnt_eq_g']:.1f} g TNT eq. | {len(he_idx)} HE pts | yield={y_scale:.2f}x | wall={aphe_cav['min_wall_mm']:.1f} mm)")
 
+        # V9.11 Authentic Mechanical Setback APHE Base-Fuze Sensitivity [mm RHA equivalent]
+        if shell_type in (SHELL_APHE, SHELL_APHECBC):
+            raw_sens = proj_dict.get("fuze_sensitivity_mm", None)
+            if raw_sens is None or str(raw_sens).strip() == "":
+                sens_mm = 19.0 if shell_type == SHELL_APHE else 14.0
+            else:
+                sens_mm = float(raw_sens)
+            a_pre, dv_arm = solver.set_proj_fuze_sensitivity(proj_idx + 1, sens_mm, length_m=length_m)
+            print(f"        [FUZE SETBACK] Sensitivity={sens_mm:.1f} mm RHA | a_preload={a_pre / 9.81e3:.0f}k g | dv_arm={dv_arm:.1f} m/s")
+
         # V9.9.0 Physics-accurate Rifled Projectile Spin (RPM):
         # Spin around projectile's own body symmetry axis through its mass-weighted COM,
         # and initialize APIC affine spin tensor C = W_spin so spin is conserved from step 1!
@@ -2091,7 +2101,7 @@ def main():
                         choices=["fast", "balanced", "hd", "ultra", "extreme", "micro", "precision"],
                         help="Resolution preset: fast (12mm), balanced (8mm), hd (5mm), ultra (3.5mm), extreme (2.5mm), micro (2.0mm), precision (1.5mm body armor)")
     parser.add_argument("--frames", type=int, default=50, help="Number of output simulation frames")
-    parser.add_argument("--substeps", type=int, default=20, help="MPM CFL substeps per frame")
+    parser.add_argument("--substeps", type=int, default=10, help="Minimum MPM CFL substeps per frame (auto-scaled up dynamically for active materials & live velocity)")
     parser.add_argument("--dt", type=float, default=2e-5, help="Time per frame in seconds (default 20 µs)")
     parser.add_argument("--spacing", type=float, default=None, help="Explicit particle resolution spacing in meters (overrides preset)")
     parser.add_argument("--config", type=str, default="armor_config_3d.json", help="Path to 3D armor configuration JSON")
@@ -2602,9 +2612,16 @@ def run_simulation(args, frame_callback=None, cancel_check=None):
                 pass
 
     print("\n" + "-" * 78)
-    if actual_substeps > args.substeps:
-        print(f"Adaptive 3D CFL Protection: {actual_substeps} substeps/frame (dt_substep = {dt_substep*1e6:.2f} µs | CFL limit = {dt_cfl*1e6:.2f} µs)")
-    print(f"Beginning 3D Simulation Execution (Frames {start_frame_idx + 1:04d} -> {end_frame_idx:04d} @ {actual_substeps} substeps/frame)")
+    # V9.11 Material-Aware Dynamic Adaptive CFL (computed from active materials' true c_L_max!)
+    mat_c_max = solver.get_max_material_wave_speed()
+    cfl_wave_speed = max(13500.0, mat_c_max) if has_heat_proj else max(2200.0, mat_c_max)
+    init_max_v = max([float(prj.get("speed", 1200.0)) for prj in cfg.get("projectiles", []) if prj.get("enabled", True)] + [0.0])
+    c_init_eff = max(cfl_wave_speed, 1.05 * cfl_wave_speed + 1.35 * init_max_v)
+    dt_cfl = cfl_factor * grid_dx / c_init_eff
+    actual_substeps = max(args.substeps, int(math.ceil(args.dt / dt_cfl)))
+    dt_substep = args.dt / float(actual_substeps)
+    print(f"[CFL] Active Material c_L_max = {mat_c_max:,.0f} m/s | Dynamic substeps/frame: {actual_substeps} (floor {args.substeps}, dt_sub={dt_substep*1e6:.2f} µs)")
+    print(f"Beginning 3D Simulation Execution (Frames {start_frame_idx + 1:04d} -> {end_frame_idx:04d} @ {actual_substeps}+ substeps/frame)")
     print("-" * 78)
 
     last_completed_frame = start_frame_idx
@@ -2615,7 +2632,8 @@ def run_simulation(args, frame_callback=None, cancel_check=None):
     if tel_mode == "w":
         tel_fp.write("frame,time_us,v_pen_ms,v_max_ms,d_max,t_max_k,p_max_gpa,ke_kj,mom_x_ns,substeps,frame_s,e_th_kj,e_el_kj,mass_kg\n")
 
-    live_max_v = 1200.0
+    live_max_v = init_max_v
+    live_max_p_gpa = 0.0
     cancelled = False
     try:
         for f_idx in range(start_frame_idx + 1, end_frame_idx + 1):
@@ -2623,10 +2641,13 @@ def run_simulation(args, frame_callback=None, cancel_check=None):
                 cancelled = True
                 print("[STOP] Simulation stopped cleanly by user (CUDA engine stays warm).")
                 break
-            # V8.19 Dynamic Adaptive CFL: scales substeps with live peak velocity + shock wave speed
-            c_eff = max(6500.0, 5800.0 + 1.35 * live_max_v)
+            # V9.11 Material-Aware Dynamic Adaptive CFL: scales substeps with active c_L_max, live peak velocity & shock pressure
+            c_shock_extra = min(3000.0, 45.0 * live_max_p_gpa)
+            c_eff = max(cfl_wave_speed, 1.05 * cfl_wave_speed + 1.35 * live_max_v + c_shock_extra)
+            if has_heat_proj:
+                c_eff = max(c_eff, 13500.0)
             dt_cfl_dyn = cfl_factor * grid_dx / c_eff
-            frame_substeps = max(actual_substeps, min(actual_substeps * 3, int(math.ceil(args.dt / dt_cfl_dyn))))
+            frame_substeps = max(args.substeps, min(max(80, actual_substeps * 4), int(math.ceil(args.dt / dt_cfl_dyn))))
             frame_dt_sub = args.dt / float(frame_substeps)
 
             f_start = time.time()
@@ -2655,6 +2676,7 @@ def run_simulation(args, frame_callback=None, cancel_check=None):
             # On-GPU telemetry reduction (V_pen, V_max, D_max, T_max, P_max, KE, Mom_X)
             avg_pen_v, max_v, max_dmg, max_temp, max_p, ke_j, mom_x = solver.get_telemetry_fast()
             live_max_v = max_v
+            live_max_p_gpa = max_p
 
             p_data = solver.get_particles()
 

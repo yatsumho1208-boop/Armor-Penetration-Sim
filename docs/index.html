@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>APS 3D Terminal Ballistics Lab V9.10 — GPU Hydrocode Suite</title>
+  <title>APS 3D Terminal Ballistics Lab V9.11 — GPU Hydrocode Suite</title>
   <style>
     :root {
       --bg: #070c17;
@@ -183,7 +183,7 @@
   <!-- Hero -->
   <section class="hero" style="border-bottom: 1px solid var(--border);">
     <div>
-      <span class="badge">V9.10.0 • NVIDIA CUDA + Rust/wgpu Viewer Suite</span>
+      <span class="badge">V9.11.0 • NVIDIA CUDA + Rust/wgpu Viewer Suite</span>
       <h1>3D GPU Hydrocode &amp; Terminal Ballistics Lab</h1>
       <p class="lead">
         Simulate modern APFSDS, tandem-charge HEAT, HESH, and WWII APHE impacts against multi-layer composite, ceramic, and ERA armor in full 3D — powered by a persistent warm Taichi CUDA solver and a 60–144 FPS OpenGL viewport.
@@ -193,7 +193,7 @@
       </p>
       <div class="cta-row">
         <a class="btn btn-primary" href="sim/index.html">▶ Launch Live 2D Web Simulator</a>
-        <a class="btn btn-secondary" href="https://github.com/yatsumho1208-boop/Armor-Penetration-Sim/releases" target="_blank">⬇ Download 3D V9.10.0</a>
+        <a class="btn btn-secondary" href="https://github.com/yatsumho1208-boop/Armor-Penetration-Sim/releases" target="_blank">⬇ Download 3D V9.11.0</a>
         <a class="btn btn-secondary" href="https://github.com/yatsumho1208-boop/Armor-Penetration-Sim" target="_blank">View Source on GitHub</a>
       </div>
       <div class="stats">
@@ -215,8 +215,8 @@
     <p class="sub">Built from first-principles 3D MLS-MPM continuum mechanics with full CPU &amp; NVIDIA CUDA GPU parity.</p>
     <div class="grid-3">
       <div class="card">
-        <h3>🚀 Persistent Warm CUDA Engine</h3>
-        <p>Active 4×4×4 sparse block bitmask, batched single-sync stepping, Morton Z-order sorting, and warm VRAM retention (~0.5–4 ms/substep on RTX 4070 SUPER).</p>
+        <h3>🚀 Sparse CUDA Engine &amp; Dynamic CFL</h3>
+        <p>Sparse 2&times;2&times;2 sub-block GPU <code>grid_op</code> (8&times; fewer threads), hoisted <code>p2g</code> block marking, Morton sorting, and material-aware dynamic CFL (<code>0.9–1.0 ms/substep</code> @ 153k HD on RTX 4070 SUPER).</p>
       </div>
       <div class="card">
         <h3>🛡️ 6-Field Bardenhagen Contact</h3>
@@ -236,7 +236,7 @@
       </div>
       <div class="card">
         <h3>📊 Full Ballistics Toolkit</h3>
-        <p>3D Armor &amp; Shell Builder (STL import, APHE filler cutaway, Range drag), automated binary-search V50 Finder, Batch Sweeps, Validation Suite, and HTML Reports.</p>
+        <p>3D Armor &amp; Shell Builder (STL import, APHE setback <code>fuze_sensitivity_mm</code>, filler cutaway, Range drag), V50 Finder, Batch Sweeps, Quantitative Validation (<code>validate_physics.py</code>), and HTML Reports.</p>
       </div>
     </div>
   </section>

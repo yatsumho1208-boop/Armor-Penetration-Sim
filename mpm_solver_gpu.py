@@ -47,7 +47,7 @@ from material_models_3d import (
 from version import APP_VERSION
 
 __version__ = APP_VERSION
-__module_version__ = "9.9.0"
+__module_version__ = "9.11.0"
 
 
 # Probe NVIDIA GPU hardware name via nvidia-smi
@@ -300,6 +300,18 @@ def p2g_kernel_cpu(pos, vel, C, mass, volume, pressure, stress, damage, ep_pl, m
                 dpz = (-fz_0 * dx, (1.0 - fz_0) * dx, (2.0 - fz_0) * dx)
 
                 if b_x >= 0 and b_x + 2 < nx and b_y >= 0 and b_y + 2 < ny and b_z >= 0 and b_z + 2 < nz:
+                    # V9.11 Hoist active 4x4x4 block marking outside the 27-iteration stencil loop (1-8 writes vs 27!)
+                    bx0 = ti.max(0, b_x) >> 2
+                    bx1 = ti.min(self.nx - 1, b_x + 2) >> 2
+                    by0 = ti.max(0, b_y) >> 2
+                    by1 = ti.min(self.ny - 1, b_y + 2) >> 2
+                    bz0 = ti.max(0, b_z) >> 2
+                    bz1 = ti.min(self.nz - 1, b_z + 2) >> 2
+                    for bxi in range(bx0, bx1 + 1):
+                        for byi in range(by0, by1 + 1):
+                            for bzi in range(bz0, bz1 + 1):
+                                self.block_active[bxi, byi, bzi] = 1
+
                     for i in range(3):
                         wi = w_x[i]
                         dx_i = dpx[i]
@@ -350,6 +362,18 @@ def p2g_kernel_cpu(pos, vel, C, mass, volume, pressure, stress, damage, ep_pl, m
                                     grid_v_s[gx, gy, gz, 1] += mom_y
                                     grid_v_s[gx, gy, gz, 2] += mom_z
                 else:
+                    # V9.11 Hoist active 4x4x4 block marking outside the 27-iteration stencil loop (1-8 writes vs 27!)
+                    bx0 = ti.max(0, b_x) >> 2
+                    bx1 = ti.min(self.nx - 1, b_x + 2) >> 2
+                    by0 = ti.max(0, b_y) >> 2
+                    by1 = ti.min(self.ny - 1, b_y + 2) >> 2
+                    bz0 = ti.max(0, b_z) >> 2
+                    bz1 = ti.min(self.nz - 1, b_z + 2) >> 2
+                    for bxi in range(bx0, bx1 + 1):
+                        for byi in range(by0, by1 + 1):
+                            for bzi in range(bz0, bz1 + 1):
+                                self.block_active[bxi, byi, bzi] = 1
+
                     for i in range(3):
                         gx = b_x + i
                         if gx < 0 or gx >= nx:
@@ -618,35 +642,62 @@ def grid_op_kernel_cpu(grid_m, grid_v, grid_m_t, grid_m_c, grid_m_s, grid_psi_t,
 def handle_explosives_kernel_3d(
     pos, vel, mass, pressure, damage, temp, ep_pl, mat_id, is_proj,
     fuze_mode, fuze_delay, is_triggered, detonation_timer, is_detonated,
-    dt, dx, jwl_params, proj_axes, proj_start, he_yield
+    dt, dx, jwl_params, proj_axes, proj_start, he_yield, proj_fuze_cfg
 ):
     """
-    Simulates authentic 3D multi-mode fuzes, detonation wave propagation,
-    Jones-Wilkins-Lee (JWL) explosive ignition, and 3D Birkhoff-MacDougall-Pugh-Taylor
-    (BMPT) shaped charge copper liner inward collapse to the 3D warhead stagnation axis
-    with continuous axial tip-to-slug velocity gradient.
-    Optimized with early material filtering.
+    Simulates authentic 3D multi-mode fuzes, mechanical setback APHE striker arming,
+    detonation wave propagation, Jones-Wilkins-Lee (JWL) explosive ignition, and 3D
+    Birkhoff-MacDougall-Pugh-Taylor (BMPT) shaped charge copper liner collapse.
     """
     n_particles = pos.shape[0]
     if proj_start >= n_particles:
         return
 
-    # 0. Inertial Setback Detection: detect solid armor impact on each projectile's
-    # main hardened steel body (excluding thin windscreen / sacrificial carrier).
-    # Real WWII base-delay fuzes (e.g. BdZ 5103 on 88mm PzGr 39) arm from rigid-body
-    # deceleration setback when the AP nose strikes solid armor, rather than waiting
-    # for shock waves to cross the soft HE cavity to the tail plug.
-    proj_impacted = np.zeros(32, dtype=np.int32)
-    proj_body_cnt = np.zeros(32, dtype=np.int32)
+    # 0. Authentic Mechanical Inertia Setback Striker Integrator (APHE/APHECBC base fuzes)
+    proj_vax_sum = np.zeros(32, dtype=np.float32)
+    proj_mass_sum = np.zeros(32, dtype=np.float32)
     for i in range(proj_start, n_particles):
         if mass[i] > 0.0 and mat_id[i] == MAT_PROJECTILE_STEEL:
             fm = fuze_mode[i]
-            if fm != SACRIFICIAL_JACKET and fm != THIN_WINDSCREEN:
+            if fm != SACRIFICIAL_JACKET and fm != THIN_WINDSCREEN and damage[i] < 0.85:
                 pid_i = is_proj[i]
                 if 0 < pid_i < 32:
-                    proj_body_cnt[pid_i] += 1
-                    if pressure[i] > 1.4e9 or ep_pl[i] > 0.10:
-                        proj_impacted[pid_i] += 1
+                    ax = proj_axes[pid_i, 0]
+                    ay = proj_axes[pid_i, 1]
+                    az = proj_axes[pid_i, 2]
+                    v_ax_i = vel[i, 0] * ax + vel[i, 1] * ay + vel[i, 2] * az
+                    proj_vax_sum[pid_i] += mass[i] * v_ax_i
+                    proj_mass_sum[pid_i] += mass[i]
+
+    for k in range(1, 32):
+        m_tot = proj_mass_sum[k]
+        if m_tot > 1e-9:
+            v_curr = proj_vax_sum[k] / m_tot
+            v_prev = proj_fuze_cfg[k, 2]
+            if v_prev < -1.0e8:
+                proj_fuze_cfg[k, 2] = v_curr
+                proj_fuze_cfg[k, 3] = 0.0
+                proj_fuze_cfg[k, 4] = 0.0
+            else:
+                dt_safe = dt if dt > 1e-9 else 1e-9
+                a_raw = (v_prev - v_curr) / dt_safe
+                if a_raw < 0.0:
+                    a_raw = 0.0
+                alpha = dt / 5.0e-6
+                if alpha > 1.0:
+                    alpha = 1.0
+                a_ema = (1.0 - alpha) * proj_fuze_cfg[k, 3] + alpha * a_raw
+                proj_fuze_cfg[k, 2] = v_curr
+                proj_fuze_cfg[k, 3] = a_ema
+                a_pre = proj_fuze_cfg[k, 0]
+                accum = proj_fuze_cfg[k, 4]
+                if a_ema > a_pre:
+                    accum += (a_ema - a_pre) * dt
+                elif a_ema < 0.5 * a_pre:
+                    accum -= 2.0e5 * dt
+                    if accum < 0.0:
+                        accum = 0.0
+                proj_fuze_cfg[k, 4] = accum
 
     # 1. Multi-Mode Trigger Phase:
     for i in range(proj_start, n_particles):
@@ -670,9 +721,9 @@ def handle_explosives_kernel_3d(
         elif fmode == 2:  # FUZE_CRUSH: Squash-head plastic crush threshold (HESH)
             if eps > 0.25 or dmg > 0.35:
                 triggered = True
-        elif fmode == 3:  # FUZE_TIME_DELAY: Authentic APHE setback sensitivity (>= 1.5% of steel body shocked)
-            body_hit = (0 < pid_i < 32 and proj_body_cnt[pid_i] > 0 and proj_impacted[pid_i] * 65 >= proj_body_cnt[pid_i])
-            if body_hit or dmg > 0.18 or eps > 0.08:
+        elif fmode == 3:  # FUZE_TIME_DELAY: Authentic mechanical inertia setback striker
+            setback_armed = (0 < pid_i < 32 and proj_fuze_cfg[pid_i, 4] >= proj_fuze_cfg[pid_i, 1])
+            if setback_armed or dmg > 0.45 or eps > 0.25:
                 triggered = True
 
         if triggered:
@@ -1695,10 +1746,13 @@ if TAICHI_CUDA_AVAILABLE:
             self.grid_v_s = ti.field(dtype=ti.f32, shape=(self.nx, self.ny, self.nz, 3))
             self.grid_v_e = ti.field(dtype=ti.f32, shape=(self.nx, self.ny, self.nz, 3))  # V8.24 Field 3 velocity
             self.grid_v_f = ti.field(dtype=ti.f32, shape=(self.nx, self.ny, self.nz, 3))  # V9.1.2 Field 4 velocity
-            # V8.19 Active 4x4x4 Block Bitmask (skips 90%+ empty air cells in reset_grid & grid_op!)
+            # V8.19 Active 4x4x4 Block Bitmask + V9.11 2x2x2 Sparse Sub-Block Launch
             self.bx = (self.nx + 3) // 4
             self.by = (self.ny + 3) // 4
             self.bz = (self.nz + 3) // 4
+            self.bx2 = (self.nx + 1) // 2
+            self.by2 = (self.ny + 1) // 2
+            self.bz2 = (self.nz + 1) // 2
             self.block_active = ti.field(dtype=ti.i32, shape=(self.bx, self.by, self.bz))
             # On-GPU Telemetry Reduction Buffers (V_pen_sum, V_pen_cnt, V_max, D_max, T_max, P_max, KE, Mom_X, E_th_kJ, E_el_kJ, Mass_kg)
             self.tel_stats = ti.field(dtype=ti.f32, shape=11)
@@ -1714,6 +1768,11 @@ if TAICHI_CUDA_AVAILABLE:
             self.proj_axes = ti.field(dtype=ti.f32, shape=(32, 6))
             self.proj_impacted = ti.field(dtype=ti.i32, shape=(32,))
             self.proj_body_cnt = ti.field(dtype=ti.i32, shape=(32,))
+            # V9.11 Mechanical Inertia Setback Striker Config & State per Projectile
+            # [0]=a_preload [m/s^2], [1]=dv_arm [m/s], [2]=v_ax_prev [m/s], [3]=a_ema [m/s^2], [4]=setback_accum [m/s], [5]=fuze_sens_mm
+            self.proj_fuze_cfg = ti.field(dtype=ti.f32, shape=(32, 6))
+            self.proj_vax_sum = ti.field(dtype=ti.f32, shape=(32,))
+            self.proj_mass_sum = ti.field(dtype=ti.f32, shape=(32,))
 
         @ti.kernel
         def reset_grid(self, use_era: ti.i32, use_cap: ti.i32, use_t2: ti.i32):
@@ -1847,6 +1906,18 @@ if TAICHI_CUDA_AVAILABLE:
                     a21 = m_p * self.C[p, 2, 1] + coef * s21
                     a22 = m_p * self.C[p, 2, 2] + coef * s22
 
+                    # V9.11 Hoist active 4x4x4 block marking outside the 27-iteration stencil loop (1-8 writes vs 27!)
+                    bx0 = ti.max(0, b_x) >> 2
+                    bx1 = ti.min(self.nx - 1, b_x + 2) >> 2
+                    by0 = ti.max(0, b_y) >> 2
+                    by1 = ti.min(self.ny - 1, b_y + 2) >> 2
+                    bz0 = ti.max(0, b_z) >> 2
+                    bz1 = ti.min(self.nz - 1, b_z + 2) >> 2
+                    for bxi in range(bx0, bx1 + 1):
+                        for byi in range(by0, by1 + 1):
+                            for bzi in range(bz0, bz1 + 1):
+                                self.block_active[bxi, byi, bzi] = 1
+
                     for i in range(3):
                         gx = b_x + i
                         if 0 <= gx < self.nx:
@@ -1876,7 +1947,6 @@ if TAICHI_CUDA_AVAILABLE:
                                             mom_z = w_tot * (m_p * v_z + aff_z)
 
                                             ti.atomic_add(self.grid_T[gx, gy, gz], inc_m_grid * self.temp[p])
-                                            self.block_active[gx >> 2, gy >> 2, gz >> 2] = 1
 
                                             if field_id == 0:
                                                 ti.atomic_add(self.grid_m_t[gx, gy, gz], inc_m_grid)
@@ -1969,239 +2039,247 @@ if TAICHI_CUDA_AVAILABLE:
         @ti.kernel
         def grid_op(self, use_era: ti.i32, use_cap: ti.i32, use_t2: ti.i32):
             mu_cs = 0.015
-            # V9.9.0 Active-Block Sparse 6-Field Grid Op + Dynamic Unused-Field Skip (no redundant grid_m/grid_v!)
-            for i, j, k in self.grid_m_t:
-                if self.block_active[i >> 2, j >> 2, k >> 2] == 0:
+            # V9.11.0 Sparse 2x2x2 Sub-Block 6-Field Grid Op (8x fewer threads launched vs full grid!)
+            for bi2, bj2, bk2 in ti.ndrange(self.bx2, self.by2, self.bz2):
+                if self.block_active[bi2 >> 1, bj2 >> 1, bk2 >> 1] == 0:
                     continue
-                mt = self.grid_m_t[i, j, k]
-                mt2 = self.grid_m_t2[i, j, k] if use_t2 != 0 else 0.0
-                mc = self.grid_m_c[i, j, k]
-                ms = self.grid_m_s[i, j, k] if use_cap != 0 else 0.0
-                me = self.grid_m_e[i, j, k] if use_era != 0 else 0.0
-                mf = self.grid_m_f[i, j, k]
-                m_node = mt + mt2 + mc + ms + me + mf
-                if m_node > 1e-12:
-                    self.grid_T[i, j, k] = self.grid_T[i, j, k] / m_node
+                i0 = bi2 * 2
+                j0 = bj2 * 2
+                k0 = bk2 * 2
+                for di in range(2):
+                    i = i0 + di
+                    if i < self.nx:
+                        for dj in range(2):
+                            j = j0 + dj
+                            if j < self.ny:
+                                for dk in range(2):
+                                    k = k0 + dk
+                                    if k < self.nz:
+                                        mt = self.grid_m_t[i, j, k]
+                                        mt2 = self.grid_m_t2[i, j, k] if use_t2 != 0 else 0.0
+                                        mc = self.grid_m_c[i, j, k]
+                                        ms = self.grid_m_s[i, j, k] if use_cap != 0 else 0.0
+                                        me = self.grid_m_e[i, j, k] if use_era != 0 else 0.0
+                                        mf = self.grid_m_f[i, j, k]
+                                        m_node = mt + mt2 + mc + ms + me + mf
+                                        if m_node > 1e-12:
+                                            self.grid_T[i, j, k] = self.grid_T[i, j, k] / m_node
 
-                    psi_t = ti.min(1.0, self.grid_psi_t[i, j, k] / mt) if mt > 1e-12 else 0.0
-                    psi_t2 = ti.min(1.0, self.grid_psi_t2[i, j, k] / mt2) if mt2 > 1e-12 else 0.0
-                    rho_c = (self.grid_rho_c[i, j, k] / mc) if mc > 1e-12 else 7850.0
-                    psi_lock = psi_t * psi_t
-                    psi_lock2 = psi_t2 * psi_t2
-                    mu_ts = 0.28 + 1.5 * psi_lock
-                    mu_tc = 0.05 * (1.0 - 0.6 * psi_t)
-                    mu_t2s = 0.28 + 1.5 * psi_lock2
-                    mu_t2c = 0.05 * (1.0 - 0.6 * psi_t2)
+                                            psi_t = ti.min(1.0, self.grid_psi_t[i, j, k] / mt) if mt > 1e-12 else 0.0
+                                            psi_t2 = ti.min(1.0, self.grid_psi_t2[i, j, k] / mt2) if mt2 > 1e-12 else 0.0
+                                            rho_c = (self.grid_rho_c[i, j, k] / mc) if mc > 1e-12 else 7850.0
+                                            psi_lock = psi_t * psi_t
+                                            psi_lock2 = psi_t2 * psi_t2
+                                            mu_ts = 0.28 + 1.5 * psi_lock
+                                            mu_tc = 0.05 * (1.0 - 0.6 * psi_t)
+                                            mu_t2s = 0.28 + 1.5 * psi_lock2
+                                            mu_t2c = 0.05 * (1.0 - 0.6 * psi_t2)
 
-                    vt = ti.Vector([0.0, 0.0, 0.0])
-                    if mt > 1e-12:
-                        inv_mt = 1.0 / mt
-                        vt = ti.Vector([
-                            self.grid_v_t[i, j, k, 0] * inv_mt,
-                            self.grid_v_t[i, j, k, 1] * inv_mt,
-                            self.grid_v_t[i, j, k, 2] * inv_mt
-                        ])
+                                            vt = ti.Vector([0.0, 0.0, 0.0])
+                                            if mt > 1e-12:
+                                                inv_mt = 1.0 / mt
+                                                vt = ti.Vector([
+                                                    self.grid_v_t[i, j, k, 0] * inv_mt,
+                                                    self.grid_v_t[i, j, k, 1] * inv_mt,
+                                                    self.grid_v_t[i, j, k, 2] * inv_mt
+                                                ])
 
-                    vt2 = ti.Vector([0.0, 0.0, 0.0])
-                    if mt2 > 1e-12:
-                        inv_mt2 = 1.0 / mt2
-                        vt2 = ti.Vector([
-                            self.grid_v_t2[i, j, k, 0] * inv_mt2,
-                            self.grid_v_t2[i, j, k, 1] * inv_mt2,
-                            self.grid_v_t2[i, j, k, 2] * inv_mt2
-                        ])
+                                            vt2 = ti.Vector([0.0, 0.0, 0.0])
+                                            if mt2 > 1e-12:
+                                                inv_mt2 = 1.0 / mt2
+                                                vt2 = ti.Vector([
+                                                    self.grid_v_t2[i, j, k, 0] * inv_mt2,
+                                                    self.grid_v_t2[i, j, k, 1] * inv_mt2,
+                                                    self.grid_v_t2[i, j, k, 2] * inv_mt2
+                                                ])
 
-                    vc = ti.Vector([0.0, 0.0, 0.0])
-                    if mc > 1e-12:
-                        inv_mc = 1.0 / mc
-                        vc = ti.Vector([
-                            self.grid_v_c[i, j, k, 0] * inv_mc,
-                            self.grid_v_c[i, j, k, 1] * inv_mc,
-                            self.grid_v_c[i, j, k, 2] * inv_mc
-                        ])
+                                            vc = ti.Vector([0.0, 0.0, 0.0])
+                                            if mc > 1e-12:
+                                                inv_mc = 1.0 / mc
+                                                vc = ti.Vector([
+                                                    self.grid_v_c[i, j, k, 0] * inv_mc,
+                                                    self.grid_v_c[i, j, k, 1] * inv_mc,
+                                                    self.grid_v_c[i, j, k, 2] * inv_mc
+                                                ])
 
-                    vs = ti.Vector([0.0, 0.0, 0.0])
-                    if ms > 1e-12:
-                        inv_ms = 1.0 / ms
-                        vs = ti.Vector([
-                            self.grid_v_s[i, j, k, 0] * inv_ms,
-                            self.grid_v_s[i, j, k, 1] * inv_ms,
-                            self.grid_v_s[i, j, k, 2] * inv_ms
-                        ])
+                                            vs = ti.Vector([0.0, 0.0, 0.0])
+                                            if ms > 1e-12:
+                                                inv_ms = 1.0 / ms
+                                                vs = ti.Vector([
+                                                    self.grid_v_s[i, j, k, 0] * inv_ms,
+                                                    self.grid_v_s[i, j, k, 1] * inv_ms,
+                                                    self.grid_v_s[i, j, k, 2] * inv_ms
+                                                ])
 
-                    ve = ti.Vector([0.0, 0.0, 0.0])
-                    if me > 1e-12:
-                        inv_me = 1.0 / me
-                        ve = ti.Vector([
-                            self.grid_v_e[i, j, k, 0] * inv_me,
-                            self.grid_v_e[i, j, k, 1] * inv_me,
-                            self.grid_v_e[i, j, k, 2] * inv_me
-                        ])
+                                            ve = ti.Vector([0.0, 0.0, 0.0])
+                                            if me > 1e-12:
+                                                inv_me = 1.0 / me
+                                                ve = ti.Vector([
+                                                    self.grid_v_e[i, j, k, 0] * inv_me,
+                                                    self.grid_v_e[i, j, k, 1] * inv_me,
+                                                    self.grid_v_e[i, j, k, 2] * inv_me
+                                                ])
 
-                    vf = ti.Vector([0.0, 0.0, 0.0])
-                    if mf > 1e-12:
-                        inv_mf = 1.0 / mf
-                        vf = ti.Vector([
-                            self.grid_v_f[i, j, k, 0] * inv_mf,
-                            self.grid_v_f[i, j, k, 1] * inv_mf,
-                            self.grid_v_f[i, j, k, 2] * inv_mf
-                        ])
+                                            vf = ti.Vector([0.0, 0.0, 0.0])
+                                            if mf > 1e-12:
+                                                inv_mf = 1.0 / mf
+                                                vf = ti.Vector([
+                                                    self.grid_v_f[i, j, k, 0] * inv_mf,
+                                                    self.grid_v_f[i, j, k, 1] * inv_mf,
+                                                    self.grid_v_f[i, j, k, 2] * inv_mf
+                                                ])
 
-                    if 1 <= i < self.nx - 1 and 1 <= j < self.ny - 1 and 1 <= k < self.nz - 1:
-                        if mt > 1e-12 and ms > 1e-12:
-                            g_ts = ti.Vector([
-                                (self.grid_m_s[i + 1, j, k] - self.grid_m_s[i - 1, j, k]) - (self.grid_m_t[i + 1, j, k] - self.grid_m_t[i - 1, j, k]),
-                                (self.grid_m_s[i, j + 1, k] - self.grid_m_s[i, j - 1, k]) - (self.grid_m_t[i, j + 1, k] - self.grid_m_t[i, j - 1, k]),
-                                (self.grid_m_s[i, j, k + 1] - self.grid_m_s[i, j, k - 1]) - (self.grid_m_t[i, j, k + 1] - self.grid_m_t[i, j, k - 1])
-                            ])
-                            vt, vs = self._resolve_pair_contact(mt, ms, vt, vs, g_ts, mu_ts, 2700.0, psi_lock)
+                                            if 1 <= i < self.nx - 1 and 1 <= j < self.ny - 1 and 1 <= k < self.nz - 1:
+                                                if mt > 1e-12 and ms > 1e-12:
+                                                    g_ts = ti.Vector([
+                                                        (self.grid_m_s[i + 1, j, k] - self.grid_m_s[i - 1, j, k]) - (self.grid_m_t[i + 1, j, k] - self.grid_m_t[i - 1, j, k]),
+                                                        (self.grid_m_s[i, j + 1, k] - self.grid_m_s[i, j - 1, k]) - (self.grid_m_t[i, j + 1, k] - self.grid_m_t[i, j - 1, k]),
+                                                        (self.grid_m_s[i, j, k + 1] - self.grid_m_s[i, j, k - 1]) - (self.grid_m_t[i, j, k + 1] - self.grid_m_t[i, j, k - 1])
+                                                    ])
+                                                    vt, vs = self._resolve_pair_contact(mt, ms, vt, vs, g_ts, mu_ts, 2700.0, psi_lock)
 
-                        if mc > 1e-12 and ms > 1e-12:
-                            g_cs = ti.Vector([
-                                (self.grid_m_c[i + 1, j, k] - self.grid_m_c[i - 1, j, k]) - (self.grid_m_s[i + 1, j, k] - self.grid_m_s[i - 1, j, k]),
-                                (self.grid_m_c[i, j + 1, k] - self.grid_m_c[i, j - 1, k]) - (self.grid_m_s[i, j + 1, k] - self.grid_m_s[i, j - 1, k]),
-                                (self.grid_m_c[i, j, k + 1] - self.grid_m_c[i, j, k - 1]) - (self.grid_m_s[i, j, k + 1] - self.grid_m_s[i, j, k - 1])
-                            ])
-                            vs, vc = self._resolve_pair_contact(ms, mc, vs, vc, g_cs, mu_cs, 0.0, 0.0)
+                                                if mc > 1e-12 and ms > 1e-12:
+                                                    g_cs = ti.Vector([
+                                                        (self.grid_m_c[i + 1, j, k] - self.grid_m_c[i - 1, j, k]) - (self.grid_m_s[i + 1, j, k] - self.grid_m_s[i - 1, j, k]),
+                                                        (self.grid_m_c[i, j + 1, k] - self.grid_m_c[i, j - 1, k]) - (self.grid_m_s[i, j + 1, k] - self.grid_m_s[i, j - 1, k]),
+                                                        (self.grid_m_c[i, j, k + 1] - self.grid_m_c[i, j, k - 1]) - (self.grid_m_s[i, j, k + 1] - self.grid_m_s[i, j, k - 1])
+                                                    ])
+                                                    vs, vc = self._resolve_pair_contact(ms, mc, vs, vc, g_cs, mu_cs, 0.0, 0.0)
 
-                        if mt > 1e-12 and mc > 1e-12:
-                            g_tc = ti.Vector([
-                                (self.grid_m_c[i + 1, j, k] - self.grid_m_c[i - 1, j, k]) - (self.grid_m_t[i + 1, j, k] - self.grid_m_t[i - 1, j, k]),
-                                (self.grid_m_c[i, j + 1, k] - self.grid_m_c[i, j - 1, k]) - (self.grid_m_t[i, j + 1, k] - self.grid_m_t[i, j - 1, k]),
-                                (self.grid_m_c[i, j, k + 1] - self.grid_m_c[i, j, k - 1]) - (self.grid_m_t[i, j, k + 1] - self.grid_m_t[i, j, k - 1])
-                            ])
-                            vt, vc = self._resolve_pair_contact(mt, mc, vt, vc, g_tc, mu_tc, rho_c, psi_lock)
+                                                if mt > 1e-12 and mc > 1e-12:
+                                                    g_tc = ti.Vector([
+                                                        (self.grid_m_c[i + 1, j, k] - self.grid_m_c[i - 1, j, k]) - (self.grid_m_t[i + 1, j, k] - self.grid_m_t[i - 1, j, k]),
+                                                        (self.grid_m_c[i, j + 1, k] - self.grid_m_c[i, j - 1, k]) - (self.grid_m_t[i, j + 1, k] - self.grid_m_t[i, j - 1, k]),
+                                                        (self.grid_m_c[i, j, k + 1] - self.grid_m_c[i, j, k - 1]) - (self.grid_m_t[i, j, k + 1] - self.grid_m_t[i, j, k - 1])
+                                                    ])
+                                                    vt, vc = self._resolve_pair_contact(mt, mc, vt, vc, g_tc, mu_tc, rho_c, psi_lock)
 
-                        if mt > 1e-12 and ms > 1e-12 and mc > 1e-12:
-                            g_ts2 = ti.Vector([
-                                (self.grid_m_s[i + 1, j, k] - self.grid_m_s[i - 1, j, k]) - (self.grid_m_t[i + 1, j, k] - self.grid_m_t[i - 1, j, k]),
-                                (self.grid_m_s[i, j + 1, k] - self.grid_m_s[i, j - 1, k]) - (self.grid_m_t[i, j + 1, k] - self.grid_m_t[i, j - 1, k]),
-                                (self.grid_m_s[i, j, k + 1] - self.grid_m_s[i, j, k - 1]) - (self.grid_m_t[i, j, k + 1] - self.grid_m_t[i, j, k - 1])
-                            ])
-                            vt, vs = self._resolve_pair_contact(mt, ms, vt, vs, g_ts2, mu_ts, 2700.0, psi_lock)
+                                                if mt > 1e-12 and ms > 1e-12 and mc > 1e-12:
+                                                    g_ts2 = ti.Vector([
+                                                        (self.grid_m_s[i + 1, j, k] - self.grid_m_s[i - 1, j, k]) - (self.grid_m_t[i + 1, j, k] - self.grid_m_t[i - 1, j, k]),
+                                                        (self.grid_m_s[i, j + 1, k] - self.grid_m_s[i, j - 1, k]) - (self.grid_m_t[i, j + 1, k] - self.grid_m_t[i, j - 1, k]),
+                                                        (self.grid_m_s[i, j, k + 1] - self.grid_m_s[i, j, k - 1]) - (self.grid_m_t[i, j, k + 1] - self.grid_m_t[i, j, k - 1])
+                                                    ])
+                                                    vt, vs = self._resolve_pair_contact(mt, ms, vt, vs, g_ts2, mu_ts, 2700.0, psi_lock)
 
-                        # V8.24 Field 3 (ERA Reactive Flyer) sliding/oblique contact vs Main Hull (t), Core (c), and Cap (s)
-                        if me > 1e-12:
-                            if mt > 1e-12:
-                                g_te = ti.Vector([
-                                    (self.grid_m_e[i + 1, j, k] - self.grid_m_e[i - 1, j, k]) - (self.grid_m_t[i + 1, j, k] - self.grid_m_t[i - 1, j, k]),
-                                    (self.grid_m_e[i, j + 1, k] - self.grid_m_e[i, j - 1, k]) - (self.grid_m_t[i, j + 1, k] - self.grid_m_t[i, j - 1, k]),
-                                    (self.grid_m_e[i, j, k + 1] - self.grid_m_e[i, j, k - 1]) - (self.grid_m_t[i, j, k + 1] - self.grid_m_t[i, j, k - 1])
-                                ])
-                                vt, ve = self._resolve_pair_contact(mt, me, vt, ve, g_te, 0.15, 7850.0, 0.0)
-                            if mc > 1e-12:
-                                g_ec = ti.Vector([
-                                    (self.grid_m_c[i + 1, j, k] - self.grid_m_c[i - 1, j, k]) - (self.grid_m_e[i + 1, j, k] - self.grid_m_e[i - 1, j, k]),
-                                    (self.grid_m_c[i, j + 1, k] - self.grid_m_c[i, j - 1, k]) - (self.grid_m_e[i, j + 1, k] - self.grid_m_e[i, j - 1, k]),
-                                    (self.grid_m_c[i, j, k + 1] - self.grid_m_c[i, j, k - 1]) - (self.grid_m_e[i, j, k + 1] - self.grid_m_e[i, j, k - 1])
-                                ])
-                                ve, vc = self._resolve_pair_contact(me, mc, ve, vc, g_ec, 0.08, rho_c, psi_lock)
-                            if ms > 1e-12:
-                                g_es = ti.Vector([
-                                    (self.grid_m_s[i + 1, j, k] - self.grid_m_s[i - 1, j, k]) - (self.grid_m_e[i + 1, j, k] - self.grid_m_e[i - 1, j, k]),
-                                    (self.grid_m_s[i, j + 1, k] - self.grid_m_s[i, j - 1, k]) - (self.grid_m_e[i, j + 1, k] - self.grid_m_e[i, j - 1, k]),
-                                    (self.grid_m_s[i, j, k + 1] - self.grid_m_s[i, j, k - 1]) - (self.grid_m_e[i, j, k + 1] - self.grid_m_e[i, j, k - 1])
-                                ])
-                                ve, vs = self._resolve_pair_contact(me, ms, ve, vs, g_es, 0.18, 2700.0, 0.0)
+                                                if me > 1e-12:
+                                                    if mt > 1e-12:
+                                                        g_te = ti.Vector([
+                                                            (self.grid_m_e[i + 1, j, k] - self.grid_m_e[i - 1, j, k]) - (self.grid_m_t[i + 1, j, k] - self.grid_m_t[i - 1, j, k]),
+                                                            (self.grid_m_e[i, j + 1, k] - self.grid_m_e[i, j - 1, k]) - (self.grid_m_t[i, j + 1, k] - self.grid_m_t[i, j - 1, k]),
+                                                            (self.grid_m_e[i, j, k + 1] - self.grid_m_e[i, j, k - 1]) - (self.grid_m_t[i, j, k + 1] - self.grid_m_t[i, j, k - 1])
+                                                        ])
+                                                        vt, ve = self._resolve_pair_contact(mt, me, vt, ve, g_te, 0.15, 7850.0, 0.0)
+                                                    if mc > 1e-12:
+                                                        g_ec = ti.Vector([
+                                                            (self.grid_m_c[i + 1, j, k] - self.grid_m_c[i - 1, j, k]) - (self.grid_m_e[i + 1, j, k] - self.grid_m_e[i - 1, j, k]),
+                                                            (self.grid_m_c[i, j + 1, k] - self.grid_m_c[i, j - 1, k]) - (self.grid_m_e[i, j + 1, k] - self.grid_m_e[i, j - 1, k]),
+                                                            (self.grid_m_c[i, j, k + 1] - self.grid_m_c[i, j, k - 1]) - (self.grid_m_e[i, j, k + 1] - self.grid_m_e[i, j, k - 1])
+                                                        ])
+                                                        ve, vc = self._resolve_pair_contact(me, mc, ve, vc, g_ec, 0.08, rho_c, psi_lock)
+                                                    if ms > 1e-12:
+                                                        g_es = ti.Vector([
+                                                            (self.grid_m_s[i + 1, j, k] - self.grid_m_s[i - 1, j, k]) - (self.grid_m_e[i + 1, j, k] - self.grid_m_e[i - 1, j, k]),
+                                                            (self.grid_m_s[i, j + 1, k] - self.grid_m_s[i, j - 1, k]) - (self.grid_m_e[i, j + 1, k] - self.grid_m_e[i, j - 1, k]),
+                                                            (self.grid_m_s[i, j, k + 1] - self.grid_m_s[i, j, k - 1]) - (self.grid_m_e[i, j, k + 1] - self.grid_m_e[i, j, k - 1])
+                                                        ])
+                                                        ve, vs = self._resolve_pair_contact(me, ms, ve, vs, g_es, 0.18, 2700.0, 0.0)
 
-                        # V9.1.2 Field 4 (Fractured Debris / Crack Decoupling):
-                        # Free tensile separation across cracks (v_rel_n >= 0), exact compressive momentum transfer!
-                        if mf > 1e-12:
-                            if mt > 1e-12:
-                                g_tf = ti.Vector([
-                                    (self.grid_m_f[i + 1, j, k] - self.grid_m_f[i - 1, j, k]) - (self.grid_m_t[i + 1, j, k] - self.grid_m_t[i - 1, j, k]),
-                                    (self.grid_m_f[i, j + 1, k] - self.grid_m_f[i, j - 1, k]) - (self.grid_m_t[i, j + 1, k] - self.grid_m_t[i, j - 1, k]),
-                                    (self.grid_m_f[i, j, k + 1] - self.grid_m_f[i, j, k - 1]) - (self.grid_m_t[i, j, k + 1] - self.grid_m_t[i, j, k - 1])
-                                ])
-                                vt, vf = self._resolve_pair_contact(mt, mf, vt, vf, g_tf, 0.20, 7850.0, 0.0)
-                            if mc > 1e-12:
-                                g_fc = ti.Vector([
-                                    (self.grid_m_c[i + 1, j, k] - self.grid_m_c[i - 1, j, k]) - (self.grid_m_f[i + 1, j, k] - self.grid_m_f[i - 1, j, k]),
-                                    (self.grid_m_c[i, j + 1, k] - self.grid_m_c[i, j - 1, k]) - (self.grid_m_f[i, j + 1, k] - self.grid_m_f[i, j - 1, k]),
-                                    (self.grid_m_c[i, j, k + 1] - self.grid_m_c[i, j, k - 1]) - (self.grid_m_f[i, j, k + 1] - self.grid_m_f[i, j, k - 1])
-                                ])
-                                vf, vc = self._resolve_pair_contact(mf, mc, vf, vc, g_fc, 0.08, rho_c, 0.0)
-                            if ms > 1e-12:
-                                g_fs = ti.Vector([
-                                    (self.grid_m_s[i + 1, j, k] - self.grid_m_s[i - 1, j, k]) - (self.grid_m_f[i + 1, j, k] - self.grid_m_f[i - 1, j, k]),
-                                    (self.grid_m_s[i, j + 1, k] - self.grid_m_s[i, j - 1, k]) - (self.grid_m_f[i, j + 1, k] - self.grid_m_f[i, j - 1, k]),
-                                    (self.grid_m_s[i, j, k + 1] - self.grid_m_s[i, j, k - 1]) - (self.grid_m_f[i, j, k + 1] - self.grid_m_f[i, j, k - 1])
-                                ])
-                                vf, vs = self._resolve_pair_contact(mf, ms, vf, vs, g_fs, 0.15, 2700.0, 0.0)
-                            if me > 1e-12:
-                                g_fe = ti.Vector([
-                                    (self.grid_m_e[i + 1, j, k] - self.grid_m_e[i - 1, j, k]) - (self.grid_m_f[i + 1, j, k] - self.grid_m_f[i - 1, j, k]),
-                                    (self.grid_m_e[i, j + 1, k] - self.grid_m_e[i, j - 1, k]) - (self.grid_m_f[i, j + 1, k] - self.grid_m_f[i, j - 1, k]),
-                                    (self.grid_m_e[i, j, k + 1] - self.grid_m_e[i, j, k - 1]) - (self.grid_m_f[i, j, k + 1] - self.grid_m_f[i, j, k - 1])
-                                ])
-                                vf, ve = self._resolve_pair_contact(mf, me, vf, ve, g_fe, 0.15, 7850.0, 0.0)
+                                                if mf > 1e-12:
+                                                    if mt > 1e-12:
+                                                        g_tf = ti.Vector([
+                                                            (self.grid_m_f[i + 1, j, k] - self.grid_m_f[i - 1, j, k]) - (self.grid_m_t[i + 1, j, k] - self.grid_m_t[i - 1, j, k]),
+                                                            (self.grid_m_f[i, j + 1, k] - self.grid_m_f[i, j - 1, k]) - (self.grid_m_t[i, j + 1, k] - self.grid_m_t[i, j - 1, k]),
+                                                            (self.grid_m_f[i, j, k + 1] - self.grid_m_f[i, j, k - 1]) - (self.grid_m_t[i, j, k + 1] - self.grid_m_t[i, j, k - 1])
+                                                        ])
+                                                        vt, vf = self._resolve_pair_contact(mt, mf, vt, vf, g_tf, 0.20, 7850.0, 0.0)
+                                                    if mc > 1e-12:
+                                                        g_fc = ti.Vector([
+                                                            (self.grid_m_c[i + 1, j, k] - self.grid_m_c[i - 1, j, k]) - (self.grid_m_f[i + 1, j, k] - self.grid_m_f[i - 1, j, k]),
+                                                            (self.grid_m_c[i, j + 1, k] - self.grid_m_c[i, j - 1, k]) - (self.grid_m_f[i, j + 1, k] - self.grid_m_f[i, j - 1, k]),
+                                                            (self.grid_m_c[i, j, k + 1] - self.grid_m_c[i, j, k - 1]) - (self.grid_m_f[i, j, k + 1] - self.grid_m_f[i, j, k - 1])
+                                                        ])
+                                                        vf, vc = self._resolve_pair_contact(mf, mc, vf, vc, g_fc, 0.08, rho_c, 0.0)
+                                                    if ms > 1e-12:
+                                                        g_fs = ti.Vector([
+                                                            (self.grid_m_s[i + 1, j, k] - self.grid_m_s[i - 1, j, k]) - (self.grid_m_f[i + 1, j, k] - self.grid_m_f[i - 1, j, k]),
+                                                            (self.grid_m_s[i, j + 1, k] - self.grid_m_s[i, j - 1, k]) - (self.grid_m_f[i, j + 1, k] - self.grid_m_f[i, j - 1, k]),
+                                                            (self.grid_m_s[i, j, k + 1] - self.grid_m_s[i, j, k - 1]) - (self.grid_m_f[i, j, k + 1] - self.grid_m_f[i, j, k - 1])
+                                                        ])
+                                                        vf, vs = self._resolve_pair_contact(mf, ms, vf, vs, g_fs, 0.15, 2700.0, 0.0)
+                                                    if me > 1e-12:
+                                                        g_fe = ti.Vector([
+                                                            (self.grid_m_e[i + 1, j, k] - self.grid_m_e[i - 1, j, k]) - (self.grid_m_f[i + 1, j, k] - self.grid_m_f[i - 1, j, k]),
+                                                            (self.grid_m_e[i, j + 1, k] - self.grid_m_e[i, j - 1, k]) - (self.grid_m_f[i, j + 1, k] - self.grid_m_f[i, j - 1, k]),
+                                                            (self.grid_m_e[i, j, k + 1] - self.grid_m_e[i, j, k - 1]) - (self.grid_m_f[i, j, k + 1] - self.grid_m_f[i, j, k - 1])
+                                                        ])
+                                                        vf, ve = self._resolve_pair_contact(mf, me, vf, ve, g_fe, 0.15, 7850.0, 0.0)
 
-                        # V9.9.0 Field 5 (Alternating Multi-Plate Armor t2): free tensile separation, compressive sliding!
-                        if mt2 > 1e-12:
-                            if mt > 1e-12:
-                                g_tt2 = ti.Vector([
-                                    (self.grid_m_t2[i + 1, j, k] - self.grid_m_t2[i - 1, j, k]) - (self.grid_m_t[i + 1, j, k] - self.grid_m_t[i - 1, j, k]),
-                                    (self.grid_m_t2[i, j + 1, k] - self.grid_m_t2[i, j - 1, k]) - (self.grid_m_t[i, j + 1, k] - self.grid_m_t[i, j - 1, k]),
-                                    (self.grid_m_t2[i, j, k + 1] - self.grid_m_t2[i, j, k - 1]) - (self.grid_m_t[i, j, k + 1] - self.grid_m_t[i, j, k - 1])
-                                ])
-                                vt, vt2 = self._resolve_pair_contact(mt, mt2, vt, vt2, g_tt2, 0.22, 7850.0, 0.0)
-                            if ms > 1e-12:
-                                g_t2s = ti.Vector([
-                                    (self.grid_m_s[i + 1, j, k] - self.grid_m_s[i - 1, j, k]) - (self.grid_m_t2[i + 1, j, k] - self.grid_m_t2[i - 1, j, k]),
-                                    (self.grid_m_s[i, j + 1, k] - self.grid_m_s[i, j - 1, k]) - (self.grid_m_t2[i, j + 1, k] - self.grid_m_t2[i, j - 1, k]),
-                                    (self.grid_m_s[i, j, k + 1] - self.grid_m_s[i, j, k - 1]) - (self.grid_m_t2[i, j, k + 1] - self.grid_m_t2[i, j, k - 1])
-                                ])
-                                vt2, vs = self._resolve_pair_contact(mt2, ms, vt2, vs, g_t2s, mu_t2s, 2700.0, psi_lock2)
-                            if mc > 1e-12:
-                                g_t2c = ti.Vector([
-                                    (self.grid_m_c[i + 1, j, k] - self.grid_m_c[i - 1, j, k]) - (self.grid_m_t2[i + 1, j, k] - self.grid_m_t2[i - 1, j, k]),
-                                    (self.grid_m_c[i, j + 1, k] - self.grid_m_c[i, j - 1, k]) - (self.grid_m_t2[i, j + 1, k] - self.grid_m_t2[i, j - 1, k]),
-                                    (self.grid_m_c[i, j, k + 1] - self.grid_m_c[i, j, k - 1]) - (self.grid_m_t2[i, j, k + 1] - self.grid_m_t2[i, j, k - 1])
-                                ])
-                                vt2, vc = self._resolve_pair_contact(mt2, mc, vt2, vc, g_t2c, mu_t2c, rho_c, psi_lock2)
-                            if ms > 1e-12 and mc > 1e-12:
-                                g_t2s2 = ti.Vector([
-                                    (self.grid_m_s[i + 1, j, k] - self.grid_m_s[i - 1, j, k]) - (self.grid_m_t2[i + 1, j, k] - self.grid_m_t2[i - 1, j, k]),
-                                    (self.grid_m_s[i, j + 1, k] - self.grid_m_s[i, j - 1, k]) - (self.grid_m_t2[i, j + 1, k] - self.grid_m_t2[i, j - 1, k]),
-                                    (self.grid_m_s[i, j, k + 1] - self.grid_m_s[i, j, k - 1]) - (self.grid_m_t2[i, j, k + 1] - self.grid_m_t2[i, j, k - 1])
-                                ])
-                                vt2, vs = self._resolve_pair_contact(mt2, ms, vt2, vs, g_t2s2, mu_t2s, 2700.0, psi_lock2)
-                            if me > 1e-12:
-                                g_t2e = ti.Vector([
-                                    (self.grid_m_e[i + 1, j, k] - self.grid_m_e[i - 1, j, k]) - (self.grid_m_t2[i + 1, j, k] - self.grid_m_t2[i - 1, j, k]),
-                                    (self.grid_m_e[i, j + 1, k] - self.grid_m_e[i, j - 1, k]) - (self.grid_m_t2[i, j + 1, k] - self.grid_m_t2[i, j - 1, k]),
-                                    (self.grid_m_e[i, j, k + 1] - self.grid_m_e[i, j, k - 1]) - (self.grid_m_t2[i, j, k + 1] - self.grid_m_t2[i, j, k - 1])
-                                ])
-                                vt2, ve = self._resolve_pair_contact(mt2, me, vt2, ve, g_t2e, 0.15, 7850.0, 0.0)
-                            if mf > 1e-12:
-                                g_t2f = ti.Vector([
-                                    (self.grid_m_f[i + 1, j, k] - self.grid_m_f[i - 1, j, k]) - (self.grid_m_t2[i + 1, j, k] - self.grid_m_t2[i - 1, j, k]),
-                                    (self.grid_m_f[i, j + 1, k] - self.grid_m_f[i, j - 1, k]) - (self.grid_m_t2[i, j + 1, k] - self.grid_m_t2[i, j - 1, k]),
-                                    (self.grid_m_f[i, j, k + 1] - self.grid_m_f[i, j, k - 1]) - (self.grid_m_t2[i, j, k + 1] - self.grid_m_t2[i, j, k - 1])
-                                ])
-                                vt2, vf = self._resolve_pair_contact(mt2, mf, vt2, vf, g_t2f, 0.20, 7850.0, 0.0)
+                                                if mt2 > 1e-12:
+                                                    if mt > 1e-12:
+                                                        g_tt2 = ti.Vector([
+                                                            (self.grid_m_t2[i + 1, j, k] - self.grid_m_t2[i - 1, j, k]) - (self.grid_m_t[i + 1, j, k] - self.grid_m_t[i - 1, j, k]),
+                                                            (self.grid_m_t2[i, j + 1, k] - self.grid_m_t2[i, j - 1, k]) - (self.grid_m_t[i, j + 1, k] - self.grid_m_t[i, j - 1, k]),
+                                                            (self.grid_m_t2[i, j, k + 1] - self.grid_m_t2[i, j, k - 1]) - (self.grid_m_t[i, j, k + 1] - self.grid_m_t[i, j, k - 1])
+                                                        ])
+                                                        vt, vt2 = self._resolve_pair_contact(mt, mt2, vt, vt2, g_tt2, 0.22, 7850.0, 0.0)
+                                                    if ms > 1e-12:
+                                                        g_t2s = ti.Vector([
+                                                            (self.grid_m_s[i + 1, j, k] - self.grid_m_s[i - 1, j, k]) - (self.grid_m_t2[i + 1, j, k] - self.grid_m_t2[i - 1, j, k]),
+                                                            (self.grid_m_s[i, j + 1, k] - self.grid_m_s[i, j - 1, k]) - (self.grid_m_t2[i, j + 1, k] - self.grid_m_t2[i, j - 1, k]),
+                                                            (self.grid_m_s[i, j, k + 1] - self.grid_m_s[i, j, k - 1]) - (self.grid_m_t2[i, j, k + 1] - self.grid_m_t2[i, j, k - 1])
+                                                        ])
+                                                        vt2, vs = self._resolve_pair_contact(mt2, ms, vt2, vs, g_t2s, mu_t2s, 2700.0, psi_lock2)
+                                                    if mc > 1e-12:
+                                                        g_t2c = ti.Vector([
+                                                            (self.grid_m_c[i + 1, j, k] - self.grid_m_c[i - 1, j, k]) - (self.grid_m_t2[i + 1, j, k] - self.grid_m_t2[i - 1, j, k]),
+                                                            (self.grid_m_c[i, j + 1, k] - self.grid_m_c[i, j - 1, k]) - (self.grid_m_t2[i, j + 1, k] - self.grid_m_t2[i, j - 1, k]),
+                                                            (self.grid_m_c[i, j, k + 1] - self.grid_m_c[i, j, k - 1]) - (self.grid_m_t2[i, j, k + 1] - self.grid_m_t2[i, j, k - 1])
+                                                        ])
+                                                        vt2, vc = self._resolve_pair_contact(mt2, mc, vt2, vc, g_t2c, mu_t2c, rho_c, psi_lock2)
+                                                    if ms > 1e-12 and mc > 1e-12:
+                                                        g_t2s2 = ti.Vector([
+                                                            (self.grid_m_s[i + 1, j, k] - self.grid_m_s[i - 1, j, k]) - (self.grid_m_t2[i + 1, j, k] - self.grid_m_t2[i - 1, j, k]),
+                                                            (self.grid_m_s[i, j + 1, k] - self.grid_m_s[i, j - 1, k]) - (self.grid_m_t2[i, j + 1, k] - self.grid_m_t2[i, j - 1, k]),
+                                                            (self.grid_m_s[i, j, k + 1] - self.grid_m_s[i, j, k - 1]) - (self.grid_m_t2[i, j, k + 1] - self.grid_m_t2[i, j, k - 1])
+                                                        ])
+                                                        vt2, vs = self._resolve_pair_contact(mt2, ms, vt2, vs, g_t2s2, mu_t2s, 2700.0, psi_lock2)
+                                                    if me > 1e-12:
+                                                        g_t2e = ti.Vector([
+                                                            (self.grid_m_e[i + 1, j, k] - self.grid_m_e[i - 1, j, k]) - (self.grid_m_t2[i + 1, j, k] - self.grid_m_t2[i - 1, j, k]),
+                                                            (self.grid_m_e[i, j + 1, k] - self.grid_m_e[i, j - 1, k]) - (self.grid_m_t2[i, j + 1, k] - self.grid_m_t2[i, j - 1, k]),
+                                                            (self.grid_m_e[i, j, k + 1] - self.grid_m_e[i, j, k - 1]) - (self.grid_m_t2[i, j, k + 1] - self.grid_m_t2[i, j, k - 1])
+                                                        ])
+                                                        vt2, ve = self._resolve_pair_contact(mt2, me, vt2, ve, g_t2e, 0.15, 7850.0, 0.0)
+                                                    if mf > 1e-12:
+                                                        g_t2f = ti.Vector([
+                                                            (self.grid_m_f[i + 1, j, k] - self.grid_m_f[i - 1, j, k]) - (self.grid_m_t2[i + 1, j, k] - self.grid_m_t2[i - 1, j, k]),
+                                                            (self.grid_m_f[i, j + 1, k] - self.grid_m_f[i, j - 1, k]) - (self.grid_m_t2[i, j + 1, k] - self.grid_m_t2[i, j - 1, k]),
+                                                            (self.grid_m_f[i, j, k + 1] - self.grid_m_f[i, j, k - 1]) - (self.grid_m_t2[i, j, k + 1] - self.grid_m_t2[i, j, k - 1])
+                                                        ])
+                                                        vt2, vf = self._resolve_pair_contact(mt2, mf, vt2, vf, g_t2f, 0.20, 7850.0, 0.0)
 
-                    self.grid_v_t[i, j, k, 0] = vt[0]
-                    self.grid_v_t[i, j, k, 1] = vt[1]
-                    self.grid_v_t[i, j, k, 2] = vt[2]
-                    if use_t2 != 0:
-                        self.grid_v_t2[i, j, k, 0] = vt2[0]
-                        self.grid_v_t2[i, j, k, 1] = vt2[1]
-                        self.grid_v_t2[i, j, k, 2] = vt2[2]
-                    self.grid_v_c[i, j, k, 0] = vc[0]
-                    self.grid_v_c[i, j, k, 1] = vc[1]
-                    self.grid_v_c[i, j, k, 2] = vc[2]
-                    if use_cap != 0:
-                        self.grid_v_s[i, j, k, 0] = vs[0]
-                        self.grid_v_s[i, j, k, 1] = vs[1]
-                        self.grid_v_s[i, j, k, 2] = vs[2]
-                    if use_era != 0:
-                        self.grid_v_e[i, j, k, 0] = ve[0]
-                        self.grid_v_e[i, j, k, 1] = ve[1]
-                        self.grid_v_e[i, j, k, 2] = ve[2]
-                    self.grid_v_f[i, j, k, 0] = vf[0]
-                    self.grid_v_f[i, j, k, 1] = vf[1]
-                    self.grid_v_f[i, j, k, 2] = vf[2]
+                                            self.grid_v_t[i, j, k, 0] = vt[0]
+                                            self.grid_v_t[i, j, k, 1] = vt[1]
+                                            self.grid_v_t[i, j, k, 2] = vt[2]
+                                            if use_t2 != 0:
+                                                self.grid_v_t2[i, j, k, 0] = vt2[0]
+                                                self.grid_v_t2[i, j, k, 1] = vt2[1]
+                                                self.grid_v_t2[i, j, k, 2] = vt2[2]
+                                            self.grid_v_c[i, j, k, 0] = vc[0]
+                                            self.grid_v_c[i, j, k, 1] = vc[1]
+                                            self.grid_v_c[i, j, k, 2] = vc[2]
+                                            if use_cap != 0:
+                                                self.grid_v_s[i, j, k, 0] = vs[0]
+                                                self.grid_v_s[i, j, k, 1] = vs[1]
+                                                self.grid_v_s[i, j, k, 2] = vs[2]
+                                            if use_era != 0:
+                                                self.grid_v_e[i, j, k, 0] = ve[0]
+                                                self.grid_v_e[i, j, k, 1] = ve[1]
+                                                self.grid_v_e[i, j, k, 2] = ve[2]
+                                            self.grid_v_f[i, j, k, 0] = vf[0]
+                                            self.grid_v_f[i, j, k, 1] = vf[1]
+                                            self.grid_v_f[i, j, k, 2] = vf[2]
 
         @ti.kernel
         def compute_telemetry(self):
@@ -2245,21 +2323,47 @@ if TAICHI_CUDA_AVAILABLE:
         @ti.kernel
         def handle_explosives(self, dt: ti.f32):
             h2 = (2.35 * self.dx) ** 2
-            # 0. Inertial Setback Detection on each projectile's main hardened steel body
-            # V9.2.5 Authentic APHE Fuze Sensitivity: requires >= 4% of the hardened steel body
-            # to experience >= 2.2 GPa shock or plastic yield (over-penetrates thin 5-10 mm skirts without arming!).
+            # 0. V9.11 Authentic Mechanical Inertia Setback Striker Integrator (APHE/APHECBC base fuzes)
             for k in range(32):
+                self.proj_vax_sum[k] = 0.0
+                self.proj_mass_sum[k] = 0.0
                 self.proj_impacted[k] = 0
                 self.proj_body_cnt[k] = 0
             for i in range(self.proj_start, self.n_particles):
                 if self.mass[i] > 0.0 and self.mat_id[i] == MAT_PROJECTILE_STEEL:
                     fm = self.fuze_mode[i]
-                    if fm != SACRIFICIAL_JACKET and fm != THIN_WINDSCREEN:
+                    if fm != SACRIFICIAL_JACKET and fm != THIN_WINDSCREEN and self.damage[i] < 0.85:
                         pid_i = self.is_proj[i]
                         if 0 < pid_i < 32:
-                            ti.atomic_add(self.proj_body_cnt[pid_i], 1)
-                            if self.pressure[i] > 1.4e9 or self.ep_pl[i] > 0.10:
-                                ti.atomic_add(self.proj_impacted[pid_i], 1)
+                            ax = self.proj_axes[pid_i, 0]
+                            ay = self.proj_axes[pid_i, 1]
+                            az = self.proj_axes[pid_i, 2]
+                            v_ax_i = self.vel[i, 0] * ax + self.vel[i, 1] * ay + self.vel[i, 2] * az
+                            ti.atomic_add(self.proj_vax_sum[pid_i], self.mass[i] * v_ax_i)
+                            ti.atomic_add(self.proj_mass_sum[pid_i], self.mass[i])
+
+            for k in range(1, 32):
+                m_tot = self.proj_mass_sum[k]
+                if m_tot > 1e-9:
+                    v_curr = self.proj_vax_sum[k] / m_tot
+                    v_prev = self.proj_fuze_cfg[k, 2]
+                    if v_prev < -1.0e8:
+                        self.proj_fuze_cfg[k, 2] = v_curr
+                        self.proj_fuze_cfg[k, 3] = 0.0
+                        self.proj_fuze_cfg[k, 4] = 0.0
+                    else:
+                        a_raw = ti.max(0.0, (v_prev - v_curr) / ti.max(1e-9, dt))
+                        alpha = ti.min(1.0, dt / 5.0e-6)
+                        a_ema = (1.0 - alpha) * self.proj_fuze_cfg[k, 3] + alpha * a_raw
+                        self.proj_fuze_cfg[k, 2] = v_curr
+                        self.proj_fuze_cfg[k, 3] = a_ema
+                        a_pre = self.proj_fuze_cfg[k, 0]
+                        accum = self.proj_fuze_cfg[k, 4]
+                        if a_ema > a_pre:
+                            accum = accum + (a_ema - a_pre) * dt
+                        elif a_ema < 0.5 * a_pre:
+                            accum = ti.max(0.0, accum - 2.0e5 * dt)
+                        self.proj_fuze_cfg[k, 4] = accum
 
             # 1. Multi-Mode Fuze Trigger Phase
             for i in range(self.proj_start, self.n_particles):
@@ -2282,12 +2386,12 @@ if TAICHI_CUDA_AVAILABLE:
                     elif fmode == 2:  # FUZE_CRUSH
                         if eps > 0.25 or dmg > 0.35:
                             triggered = 1
-                    elif fmode == 3:  # FUZE_TIME_DELAY
-                        body_hit = 0
+                    elif fmode == 3:  # FUZE_TIME_DELAY: Authentic mechanical inertia setback striker
+                        setback_armed = 0
                         if 0 < pid_i < 32:
-                            if self.proj_body_cnt[pid_i] > 0 and self.proj_impacted[pid_i] * 65 >= self.proj_body_cnt[pid_i]:
-                                body_hit = 1
-                        if body_hit == 1 or dmg > 0.18 or eps > 0.08:
+                            if self.proj_fuze_cfg[pid_i, 4] >= self.proj_fuze_cfg[pid_i, 1]:
+                                setback_armed = 1
+                        if setback_armed == 1 or dmg > 0.45 or eps > 0.25:
                             triggered = 1
 
                     if triggered == 1:
@@ -3185,6 +3289,60 @@ class MPMSolver3D:
         self.time = 0.0
         self.he_smoke_mode = False
         self.microstructure_mode = False
+        # V9.11 Mechanical inertia setback striker cfg/state per projectile ID (1..31)
+        # [0]=a_preload [m/s^2], [1]=dv_arm [m/s], [2]=v_ax_prev, [3]=a_ema, [4]=setback_accum, [5]=fuze_sens_mm
+        self.proj_fuze_cfg = np.zeros((32, 6), dtype=np.float32)
+        self.proj_fuze_cfg[:, 0] = 6.5e5
+        self.proj_fuze_cfg[:, 1] = 18.0
+        self.proj_fuze_cfg[:, 2] = -1.0e9
+        self.proj_fuze_cfg[:, 5] = 14.0
+
+    def set_proj_fuze_sensitivity(self, proj_id: int, sensitivity_mm: float = 14.0, length_m: float = 0.31):
+        """Configures authentic APHE base-fuze setback preload & impulse threshold from RHA equivalent [mm]."""
+        pid = int(proj_id)
+        if not (1 <= pid < 32):
+            return (0.0, 0.0)
+        if sensitivity_mm <= 0.0:
+            a_preload = 1.0e4
+            dv_arm = 1.0
+            sens = 0.0
+        else:
+            scale_L = float(np.clip(0.31 / max(0.08, float(length_m)), 0.5, 3.0))
+            sens = float(max(1.0, sensitivity_mm))
+            a_preload = float(np.clip(6.5e5 * scale_L * ((sens / 14.0) ** 0.35), 3.5e5, 2.5e6))
+            dv_arm = float(np.clip(18.0 * scale_L * (sens / 14.0), 6.0, 80.0))
+        self.proj_fuze_cfg[pid, 0] = a_preload
+        self.proj_fuze_cfg[pid, 1] = dv_arm
+        self.proj_fuze_cfg[pid, 2] = -1.0e9
+        self.proj_fuze_cfg[pid, 3] = 0.0
+        self.proj_fuze_cfg[pid, 4] = 0.0
+        self.proj_fuze_cfg[pid, 5] = sens
+        if self.gpu_core is not None:
+            self.gpu_core.proj_fuze_cfg.from_numpy(self.proj_fuze_cfg)
+        return (a_preload, dv_arm)
+
+    def get_max_material_wave_speed(self) -> float:
+        """Returns the true maximum longitudinal P-wave speed c_L = sqrt(C0^2 + 4G/(3*rho0)) among active materials."""
+        if hasattr(self, "mat_id") and self.mat_id is not None and len(self.mat_id) > 0:
+            active = self.mass > 0.0 if (hasattr(self, "mass") and self.mass is not None and len(self.mass) == len(self.mat_id)) else np.ones(len(self.mat_id), dtype=bool)
+            mids = np.unique(self.mat_id[active]) if np.any(active) else np.unique(self.mat_id)
+        elif self.h_mat_id:
+            mids = np.unique(np.concatenate(self.h_mat_id))
+        else:
+            return 8500.0
+        mp = self.mat_params if (hasattr(self, "mat_params") and self.mat_params is not None) else MAT_PARAMS
+        me = self.mat_eos if (hasattr(self, "mat_eos") and self.mat_eos is not None) else MAT_EOS_PARAMS
+        c_max = 2200.0
+        for m in mids:
+            mid = int(m)
+            if 0 <= mid < len(mp) and 0 <= mid < len(me):
+                c0 = float(me[mid, 0])
+                rho0 = max(100.0, float(mp[mid, 8]))
+                g_mod = max(0.0, float(mp[mid, 9]))
+                c_l = math.sqrt(c0 * c0 + (4.0 / 3.0) * g_mod / rho0)
+                if c_l > c_max:
+                    c_max = c_l
+        return c_max
 
     def add_particles(self, pos, vel, mass, mat_ids, is_fixed=None, fuze_modes=None, fuze_delays=None, is_proj=None, he_yield_scales=None, C_init=None):
         """Appends a new cluster of particles (plate or projectile) to the solver host buffers."""
@@ -3481,6 +3639,7 @@ class MPMSolver3D:
             self.gpu_core.mat_pyro.from_numpy(self.mat_pyro)
             self.gpu_core.jwl_params.from_numpy(self.jwl_params)
             self.gpu_core.proj_axes.from_numpy(self.proj_axes)
+            self.gpu_core.proj_fuze_cfg.from_numpy(self.proj_fuze_cfg)
             print(f"[MPM 3D] Allocated GPU VRAM buffers for {self.num_particles:,} particles ({len(self.mat_params)} materials).")
         else:
             # Preallocate host background grid buffers for CPU path (3-Field Bardenhagen contact)
@@ -3559,7 +3718,8 @@ class MPMSolver3D:
                 self.pos, self.vel, self.mass, self.pressure, self.damage, self.temp, self.ep_pl,
                 self.mat_id, self.is_proj, self.fuze_mode, self.fuze_delay,
                 self.is_triggered, self.detonation_timer, self.is_detonated,
-                dt_f, self.dx, self.jwl_params, self.proj_axes, self.proj_start, self.he_yield
+                dt_f, self.dx, self.jwl_params, self.proj_axes, self.proj_start, self.he_yield,
+                self.proj_fuze_cfg
             )
             g2p_and_constitutive_kernel_cpu(
                 self.pos, self.vel, self.C, self.stress, self.pressure, self.damage, self.temp,
@@ -3691,6 +3851,7 @@ class MPMSolver3D:
                 self.volume = self.gpu_core.volume.to_numpy()
                 self.is_triggered = self.gpu_core.is_triggered.to_numpy()
                 self.detonation_timer = self.gpu_core.detonation_timer.to_numpy()
+                self.proj_fuze_cfg = self.gpu_core.proj_fuze_cfg.to_numpy()
 
     def save_checkpoint(self, path, frame_idx=0, spacing=0.008):
         """Saves a complete solver checkpoint (.npz) so simulation can be resumed seamlessly."""
@@ -3718,6 +3879,7 @@ class MPMSolver3D:
             is_triggered=self.is_triggered,
             detonation_timer=self.detonation_timer,
             is_detonated=self.is_detonated,
+            proj_fuze_cfg=self.proj_fuze_cfg,
             meta=np.array([float(frame_idx), float(self.time), float(spacing), float(self.dx)], dtype=np.float64)
         )
 
@@ -3754,6 +3916,8 @@ class MPMSolver3D:
                 self.is_triggered = ckpt["is_triggered"].astype(np.int32)
                 self.detonation_timer = ckpt["detonation_timer"].astype(np.float32)
                 self.is_detonated = ckpt["is_detonated"].astype(np.int32)
+                if "proj_fuze_cfg" in ckpt:
+                    self.proj_fuze_cfg = ckpt["proj_fuze_cfg"].astype(np.float32)
                 self.num_particles = len(self.pos)
                 self.he_yield = ckpt["he_yield"].astype(np.float32) if "he_yield" in ckpt else np.ones(self.num_particles, dtype=np.float32)
                 self.time = float(meta[1])

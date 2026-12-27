@@ -7,6 +7,7 @@
     "speed": 792.0,
     "calibre": 85.0,
     "fuze_delay": 0.00022,
+    "fuze_sensitivity_mm": 19.0,
     "he_filler_g": 164.0,
     "he_type": "TNT",
     "description": "Soviet T-34-85 blunt-nosed APHEBC shell with massive authentic 164g TNT filler (high post-pen fragmentation)"
