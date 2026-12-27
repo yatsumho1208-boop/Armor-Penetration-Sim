@@ -47,7 +47,7 @@ from material_models_3d import (
 from version import APP_VERSION
 
 __version__ = APP_VERSION
-__module_version__ = "9.7.0"
+__module_version__ = "9.9.0"
 
 
 # Probe NVIDIA GPU hardware name via nvidia-smi
@@ -1677,19 +1677,20 @@ if TAICHI_CUDA_AVAILABLE:
             self.ox_fuel = ti.field(dtype=ti.f32, shape=self.n_particles)
             self.he_yield = ti.field(dtype=ti.f32, shape=self.n_particles)
 
-            # Eulerian 3D background grid in GPU VRAM (3-Field Bardenhagen: Target t, Core c, Sacrificial s)
-            self.grid_m = ti.field(dtype=ti.f32, shape=(self.nx, self.ny, self.nz))
-            self.grid_v = ti.field(dtype=ti.f32, shape=(self.nx, self.ny, self.nz, 3))
+            # Eulerian 3D background grid in GPU VRAM (6-Field Bardenhagen: Target t, Core c, Sacrificial s, ERA e, Fractured f, Alt Target t2)
             self.grid_m_t = ti.field(dtype=ti.f32, shape=(self.nx, self.ny, self.nz))
+            self.grid_m_t2 = ti.field(dtype=ti.f32, shape=(self.nx, self.ny, self.nz)) # V9.9.0 Field 5: Alternating multi-plate contact
             self.grid_m_c = ti.field(dtype=ti.f32, shape=(self.nx, self.ny, self.nz))
             self.grid_m_s = ti.field(dtype=ti.f32, shape=(self.nx, self.ny, self.nz))
             self.grid_m_e = ti.field(dtype=ti.f32, shape=(self.nx, self.ny, self.nz))  # V8.24 Field 3: ERA / Reactive Flyer
             self.grid_m_f = ti.field(dtype=ti.f32, shape=(self.nx, self.ny, self.nz))  # V9.1.2 Field 4: Fractured Debris / Crack Decoupling
             self.grid_psi_t = ti.field(dtype=ti.f32, shape=(self.nx, self.ny, self.nz))
+            self.grid_psi_t2 = ti.field(dtype=ti.f32, shape=(self.nx, self.ny, self.nz))
             self.grid_rho_c = ti.field(dtype=ti.f32, shape=(self.nx, self.ny, self.nz))
             self.grid_era_det = ti.field(dtype=ti.i32, shape=(self.nx, self.ny, self.nz))
             self.grid_T = ti.field(dtype=ti.f32, shape=(self.nx, self.ny, self.nz))
             self.grid_v_t = ti.field(dtype=ti.f32, shape=(self.nx, self.ny, self.nz, 3))
+            self.grid_v_t2 = ti.field(dtype=ti.f32, shape=(self.nx, self.ny, self.nz, 3))
             self.grid_v_c = ti.field(dtype=ti.f32, shape=(self.nx, self.ny, self.nz, 3))
             self.grid_v_s = ti.field(dtype=ti.f32, shape=(self.nx, self.ny, self.nz, 3))
             self.grid_v_e = ti.field(dtype=ti.f32, shape=(self.nx, self.ny, self.nz, 3))  # V8.24 Field 3 velocity
@@ -1715,7 +1716,7 @@ if TAICHI_CUDA_AVAILABLE:
             self.proj_body_cnt = ti.field(dtype=ti.i32, shape=(32,))
 
         @ti.kernel
-        def reset_grid(self, use_era: ti.i32, use_cap: ti.i32):
+        def reset_grid(self, use_era: ti.i32, use_cap: ti.i32, use_t2: ti.i32):
             # V9.2.0 Active-Block Sparse Clear + Dynamic Unused-Field Skip
             for bi, bj, bk in self.block_active:
                 if self.block_active[bi, bj, bk] == 1:
@@ -1732,16 +1733,12 @@ if TAICHI_CUDA_AVAILABLE:
                                     for dk in range(4):
                                         k = k0 + dk
                                         if k < self.nz:
-                                            self.grid_m[i, j, k] = 0.0
                                             self.grid_m_t[i, j, k] = 0.0
                                             self.grid_m_c[i, j, k] = 0.0
                                             self.grid_m_f[i, j, k] = 0.0
                                             self.grid_psi_t[i, j, k] = 0.0
                                             self.grid_rho_c[i, j, k] = 0.0
                                             self.grid_T[i, j, k] = 0.0
-                                            self.grid_v[i, j, k, 0] = 0.0
-                                            self.grid_v[i, j, k, 1] = 0.0
-                                            self.grid_v[i, j, k, 2] = 0.0
                                             self.grid_v_t[i, j, k, 0] = 0.0
                                             self.grid_v_t[i, j, k, 1] = 0.0
                                             self.grid_v_t[i, j, k, 2] = 0.0
@@ -1751,6 +1748,12 @@ if TAICHI_CUDA_AVAILABLE:
                                             self.grid_v_f[i, j, k, 0] = 0.0
                                             self.grid_v_f[i, j, k, 1] = 0.0
                                             self.grid_v_f[i, j, k, 2] = 0.0
+                                            if use_t2 != 0:
+                                                self.grid_m_t2[i, j, k] = 0.0
+                                                self.grid_psi_t2[i, j, k] = 0.0
+                                                self.grid_v_t2[i, j, k, 0] = 0.0
+                                                self.grid_v_t2[i, j, k, 1] = 0.0
+                                                self.grid_v_t2[i, j, k, 2] = 0.0
                                             if use_cap != 0:
                                                 self.grid_m_s[i, j, k] = 0.0
                                                 self.grid_v_s[i, j, k, 0] = 0.0
@@ -1780,12 +1783,12 @@ if TAICHI_CUDA_AVAILABLE:
                     is_p = self.is_proj[p]
                     f_m = self.fuze_mode[p]
                     m_grid_mul = 1.0
-                    # V9.1.2 5-Field Contact: 0=Intact Armor, 1=Core/Jet, 2=Sacrificial Cap & Detonated Non-HESH Gas, 3=ERA Flyer, 4=Fractured Armor Debris
+                    # V9.9.0 6-Field Contact: 0=Armor(even), 1=Core/Jet, 2=Cap/DetGas, 3=ERA Flyer, 4=Fractured Debris, 5=Armor(odd)
                     mid_p = self.mat_id[p]
                     is_frac_f = (is_p == 0 and (f_m & 256) == 0 and mid_p != MAT_EXPLOSIVE and mid_p != MAT_WATER and self.damage[p] >= 0.92)
                     is_det_gas_s = (is_p > 0 and mid_p == MAT_EXPLOSIVE and self.is_detonated[p] == 1 and f_m != HESH_PLASTIC_HE)
-                    field_id = (4 if is_frac_f else (3 if (f_m & 256) != 0 else 0)) if is_p == 0 else (2 if (f_m == 7 or f_m == 8 or is_det_gas_s) else 1)
-                    psi_p = ti.min(1.0, self.damage[p] + 0.8 * self.ep_pl[p]) if (field_id == 0 or field_id == 3) else 0.0
+                    field_id = (4 if is_frac_f else (3 if (f_m & 256) != 0 else (5 if (f_m & 512) != 0 else 0))) if is_p == 0 else (2 if (f_m == 7 or f_m == 8 or is_det_gas_s) else 1)
+                    psi_p = ti.min(1.0, self.damage[p] + 0.8 * self.ep_pl[p]) if (field_id == 0 or field_id == 3 or field_id == 5) else 0.0
                     rho_c_p = (m_p / ti.max(1e-12, vol_p)) if field_id == 1 else 0.0
                     # Per-plate bitmask (low 8 bits = plate_id) so detonation wave stays isolated inside struck ERA brick!
                     era_det_bit = (1 << (ti.max(0, (f_m & 255) - 1) & 30)) if (is_p == 0 and self.mat_id[p] == MAT_EXPLOSIVE and self.is_detonated[p] == 1) else 0
@@ -1872,12 +1875,8 @@ if TAICHI_CUDA_AVAILABLE:
                                             mom_y = w_tot * (m_p * v_y + aff_y)
                                             mom_z = w_tot * (m_p * v_z + aff_z)
 
-                                            ti.atomic_add(self.grid_m[gx, gy, gz], inc_m_grid)
                                             ti.atomic_add(self.grid_T[gx, gy, gz], inc_m_grid * self.temp[p])
                                             self.block_active[gx >> 2, gy >> 2, gz >> 2] = 1
-                                            ti.atomic_add(self.grid_v[gx, gy, gz, 0], mom_x)
-                                            ti.atomic_add(self.grid_v[gx, gy, gz, 1], mom_y)
-                                            ti.atomic_add(self.grid_v[gx, gy, gz, 2], mom_z)
 
                                             if field_id == 0:
                                                 ti.atomic_add(self.grid_m_t[gx, gy, gz], inc_m_grid)
@@ -1887,6 +1886,14 @@ if TAICHI_CUDA_AVAILABLE:
                                                 ti.atomic_add(self.grid_v_t[gx, gy, gz, 0], mom_x)
                                                 ti.atomic_add(self.grid_v_t[gx, gy, gz, 1], mom_y)
                                                 ti.atomic_add(self.grid_v_t[gx, gy, gz, 2], mom_z)
+                                            elif field_id == 5:
+                                                ti.atomic_add(self.grid_m_t2[gx, gy, gz], inc_m_grid)
+                                                ti.atomic_add(self.grid_psi_t2[gx, gy, gz], inc_m * psi_p)
+                                                if era_det_bit != 0:
+                                                    ti.atomic_or(self.grid_era_det[gx, gy, gz], era_det_bit)
+                                                ti.atomic_add(self.grid_v_t2[gx, gy, gz, 0], mom_x)
+                                                ti.atomic_add(self.grid_v_t2[gx, gy, gz, 1], mom_y)
+                                                ti.atomic_add(self.grid_v_t2[gx, gy, gz, 2], mom_z)
                                             elif field_id == 1:
                                                 ti.atomic_add(self.grid_m_c[gx, gy, gz], inc_m)
                                                 ti.atomic_add(self.grid_rho_c[gx, gy, gz], inc_m * rho_c_p)
@@ -1960,38 +1967,33 @@ if TAICHI_CUDA_AVAILABLE:
             return vA_out, vB_out
 
         @ti.kernel
-        def grid_op(self, use_era: ti.i32, use_cap: ti.i32):
+        def grid_op(self, use_era: ti.i32, use_cap: ti.i32, use_t2: ti.i32):
             mu_cs = 0.015
-            # V9.2.0 Active-Block Sparse Grid Op + Dynamic Unused-Field Skip
-            for i, j, k in self.grid_m:
+            # V9.9.0 Active-Block Sparse 6-Field Grid Op + Dynamic Unused-Field Skip (no redundant grid_m/grid_v!)
+            for i, j, k in self.grid_m_t:
                 if self.block_active[i >> 2, j >> 2, k >> 2] == 0:
                     continue
-                m_node = self.grid_m[i, j, k]
+                mt = self.grid_m_t[i, j, k]
+                mt2 = self.grid_m_t2[i, j, k] if use_t2 != 0 else 0.0
+                mc = self.grid_m_c[i, j, k]
+                ms = self.grid_m_s[i, j, k] if use_cap != 0 else 0.0
+                me = self.grid_m_e[i, j, k] if use_era != 0 else 0.0
+                mf = self.grid_m_f[i, j, k]
+                m_node = mt + mt2 + mc + ms + me + mf
                 if m_node > 1e-12:
                     self.grid_T[i, j, k] = self.grid_T[i, j, k] / m_node
-                    mt = self.grid_m_t[i, j, k]
-                    mc = self.grid_m_c[i, j, k]
-                    ms = self.grid_m_s[i, j, k] if use_cap != 0 else 0.0
-                    me = self.grid_m_e[i, j, k] if use_era != 0 else 0.0
-                    mf = self.grid_m_f[i, j, k]
 
                     psi_t = ti.min(1.0, self.grid_psi_t[i, j, k] / mt) if mt > 1e-12 else 0.0
+                    psi_t2 = ti.min(1.0, self.grid_psi_t2[i, j, k] / mt2) if mt2 > 1e-12 else 0.0
                     rho_c = (self.grid_rho_c[i, j, k] / mc) if mc > 1e-12 else 7850.0
                     psi_lock = psi_t * psi_t
+                    psi_lock2 = psi_t2 * psi_t2
                     mu_ts = 0.28 + 1.5 * psi_lock
                     mu_tc = 0.05 * (1.0 - 0.6 * psi_t)
+                    mu_t2s = 0.28 + 1.5 * psi_lock2
+                    mu_t2c = 0.05 * (1.0 - 0.6 * psi_t2)
 
-                    inv_m = 1.0 / m_node
-                    v_cm = ti.Vector([
-                        self.grid_v[i, j, k, 0] * inv_m,
-                        self.grid_v[i, j, k, 1] * inv_m,
-                        self.grid_v[i, j, k, 2] * inv_m
-                    ])
-                    self.grid_v[i, j, k, 0] = v_cm[0]
-                    self.grid_v[i, j, k, 1] = v_cm[1]
-                    self.grid_v[i, j, k, 2] = v_cm[2]
-
-                    vt = v_cm
+                    vt = ti.Vector([0.0, 0.0, 0.0])
                     if mt > 1e-12:
                         inv_mt = 1.0 / mt
                         vt = ti.Vector([
@@ -2000,7 +2002,16 @@ if TAICHI_CUDA_AVAILABLE:
                             self.grid_v_t[i, j, k, 2] * inv_mt
                         ])
 
-                    vc = v_cm
+                    vt2 = ti.Vector([0.0, 0.0, 0.0])
+                    if mt2 > 1e-12:
+                        inv_mt2 = 1.0 / mt2
+                        vt2 = ti.Vector([
+                            self.grid_v_t2[i, j, k, 0] * inv_mt2,
+                            self.grid_v_t2[i, j, k, 1] * inv_mt2,
+                            self.grid_v_t2[i, j, k, 2] * inv_mt2
+                        ])
+
+                    vc = ti.Vector([0.0, 0.0, 0.0])
                     if mc > 1e-12:
                         inv_mc = 1.0 / mc
                         vc = ti.Vector([
@@ -2009,7 +2020,7 @@ if TAICHI_CUDA_AVAILABLE:
                             self.grid_v_c[i, j, k, 2] * inv_mc
                         ])
 
-                    vs = v_cm
+                    vs = ti.Vector([0.0, 0.0, 0.0])
                     if ms > 1e-12:
                         inv_ms = 1.0 / ms
                         vs = ti.Vector([
@@ -2018,7 +2029,7 @@ if TAICHI_CUDA_AVAILABLE:
                             self.grid_v_s[i, j, k, 2] * inv_ms
                         ])
 
-                    ve = v_cm
+                    ve = ti.Vector([0.0, 0.0, 0.0])
                     if me > 1e-12:
                         inv_me = 1.0 / me
                         ve = ti.Vector([
@@ -2027,7 +2038,7 @@ if TAICHI_CUDA_AVAILABLE:
                             self.grid_v_e[i, j, k, 2] * inv_me
                         ])
 
-                    vf = v_cm
+                    vf = ti.Vector([0.0, 0.0, 0.0])
                     if mf > 1e-12:
                         inv_mf = 1.0 / mf
                         vf = ti.Vector([
@@ -2125,9 +2136,58 @@ if TAICHI_CUDA_AVAILABLE:
                                 ])
                                 vf, ve = self._resolve_pair_contact(mf, me, vf, ve, g_fe, 0.15, 7850.0, 0.0)
 
+                        # V9.9.0 Field 5 (Alternating Multi-Plate Armor t2): free tensile separation, compressive sliding!
+                        if mt2 > 1e-12:
+                            if mt > 1e-12:
+                                g_tt2 = ti.Vector([
+                                    (self.grid_m_t2[i + 1, j, k] - self.grid_m_t2[i - 1, j, k]) - (self.grid_m_t[i + 1, j, k] - self.grid_m_t[i - 1, j, k]),
+                                    (self.grid_m_t2[i, j + 1, k] - self.grid_m_t2[i, j - 1, k]) - (self.grid_m_t[i, j + 1, k] - self.grid_m_t[i, j - 1, k]),
+                                    (self.grid_m_t2[i, j, k + 1] - self.grid_m_t2[i, j, k - 1]) - (self.grid_m_t[i, j, k + 1] - self.grid_m_t[i, j, k - 1])
+                                ])
+                                vt, vt2 = self._resolve_pair_contact(mt, mt2, vt, vt2, g_tt2, 0.22, 7850.0, 0.0)
+                            if ms > 1e-12:
+                                g_t2s = ti.Vector([
+                                    (self.grid_m_s[i + 1, j, k] - self.grid_m_s[i - 1, j, k]) - (self.grid_m_t2[i + 1, j, k] - self.grid_m_t2[i - 1, j, k]),
+                                    (self.grid_m_s[i, j + 1, k] - self.grid_m_s[i, j - 1, k]) - (self.grid_m_t2[i, j + 1, k] - self.grid_m_t2[i, j - 1, k]),
+                                    (self.grid_m_s[i, j, k + 1] - self.grid_m_s[i, j, k - 1]) - (self.grid_m_t2[i, j, k + 1] - self.grid_m_t2[i, j, k - 1])
+                                ])
+                                vt2, vs = self._resolve_pair_contact(mt2, ms, vt2, vs, g_t2s, mu_t2s, 2700.0, psi_lock2)
+                            if mc > 1e-12:
+                                g_t2c = ti.Vector([
+                                    (self.grid_m_c[i + 1, j, k] - self.grid_m_c[i - 1, j, k]) - (self.grid_m_t2[i + 1, j, k] - self.grid_m_t2[i - 1, j, k]),
+                                    (self.grid_m_c[i, j + 1, k] - self.grid_m_c[i, j - 1, k]) - (self.grid_m_t2[i, j + 1, k] - self.grid_m_t2[i, j - 1, k]),
+                                    (self.grid_m_c[i, j, k + 1] - self.grid_m_c[i, j, k - 1]) - (self.grid_m_t2[i, j, k + 1] - self.grid_m_t2[i, j, k - 1])
+                                ])
+                                vt2, vc = self._resolve_pair_contact(mt2, mc, vt2, vc, g_t2c, mu_t2c, rho_c, psi_lock2)
+                            if ms > 1e-12 and mc > 1e-12:
+                                g_t2s2 = ti.Vector([
+                                    (self.grid_m_s[i + 1, j, k] - self.grid_m_s[i - 1, j, k]) - (self.grid_m_t2[i + 1, j, k] - self.grid_m_t2[i - 1, j, k]),
+                                    (self.grid_m_s[i, j + 1, k] - self.grid_m_s[i, j - 1, k]) - (self.grid_m_t2[i, j + 1, k] - self.grid_m_t2[i, j - 1, k]),
+                                    (self.grid_m_s[i, j, k + 1] - self.grid_m_s[i, j, k - 1]) - (self.grid_m_t2[i, j, k + 1] - self.grid_m_t2[i, j, k - 1])
+                                ])
+                                vt2, vs = self._resolve_pair_contact(mt2, ms, vt2, vs, g_t2s2, mu_t2s, 2700.0, psi_lock2)
+                            if me > 1e-12:
+                                g_t2e = ti.Vector([
+                                    (self.grid_m_e[i + 1, j, k] - self.grid_m_e[i - 1, j, k]) - (self.grid_m_t2[i + 1, j, k] - self.grid_m_t2[i - 1, j, k]),
+                                    (self.grid_m_e[i, j + 1, k] - self.grid_m_e[i, j - 1, k]) - (self.grid_m_t2[i, j + 1, k] - self.grid_m_t2[i, j - 1, k]),
+                                    (self.grid_m_e[i, j, k + 1] - self.grid_m_e[i, j, k - 1]) - (self.grid_m_t2[i, j, k + 1] - self.grid_m_t2[i, j, k - 1])
+                                ])
+                                vt2, ve = self._resolve_pair_contact(mt2, me, vt2, ve, g_t2e, 0.15, 7850.0, 0.0)
+                            if mf > 1e-12:
+                                g_t2f = ti.Vector([
+                                    (self.grid_m_f[i + 1, j, k] - self.grid_m_f[i - 1, j, k]) - (self.grid_m_t2[i + 1, j, k] - self.grid_m_t2[i - 1, j, k]),
+                                    (self.grid_m_f[i, j + 1, k] - self.grid_m_f[i, j - 1, k]) - (self.grid_m_t2[i, j + 1, k] - self.grid_m_t2[i, j - 1, k]),
+                                    (self.grid_m_f[i, j, k + 1] - self.grid_m_f[i, j, k - 1]) - (self.grid_m_t2[i, j, k + 1] - self.grid_m_t2[i, j, k - 1])
+                                ])
+                                vt2, vf = self._resolve_pair_contact(mt2, mf, vt2, vf, g_t2f, 0.20, 7850.0, 0.0)
+
                     self.grid_v_t[i, j, k, 0] = vt[0]
                     self.grid_v_t[i, j, k, 1] = vt[1]
                     self.grid_v_t[i, j, k, 2] = vt[2]
+                    if use_t2 != 0:
+                        self.grid_v_t2[i, j, k, 0] = vt2[0]
+                        self.grid_v_t2[i, j, k, 1] = vt2[1]
+                        self.grid_v_t2[i, j, k, 2] = vt2[2]
                     self.grid_v_c[i, j, k, 0] = vc[0]
                     self.grid_v_c[i, j, k, 1] = vc[1]
                     self.grid_v_c[i, j, k, 2] = vc[2]
@@ -2351,7 +2411,7 @@ if TAICHI_CUDA_AVAILABLE:
                     gx_j = ti.min(self.nx - 1, ti.max(0, int(self.pos[i, 0] * self.inv_dx + 3.0)))
                     gy_j = ti.min(self.ny - 1, ti.max(0, int(self.pos[i, 1] * self.inv_dx + 3.0)))
                     gz_j = ti.min(self.nz - 1, ti.max(0, int(self.pos[i, 2] * self.inv_dx + 3.0)))
-                    in_free_air = (self.grid_m_t[gx_j, gy_j, gz_j] <= 1e-12 and self.grid_m_e[gx_j, gy_j, gz_j] <= 1e-12)
+                    in_free_air = (self.grid_m_t[gx_j, gy_j, gz_j] <= 1e-12 and self.grid_m_t2[gx_j, gy_j, gz_j] <= 1e-12 and self.grid_m_e[gx_j, gy_j, gz_j] <= 1e-12)
 
                     if self.is_detonated[i] == 0:
                         if r_perp <= r_stag:
@@ -2399,7 +2459,7 @@ if TAICHI_CUDA_AVAILABLE:
                     mid_p0 = self.mat_id[p]
                     is_frac_f = (is_p == 0 and (f_m_p & 256) == 0 and mid_p0 != MAT_EXPLOSIVE and mid_p0 != MAT_WATER and self.damage[p] >= 0.92)
                     is_det_gas_s = (is_p > 0 and mid_p0 == MAT_EXPLOSIVE and self.is_detonated[p] == 1 and f_m_p != HESH_PLASTIC_HE)
-                    field_id = (4 if is_frac_f else (3 if (f_m_p & 256) != 0 else 0)) if is_p == 0 else (2 if (f_m_p == 7 or f_m_p == 8 or is_det_gas_s) else 1)
+                    field_id = (4 if is_frac_f else (3 if (f_m_p & 256) != 0 else (5 if (f_m_p & 512) != 0 else 0))) if is_p == 0 else (2 if (f_m_p == 7 or f_m_p == 8 or is_det_gas_s) else 1)
                     px_n = self.pos[p, 0] * inv_dx + 3.0
                     py_n = self.pos[p, 1] * inv_dx + 3.0
                     pz_n = self.pos[p, 2] * inv_dx + 3.0
@@ -2474,6 +2534,10 @@ if TAICHI_CUDA_AVAILABLE:
                                                 gv_x = self.grid_v_f[gx, gy, gz, 0]
                                                 gv_y = self.grid_v_f[gx, gy, gz, 1]
                                                 gv_z = self.grid_v_f[gx, gy, gz, 2]
+                                            elif field_id == 5:
+                                                gv_x = self.grid_v_t2[gx, gy, gz, 0]
+                                                gv_y = self.grid_v_t2[gx, gy, gz, 1]
+                                                gv_z = self.grid_v_t2[gx, gy, gz, 2]
 
                                             new_vx += w_tot * gv_x
                                             new_vy += w_tot * gv_y
@@ -3105,6 +3169,7 @@ class MPMSolver3D:
 
         self.h_pos = []
         self.h_vel = []
+        self.h_C = []
         self.h_mass = []
         self.h_volume = []
         self.h_mat_id = []
@@ -3121,7 +3186,7 @@ class MPMSolver3D:
         self.he_smoke_mode = False
         self.microstructure_mode = False
 
-    def add_particles(self, pos, vel, mass, mat_ids, is_fixed=None, fuze_modes=None, fuze_delays=None, is_proj=None, he_yield_scales=None):
+    def add_particles(self, pos, vel, mass, mat_ids, is_fixed=None, fuze_modes=None, fuze_delays=None, is_proj=None, he_yield_scales=None, C_init=None):
         """Appends a new cluster of particles (plate or projectile) to the solver host buffers."""
         n = len(pos)
         if n == 0:
@@ -3149,6 +3214,13 @@ class MPMSolver3D:
 
         self.h_pos.append(pos)
         self.h_vel.append(vel)
+        if C_init is None:
+            self.h_C.append(np.zeros((n, 3, 3), dtype=np.float32))
+        else:
+            c_arr = np.asarray(C_init, dtype=np.float32)
+            if c_arr.shape != (n, 3, 3):
+                c_arr = np.zeros((n, 3, 3), dtype=np.float32)
+            self.h_C.append(c_arr)
         self.h_mass.append(mass)
         self.h_volume.append(vols)
         self.h_mat_id.append(mat_ids)
@@ -3182,7 +3254,7 @@ class MPMSolver3D:
         self.he_yield = np.concatenate(self.h_he_yield).astype(np.float32)
 
         n = self.num_particles
-        self.C = np.zeros((n, 3, 3), dtype=np.float32)
+        self.C = np.concatenate(self.h_C, axis=0).astype(np.float32) if self.h_C else np.zeros((n, 3, 3), dtype=np.float32)
         self.stress = np.zeros((n, 3, 3), dtype=np.float32)
         self.pressure = np.zeros(n, dtype=np.float32)
         self.damage = np.zeros(n, dtype=np.float32)
@@ -3236,6 +3308,7 @@ class MPMSolver3D:
         self.proj_start = int(proj_indices[0]) if len(proj_indices) > 0 else self.num_particles
         self.has_explosives = bool(np.any(self.mat_id == MAT_EXPLOSIVE) or np.any(self.fuze_mode == 4))
         self.has_era_field = int(np.any((self.is_proj == 0) & ((self.fuze_mode & 256) != 0)))
+        self.has_t2_field = int(np.any((self.is_proj == 0) & ((self.fuze_mode & 512) != 0)))
         self.has_cap_field = int(
             self.has_explosives or np.any((self.is_proj > 0) & ((self.fuze_mode == 7) | (self.fuze_mode == 8)))
         )
@@ -3445,9 +3518,10 @@ class MPMSolver3D:
             # Hardware-accelerated NVIDIA CUDA execution in GPU VRAM
             use_era = getattr(self, "has_era_field", 1)
             use_cap = getattr(self, "has_cap_field", 1)
-            self.gpu_core.reset_grid(use_era, use_cap)
+            use_t2 = getattr(self, "has_t2_field", 0)
+            self.gpu_core.reset_grid(use_era, use_cap, use_t2)
             self.gpu_core.p2g(dt_f)
-            self.gpu_core.grid_op(use_era, use_cap)
+            self.gpu_core.grid_op(use_era, use_cap, use_t2)
             if getattr(self, "has_explosives", True):
                 self.gpu_core.handle_explosives(dt_f)
             self.gpu_core.g2p_and_constitutive(dt_f, smoke_flag)
@@ -3515,12 +3589,13 @@ class MPMSolver3D:
             run_he = getattr(self, "has_explosives", True)
             use_era = getattr(self, "has_era_field", 1)
             use_cap = getattr(self, "has_cap_field", 1)
+            use_t2 = getattr(self, "has_t2_field", 0)
             smoke_flag = 1 if getattr(self, "he_smoke_mode", False) else 0
             gc = self.gpu_core
             for _ in range(int(n_substeps)):
-                gc.reset_grid(use_era, use_cap)
+                gc.reset_grid(use_era, use_cap, use_t2)
                 gc.p2g(dt_f)
-                gc.grid_op(use_era, use_cap)
+                gc.grid_op(use_era, use_cap, use_t2)
                 if run_he:
                     gc.handle_explosives(dt_f)
                 gc.g2p_and_constitutive(dt_f, smoke_flag)

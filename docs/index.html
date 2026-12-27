@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>APS 3D Terminal Ballistics Lab V9.8 — GPU Hydrocode Suite</title>
+  <title>APS 3D Terminal Ballistics Lab V9.9 — GPU Hydrocode Suite</title>
   <style>
     :root {
       --bg: #070c17;
@@ -164,7 +164,7 @@
 
 <nav>
   <div class="nav-inner">
-    <div class="brand">⚡ APS BALLISTICS LAB V9.8</div>
+    <div class="brand">⚡ APS BALLISTICS LAB V9.9</div>
     <div class="nav-links">
       <a href="#features">Physics</a>
       <a href="#materials">Materials</a>
@@ -183,7 +183,7 @@
   <!-- Hero -->
   <section class="hero" style="border-bottom: 1px solid var(--border);">
     <div>
-      <span class="badge">V9.8.0 • NVIDIA CUDA + OpenGL 3.3 Desktop Suite</span>
+      <span class="badge">V9.9.0 • NVIDIA CUDA + OpenGL 3.3 Desktop Suite</span>
       <h1>3D GPU Hydrocode &amp; Terminal Ballistics Lab</h1>
       <p class="lead">
         Simulate modern APFSDS, tandem-charge HEAT, HESH, and WWII APHE impacts against multi-layer composite, ceramic, and ERA armor in full 3D — powered by a persistent warm Taichi CUDA solver and a 60–144 FPS OpenGL viewport.
@@ -193,12 +193,12 @@
       </p>
       <div class="cta-row">
         <a class="btn btn-primary" href="sim/index.html">▶ Launch Live 2D Web Simulator</a>
-        <a class="btn btn-secondary" href="https://github.com/yatsumho1208-boop/Armor-Penetration-Sim/releases" target="_blank">⬇ Download 3D V9.8.0</a>
+        <a class="btn btn-secondary" href="https://github.com/yatsumho1208-boop/Armor-Penetration-Sim/releases" target="_blank">⬇ Download 3D V9.9.0</a>
         <a class="btn btn-secondary" href="https://github.com/yatsumho1208-boop/Armor-Penetration-Sim" target="_blank">View Source on GitHub</a>
       </div>
       <div class="stats">
         <div class="stat"><strong>30</strong><span>Materials</span></div>
-        <div class="stat"><strong>4-Field</strong><span>Bardenhagen Contact</span></div>
+        <div class="stat"><strong>6-Field</strong><span>Bardenhagen Contact</span></div>
         <div class="stat"><strong>144 FPS</strong><span>OpenGL 3.3 GPU</span></div>
         <div class="stat"><strong>Multi-Hit</strong><span>Full-State Follow-Up</span></div>
       </div>
@@ -219,8 +219,8 @@
         <p>Active 4×4×4 sparse block bitmask, batched single-sync stepping, Morton Z-order sorting, and warm VRAM retention (~0.5–4 ms/substep on RTX 4070 SUPER).</p>
       </div>
       <div class="card">
-        <h3>🛡️ 4-Field Bardenhagen Contact</h3>
-        <p>Independent sliding, friction, and oblique hydrodynamic bite across Main Armor, Penetrator Core, Sacrificial Cap, and ERA Reactive Flyer fields.</p>
+        <h3>🛡️ 6-Field Bardenhagen Contact</h3>
+        <p>Independent sliding, friction, and oblique hydrodynamic bite across alternating Multi-Plate Armor (Fields 0 &amp; 5), Penetrator Core, Sacrificial Cap, ERA Reactive Flyer, and Fractured Debris fields.</p>
       </div>
       <div class="card">
         <h3>💥 True Multi-Hit Follow-Up</h3>

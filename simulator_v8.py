@@ -38,7 +38,7 @@ from data_logger_3d import DataLogger3D
 from version import APP_VERSION
 
 __version__ = APP_VERSION
-__module_version__ = "9.8.0"
+__module_version__ = "9.9.0"
 
 
 # ---------------------------------------------------------------------------
@@ -796,6 +796,108 @@ def create_3d_armor_plate(solver, plate_dict, spacing, target_pos=(0.9, 0.5, 0.4
             )
         return len(world_pts)
 
+    elif shape_type in ("cylinder", "rod", "rods"):
+        # Solid or concentric multi-layer cylinder / rod where total_thickness IS the radius R (diameter = 2R).
+        # Default axis is vertical (local Y, length = height); use pitch/yaw/roll (e.g. roll=90 deg) for horizontal bars.
+        radius_m = max(spacing, total_thickness)
+        length_m = max(spacing, height)
+        nx_c = max(3, int(round((2.0 * radius_m) / spacing)) | 1)
+        nz_c = nx_c
+        ny_c = max(1, int(round(length_m / spacing)))
+
+        x_vals = (np.arange(nx_c, dtype=np.float32) - (nx_c // 2)) * spacing
+        z_vals = (np.arange(nz_c, dtype=np.float32) - (nz_c // 2)) * spacing
+        y_vals = (np.arange(ny_c, dtype=np.float32) - (ny_c // 2)) * spacing
+
+        gx, gy, gz = np.meshgrid(x_vals, y_vals, z_vals, indexing="ij")
+        r_xz_3d = np.sqrt(gx * gx + gz * gz)
+        cyl_mask = r_xz_3d <= (radius_m + 0.25 * spacing)
+        local_pts = np.stack((gx[cyl_mask], gy[cyl_mask], gz[cyl_mask]), axis=-1).astype(np.float32)
+        r_kept = r_xz_3d[cyl_mask]
+        d_from_outer = np.maximum(0.0, radius_m - r_kept) * 1000.0  # mm from outer surface inward
+
+        # Vectorized concentric radial layer assignment (outside -> inside)
+        mat_all = np.full(len(local_pts), MAT_RHA, dtype=np.int32)
+        assigned = np.zeros(len(local_pts), dtype=bool)
+        curr_mm = 0.0
+        for lyr in layers:
+            thk_mm = float(lyr.get("thickness", 0.0))
+            prev_mm = curr_mm
+            curr_mm += thk_mm
+            sel = (~assigned) & (d_from_outer <= curr_mm + 0.01)
+            if not np.any(sel):
+                continue
+            mat_name = lyr.get("material", "MAT_RHA")
+            mat_val = globals().get(mat_name, MAT_RHA) if isinstance(mat_name, str) else int(mat_name)
+            if lyr.get("face_hardened", False) or (mat_val == MAT_FHA):
+                case_pct = float(lyr.get("case_depth", 0.25))
+                in_case = sel & ((d_from_outer - prev_mm) <= (thk_mm * case_pct))
+                mat_all[in_case] = MAT_FHA
+                mat_all[sel & (~in_case)] = MAT_RHA
+            else:
+                mat_all[sel] = mat_val
+            assigned |= sel
+
+        # Fallback for any residual center voxel if total_thickness slightly exceeded layer sum
+        if np.any(~assigned):
+            last_name = layers[-1].get("material", "MAT_RHA") if layers else "MAT_RHA"
+            last_mat = globals().get(last_name, MAT_RHA) if isinstance(last_name, str) else int(last_name)
+            mat_all[~assigned] = last_mat
+
+        rho_lut = np.array([DENSITY_MAP.get(int(m), 7850.0) for m in range(64)], dtype=np.float32)
+        mass_all = rho_lut[np.clip(mat_all, 0, 63)] * (spacing ** 3)
+        world_pts_unjit = local_pts @ rot_mat.T + np.array([base_x, base_y, base_z], dtype=np.float32)
+
+        if microstructure and len(local_pts) > 0:
+            int_mask = (
+                (r_kept < (radius_m - 1.2 * spacing))
+                & (np.abs(local_pts[:, 1]) < (0.5 * length_m - 1.2 * spacing))
+                & (mat_all != MAT_WATER) & (mat_all != MAT_EXPLOSIVE) & (mat_all != MAT_JELLY)
+            )
+            n_int = int(np.sum(int_mask))
+            if n_int > 0:
+                rng = np.random.default_rng(seed=99001 + int(plate_id))
+                local_pts[int_mask] += rng.uniform(-0.12 * spacing, 0.12 * spacing, size=(n_int, 3)).astype(np.float32)
+
+        world_pts = local_pts @ rot_mat.T + np.array([base_x, base_y, base_z], dtype=np.float32)
+        if hull_mounted and len(world_pts) > 0:
+            fix_all = np.where(np.abs(local_pts[:, 1]) >= (0.5 * length_m - 2.5 * spacing), 100, 0).astype(np.int32)
+            # Never anchor fluids or explosives
+            fix_all[(mat_all == MAT_WATER) | (mat_all == MAT_EXPLOSIVE)] = 0
+        else:
+            fix_all = np.zeros(len(world_pts), dtype=np.int32)
+
+        if lx is not None and len(world_pts) > 0:
+            in_b = (
+                (world_pts[:, 0] >= margin) & (world_pts[:, 0] <= lx - margin) &
+                (world_pts[:, 1] >= margin) & (world_pts[:, 1] <= ly - margin) &
+                (world_pts[:, 2] >= margin) & (world_pts[:, 2] <= lz - margin)
+            )
+            world_pts = world_pts[in_b]
+            world_pts_unjit = world_pts_unjit[in_b]
+            mat_all = mat_all[in_b]
+            mass_all = mass_all[in_b]
+            fix_all = fix_all[in_b]
+
+        if len(world_pts) > 0:
+            keep_p, _ = _carve_priority_voxels(world_pts, spacing, occupied_vox_state, plate_dict.get("name", "Cylinder"), ref_pts=world_pts_unjit)
+            world_pts = world_pts[keep_p]
+            mat_all = mat_all[keep_p]
+            mass_all = mass_all[keep_p]
+            fix_all = fix_all[keep_p]
+
+        if len(world_pts) > 0:
+            solver.add_particles(
+                pos=world_pts,
+                vel=np.zeros((len(world_pts), 3), dtype=np.float32),
+                mass=mass_all,
+                mat_ids=mat_all,
+                is_fixed=fix_all,
+                fuze_modes=np.full(len(world_pts), int(plate_id), dtype=np.int32),
+                is_proj=0
+            )
+        return len(world_pts)
+
     else:
         # Vectorized 3D flat box plate generation (150x faster than Python triple loops!)
         x_vals = (-total_thickness / 2.0 + (np.arange(nx, dtype=np.float32) + 0.5) * spacing)
@@ -897,9 +999,14 @@ def create_3d_shell_projectile(solver, proj_dict, spacing, target_pos=(0.9, 0.5,
     speed = float(proj_dict.get("speed", 1650.0))
     pitch = float(proj_dict.get("pitch", proj_dict.get("angle", 0.0)))
     yaw = float(proj_dict.get("yaw", 0.0))
-    # Optional aerodynamic/ERA attack yaw (tilts body relative to velocity vector!)
-    attack_yaw = float(proj_dict.get("attack_yaw", 0.0))
-    rot_mat = rotation_matrix_3d(pitch + attack_yaw, yaw, 0.0)
+    # V9.9.0 Separate vertical attack_pitch & horizontal attack_yaw (legacy JSONs without attack_pitch keep pitch tilt behavior)
+    attack_pitch_raw = proj_dict.get("attack_pitch", None)
+    attack_yaw_raw = float(proj_dict.get("attack_yaw", 0.0) or 0.0)
+    if attack_pitch_raw is not None:
+        attack_pitch = float(attack_pitch_raw or 0.0)
+        rot_mat = rotation_matrix_3d(pitch + attack_pitch, yaw + attack_yaw_raw, 0.0)
+    else:
+        rot_mat = rotation_matrix_3d(pitch + attack_yaw_raw, yaw, 0.0)
 
     # Core material selection (AUTO respects historical WHA vs DU rounds; explicit override supported)
     core_mat_key = str(proj_dict.get("core_material", "AUTO")).strip().upper()
@@ -1864,17 +1971,42 @@ def create_3d_shell_projectile(solver, proj_dict, spacing, target_pos=(0.9, 0.5,
                 if aphe_cav is not None:
                     print(f"        [APHE FILLER] {aphe_cav['he_filler_g']:.1f} g {he_type_key} ({aphe_cav['tnt_eq_g']:.1f} g TNT eq. | {len(he_idx)} HE pts | yield={y_scale:.2f}x | wall={aphe_cav['min_wall_mm']:.1f} mm)")
 
-        # V8.21 Rifled Projectile Spin Stabilization (RPM): v += omega x r_perp around flight axis
+        # V9.9.0 Physics-accurate Rifled Projectile Spin (RPM):
+        # Spin around projectile's own body symmetry axis through its mass-weighted COM,
+        # and initialize APIC affine spin tensor C = W_spin so spin is conserved from step 1!
         spin_rpm = float(proj_dict.get("spin_rpm", 0.0) or 0.0)
+        C_init_arr = None
         if abs(spin_rpm) > 1.0:
             pos_arr = np.asarray(positions, dtype=np.float32)
             vel_arr = np.asarray(velocities, dtype=np.float32)
-            omega_vec = (spin_rpm * 2.0 * math.pi / 60.0) * v_dir
-            axis_origin = np.array([base_x, base_y, base_z], dtype=np.float32)
-            r_rel = pos_arr - axis_origin[None, :]
+            mass_arr = np.asarray(masses, dtype=np.float32)
+            body_axis = (rot_mat @ np.array([1.0, 0.0, 0.0], dtype=np.float32)).astype(np.float32)
+            ax_norm = float(np.linalg.norm(body_axis))
+            if ax_norm > 1e-6:
+                body_axis = body_axis / ax_norm
+            else:
+                body_axis = v_dir
+            m_sum = float(np.sum(mass_arr))
+            if m_sum > 1e-12:
+                com = (np.sum(pos_arr * mass_arr[:, None], axis=0) / m_sum).astype(np.float32)
+            else:
+                com = np.mean(pos_arr, axis=0).astype(np.float32)
+            omega_rad = float(spin_rpm) * 2.0 * math.pi / 60.0
+            omega_vec = (omega_rad * body_axis).astype(np.float32)
+            v_rim = abs(omega_rad) * float(outer_r)
+            if v_rim > 250.0:
+                print(f"        [SPIN WARN] High centrifugal rim speed {v_rim:.1f} m/s (>250 m/s) — verify RPM & calibre!")
+            r_rel = pos_arr - com[None, :]
             vel_arr = vel_arr + np.cross(omega_vec[None, :], r_rel).astype(np.float32)
             velocities = vel_arr
-            print(f"        [RIFLED SPIN] Initialized {spin_rpm:,.0f} RPM gyroscopic spin around flight axis.")
+            wx, wy, wz = float(omega_vec[0]), float(omega_vec[1]), float(omega_vec[2])
+            W_spin = np.array([
+                [0.0, -wz,  wy],
+                [ wz, 0.0, -wx],
+                [-wy,  wx, 0.0],
+            ], dtype=np.float32)
+            C_init_arr = np.broadcast_to(W_spin[None, :, :], (len(pos_arr), 3, 3)).copy()
+            print(f"        [RIFLED SPIN] Initialized {spin_rpm:,.0f} RPM around COM body axis (v_rim={v_rim:.1f} m/s, APIC C tensor synced).")
 
         solver.add_particles(
             pos=positions,
@@ -1885,7 +2017,8 @@ def create_3d_shell_projectile(solver, proj_dict, spacing, target_pos=(0.9, 0.5,
             fuze_modes=fuze_modes,
             fuze_delays=fuze_delays,
             is_proj=proj_idx + 1,
-            he_yield_scales=he_yield_arr
+            he_yield_scales=he_yield_arr,
+            C_init=C_init_arr,
         )
     return len(positions)
 
@@ -2281,15 +2414,21 @@ def run_simulation(args, frame_callback=None, cancel_check=None):
                         print(f"[FOLLOW-UP MULTI-HIT] Loaded {len(a_pos):,} armor particles from '{os.path.basename(last_f)}' (velocity V_max={vmax_a:.0f} m/s, craters & cracks preserved!)")
 
         if not followup_loaded:
-            # Spawn 3D armor plates (each plate gets a unique 1-based plate_id; ERA plates set bit 256 for Field 3 Reactive Contact)
+            # Spawn 3D armor plates (unique 1-based plate_id; ERA = bit 256 Field 3; alternating non-ERA = bit 512 Field 5)
             plates = cfg.get("plates", [])
             use_hull_rim = bool(getattr(args, "hull_mounted", False))
             use_micro = bool(getattr(args, "microstructure", False))
             occupied_vox_state = [np.empty(0, dtype=np.int64)]
+            non_era_sorted = sorted(
+                [i for i, pl in enumerate(plates) if not any(str(l.get("material", "")).upper() == "MAT_EXPLOSIVE" for l in pl.get("layers", []))],
+                key=lambda i: float(plates[i].get("x", 0.0))
+            )
+            plate_parity = {idx_p: (rank % 2) for rank, idx_p in enumerate(non_era_sorted)}
             total_plate_pts = 0
             for p_idx, p in enumerate(plates):
                 has_era_lyr = any(str(l.get("material", "")).upper() == "MAT_EXPLOSIVE" for l in p.get("layers", []))
-                pid_tag = (p_idx + 1) | (256 if has_era_lyr else 0)
+                is_t2_plate = (not has_era_lyr) and (plate_parity.get(p_idx, 0) == 1)
+                pid_tag = (p_idx + 1) | (256 if has_era_lyr else 0) | (512 if is_t2_plate else 0)
                 mount_this = use_hull_rim and (not has_era_lyr)
                 p_name = p.get("name", "Plate")
                 p_shape = str(p.get("shape", p.get("type", "box")))
@@ -2301,7 +2440,7 @@ def run_simulation(args, frame_callback=None, cancel_check=None):
                     microstructure=use_micro, occupied_vox_state=occupied_vox_state
                 )
                 total_plate_pts += n_p
-                print(f"[ARMOR #{p_idx+1}] Spawned plate '{p_name}' ({n_p:,} particles in {time.perf_counter()-t_p0:.2f}s){' [Field-3 Reactive ERA]' if has_era_lyr else ''}{' [Hull-Mounted Rim]' if mount_this else ''}{' [Microstructure]' if use_micro else ''}", flush=True)
+                print(f"[ARMOR #{p_idx+1}] Spawned plate '{p_name}' ({n_p:,} particles in {time.perf_counter()-t_p0:.2f}s){' [Field-3 Reactive ERA]' if has_era_lyr else ''}{' [Field-5 Decoupled Plate]' if is_t2_plate else ''}{' [Hull-Mounted Rim]' if mount_this else ''}{' [Microstructure]' if use_micro else ''}", flush=True)
 
         # Spawn 3D projectiles (Tandem-Charge HEAT auto-splits into coaxial Precursor + delayed Main Charge!)
         projectiles = cfg.get("projectiles", [])
@@ -2346,7 +2485,7 @@ def run_simulation(args, frame_callback=None, cancel_check=None):
         print(f"[INIT] Total 3D Simulation Particles: {solver.num_particles:,}", flush=True)
         # V9.2.0 Pre-Flight VRAM Guard (prevents silent CUDA OOM on 1.5mm/2.0mm oversized arenas)
         est_grid_cells = solver.nx * solver.ny * solver.nz
-        est_vram_gb = (est_grid_cells * 116.0 + solver.num_particles * 168.0) / (1024.0 ** 3)
+        est_vram_gb = (est_grid_cells * 120.0 + solver.num_particles * 168.0) / (1024.0 ** 3)
         if est_vram_gb > 9.5:
             print(f"[VRAM WARN] Estimated GPU VRAM: ~{est_vram_gb:.2f} GB ({est_grid_cells/1e6:.1f}M grid cells, {solver.num_particles/1e6:.2f}M pts).", flush=True)
             if est_vram_gb > 11.2:

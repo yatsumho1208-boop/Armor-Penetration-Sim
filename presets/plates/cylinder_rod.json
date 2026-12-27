@@ -1,0 +1,23 @@
+{
+  "preset_type": "plate",
+  "version": "9.9.0",
+  "id": "cylinder_rod",
+  "name": "RHA Steel Cylinder / Rod (R=50mm)",
+  "shape": "cylinder",
+  "height": 450.0,
+  "width": 100.0,
+  "pitch": 0.0,
+  "yaw": 0.0,
+  "roll": 0.0,
+  "gap_mm": 15.0,
+  "match_slope": false,
+  "clamp_to_ref": false,
+  "is_fixed": false,
+  "anchor_mode": "free",
+  "layers": [
+    {
+      "material": "MAT_RHA",
+      "thickness": 50.0
+    }
+  ]
+}

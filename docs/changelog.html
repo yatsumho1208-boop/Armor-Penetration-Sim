@@ -251,7 +251,19 @@
 
     <div class="release latest">
       <div class="rel-top">
-        <div class="rel-ver">v9.8.0 <span class="pill-new" style="margin-left:8px;vertical-align:middle;">Current</span></div>
+        <div class="rel-ver">v9.9.0 <span class="pill-new" style="margin-left:8px;vertical-align:middle;">Current</span></div>
+        <div class="rel-date">Dec 26, 2026</div>
+      </div>
+      <ul class="rel-list">
+        <li><strong>🛡️ 6-Field Multi-Plate Contact Decoupling (<code>Field 5: t2</code>):</strong> Non-ERA armor plates are sorted front-to-back and assigned alternating contact fields so closely spaced or stacked plates separate, flex, and slide independently instead of welding together on a shared grid. Removed redundant <code>grid_m</code> / <code>grid_v</code> fields in <code>TaichiMPMCore</code>, cutting 108 global VRAM atomics per particle in <code>p2g</code>.</li>
+        <li><strong>🎯 APIC-Synced Rifling Spin &amp; 2-Axis Attack Angles:</strong> Added <code>C_init</code> tensor support so rifled spin rotates around the projectile's <strong>body symmetry axis</strong> through its mass-weighted <strong>COM</strong> with exact <code>C = W_spin</code> (verified <code>|L_end|/|L_0| = 1.0001</code>). Separated vertical <strong><code>Attack Pitch [°]</code></strong> from horizontal <strong><code>Attack Yaw [°]</code></strong> and added a 1-click <strong><code>⚡ Auto Spin</code></strong> twist-rate calculator.</li>
+        <li><strong>🔩 New <code>cylinder</code> / <code>rod</code> Armor Shape (<code>presets/plates/cylinder_rod.json</code>):</strong> Vectorized solid or concentric multi-layer cylinder where <code>thickness</code> defines the <strong>radius R</strong> (diameter = 2R), defaulting vertically along <code>Y</code> with a new <strong><code>Roll [°]</code></strong> control, dynamic <code>Radius [mm]:</code> / <code>Length [mm]:</code> labels, shaded 3D preview (with cutaway), and 1-click <strong><code>🔩 + Rod</code></strong> preset button (14 plate presets total).</li>
+      </ul>
+    </div>
+
+    <div class="release">
+      <div class="rel-top">
+        <div class="rel-ver">v9.8.0</div>
         <div class="rel-date">Dec 25, 2026</div>
       </div>
       <ul class="rel-list">

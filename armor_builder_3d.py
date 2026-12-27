@@ -32,7 +32,7 @@ from version import APP_VERSION
 from mesh_utils import simplify_mesh_grid, decimate_mesh_to_target, parse_3d_model_file
 
 __version__ = APP_VERSION
-__module_version__ = "9.8.0"
+__module_version__ = "9.9.0"
 
 
 def make_json_serializable(obj):
@@ -1030,6 +1030,7 @@ class ArmorBuilder3DApp:
         ttk.Button(btn_row3d, text="🪟 + BP Glass", command=lambda: self.add_plate_preset("bulletproof_glass")).pack(side=tk.LEFT, padx=2)
         ttk.Button(btn_row3d, text="🪵 + Oak", command=lambda: self.add_plate_preset("oak_timber")).pack(side=tk.LEFT, padx=2)
         ttk.Button(btn_row3d, text="🧊 + Ice", command=lambda: self.add_plate_preset("ice_wall")).pack(side=tk.LEFT, padx=2)
+        ttk.Button(btn_row3d, text="🔩 + Rod", command=lambda: self.add_plate_preset("cylinder_rod")).pack(side=tk.LEFT, padx=2)
 
         btn_row4 = ttk.Frame(card_list, style="CardInner.TFrame")
         btn_row4.pack(fill=tk.X, pady=(4, 0))
@@ -1092,7 +1093,8 @@ class ArmorBuilder3DApp:
         self.ent_plate_name = tk.Entry(gf, bg="#1E293B", fg="#00E5FF", insertbackground="#00E5FF", relief="solid", bd=1, font=("Segoe UI", 9))
         self.ent_plate_name.grid(row=0, column=1, columnspan=3, sticky="we", padx=4, pady=3)
 
-        ttk.Label(gf, text="Height [mm]:").grid(row=1, column=0, sticky="w", padx=4, pady=3)
+        self.lbl_plate_height = ttk.Label(gf, text="Height [mm]:")
+        self.lbl_plate_height.grid(row=1, column=0, sticky="w", padx=4, pady=3)
         self.ent_plate_height = tk.Entry(gf, width=10, bg="#1E293B", fg="#00E5FF", insertbackground="#00E5FF", relief="solid", bd=1)
         self.ent_plate_height.grid(row=1, column=1, sticky="w", padx=4, pady=3)
 
@@ -1116,7 +1118,8 @@ class ArmorBuilder3DApp:
         self.ent_plate_y = tk.Entry(gf, width=10, bg="#1E293B", fg="#00E5FF", insertbackground="#00E5FF", relief="solid", bd=1)
         self.ent_plate_y.grid(row=3, column=3, sticky="w", padx=4, pady=3)
 
-        ttk.Label(gf, text="Total Thick:").grid(row=4, column=0, sticky="w", padx=4, pady=3)
+        self.lbl_plate_thick = ttk.Label(gf, text="Total Thick:")
+        self.lbl_plate_thick.grid(row=4, column=0, sticky="w", padx=4, pady=3)
         self.ent_plate_thick = tk.Entry(gf, width=10, bg="#1E293B", fg="#00E5FF", insertbackground="#00E5FF", relief="solid", bd=1)
         self.ent_plate_thick.grid(row=4, column=1, sticky="w", padx=4, pady=3)
 
@@ -1128,10 +1131,14 @@ class ArmorBuilder3DApp:
         self.cbo_plate_primary_mat = ttk.Combobox(gf, state="readonly", values=AVAILABLE_ARMOR_MATERIALS, width=11)
         self.cbo_plate_primary_mat.grid(row=5, column=1, sticky="w", padx=4, pady=3)
 
+        ttk.Label(gf, text="Roll [°]:").grid(row=5, column=2, sticky="w", padx=4, pady=3)
+        self.ent_plate_roll = tk.Entry(gf, width=10, bg="#1E293B", fg="#00E5FF", insertbackground="#00E5FF", relief="solid", bd=1)
+        self.ent_plate_roll.grid(row=5, column=3, sticky="w", padx=4, pady=3)
+
         ttk.Label(gf, text="Plate Shape:").grid(row=6, column=0, sticky="w", padx=4, pady=3)
         self.cbo_plate_shape = ttk.Combobox(
             gf, state="readonly",
-            values=["box", "is3_full_turret_dome", "cast_turret_dome", "tiger2_p_turret", "saukopf_mantlet", "is3_pike_nose", "is3_lower_glacis"],
+            values=["box", "cylinder", "is3_full_turret_dome", "cast_turret_dome", "tiger2_p_turret", "saukopf_mantlet", "is3_pike_nose", "is3_lower_glacis"],
             width=18
         )
         self.cbo_plate_shape.grid(row=6, column=1, columnspan=3, sticky="we", padx=4, pady=3)
@@ -1171,7 +1178,8 @@ class ArmorBuilder3DApp:
         self.ent_plate_thick.bind("<KeyRelease>", self._on_plate_thick_changed)
         self.cbo_plate_primary_mat.bind("<<ComboboxSelected>>", self._on_plate_primary_mat_changed)
         for ent in [self.ent_plate_name, self.ent_plate_height, self.ent_plate_width,
-                    self.ent_plate_pitch, self.ent_plate_yaw, self.ent_plate_x, self.ent_plate_y, self.ent_plate_z]:
+                    self.ent_plate_pitch, self.ent_plate_yaw, self.ent_plate_roll,
+                    self.ent_plate_x, self.ent_plate_y, self.ent_plate_z]:
             ent.bind("<KeyRelease>", self._on_plate_field_changed)
 
         # 3. Multi-layer stack table card (Collapsible)
@@ -1376,6 +1384,12 @@ class ArmorBuilder3DApp:
         self.ent_proj_fire_delay = tk.Entry(pf, width=10, bg="#1E293B", fg="#FFB300", insertbackground="#FFB300", relief="solid", bd=1)
         self.ent_proj_fire_delay.grid(row=8, column=3, sticky="w", padx=4, pady=3)
 
+        ttk.Label(pf, text="Attack Pitch [°]:").grid(row=9, column=0, sticky="w", padx=4, pady=3)
+        self.ent_proj_attack_pitch = tk.Entry(pf, width=10, bg="#1E293B", fg="#00E5FF", insertbackground="#00E5FF", relief="solid", bd=1)
+        self.ent_proj_attack_pitch.grid(row=9, column=1, sticky="w", padx=4, pady=3)
+
+        ttk.Button(pf, text="⚡ Auto Spin", command=self._auto_compute_proj_spin).grid(row=9, column=2, columnspan=2, sticky="we", padx=4, pady=3)
+
         # V8.24 Engagement Range (0 - 3,000 m) Aerodynamic Velocity Drop Slider
         rng_row = ttk.Frame(card_form, style="CardInner.TFrame")
         rng_row.pack(fill=tk.X, padx=4, pady=(2, 2))
@@ -1433,7 +1447,7 @@ class ArmorBuilder3DApp:
                     self.ent_proj_fuze, self.ent_proj_x, self.ent_proj_y,
                     self.ent_proj_z, self.ent_proj_len,
                     self.ent_proj_pitch, self.ent_proj_yaw, self.ent_proj_attack_yaw,
-                    self.ent_proj_he_g, self.ent_proj_spin, self.ent_proj_fire_delay]:
+                    self.ent_proj_attack_pitch, self.ent_proj_he_g, self.ent_proj_spin, self.ent_proj_fire_delay]:
             ent.bind("<KeyRelease>", self._on_proj_field_changed)
 
     # -----------------------------------------------------------------------
@@ -1551,17 +1565,33 @@ class ArmorBuilder3DApp:
         }
         sel_mass_kg = 0.0
         for idx_p, p in enumerate(self.config.get("plates", [])):
+            shape_p = str(p.get("shape", p.get("type", "box"))).lower()
             h = float(p.get("height", 600.0)) / 1000.0
             w = float(p.get("width", 500.0)) / 1000.0
-            area_m2 = h * w
-            max_face_area = max(max_face_area, area_m2)
-            t = sum(float(l.get("thickness", 50.0)) for l in p.get("layers", [])) / 1000.0
-            pts = int((h / sp) * (w / sp) * (t / sp))
-            total_pts += pts
-            p_kg = 0.0
-            for l in p.get("layers", []):
-                rho_l = mat_rho_str.get(str(l.get("material", "MAT_RHA")), 7850.0)
-                p_kg += area_m2 * (float(l.get("thickness", 0.0)) / 1000.0) * rho_l
+            layers_p = p.get("layers", [])
+            t = sum(float(l.get("thickness", 50.0)) for l in layers_p) / 1000.0
+            if shape_p in ("cylinder", "rod", "rods"):
+                rad_m = max(sp, t)
+                area_m2 = 2.0 * rad_m * h
+                max_face_area = max(max_face_area, area_m2)
+                pts = int((math.pi * rad_m * rad_m * h) / (sp ** 3))
+                total_pts += pts
+                p_kg = 0.0
+                r_out = rad_m
+                for l in layers_p:
+                    r_in = max(0.0, r_out - float(l.get("thickness", 0.0)) / 1000.0)
+                    rho_l = mat_rho_str.get(str(l.get("material", "MAT_RHA")), 7850.0)
+                    p_kg += math.pi * (r_out * r_out - r_in * r_in) * h * rho_l
+                    r_out = r_in
+            else:
+                area_m2 = h * w
+                max_face_area = max(max_face_area, area_m2)
+                pts = int((h / sp) * (w / sp) * (t / sp))
+                total_pts += pts
+                p_kg = 0.0
+                for l in layers_p:
+                    rho_l = mat_rho_str.get(str(l.get("material", "MAT_RHA")), 7850.0)
+                    p_kg += area_m2 * (float(l.get("thickness", 0.0)) / 1000.0) * rho_l
             total_mass_kg += p_kg
             if idx_p == self.selected_plate_idx:
                 sel_mass_kg = p_kg
@@ -2040,6 +2070,65 @@ class ArmorBuilder3DApp:
                     avg_depth = sum(pt[2] for pt in proj_pts) / 3.0
                     pts_2d = [(pt[0], pt[1]) for pt in proj_pts]
                     render_polys.append((avg_depth, pts_2d, tri_col, "#00E5FF" if is_sel else "#1E293B", 2 if is_sel else 1))
+            elif str(p.get("shape", p.get("type", "box"))).lower() in ("cylinder", "rod", "rods"):
+                layers = p.get("layers", [])
+                radius_m = max(0.005, sum(float(l.get("thickness", 0.0)) for l in layers) / 1000.0)
+                half_len = 0.5 * max(0.01, float(p.get("height", 450.0)) / 1000.0)
+                c_mat = layers[0].get("material", "MAT_RHA") if layers else "MAT_RHA"
+                c_set = MAT_FACE_COLORS.get(c_mat, MAT_FACE_COLORS["MAT_RHA"])
+                b_col = "#00E5FF" if is_sel else "#1E293B"
+                light_dir = np.array([-0.55, 0.65, 0.45], dtype=np.float32)
+                light_dir /= np.linalg.norm(light_dir)
+
+                n_seg = 20
+                if self.cutaway_active:
+                    angs = np.linspace(math.pi, 2.0 * math.pi, (n_seg // 2) + 1)
+                else:
+                    angs = np.linspace(0.0, 2.0 * math.pi, n_seg + 1)
+                for k_s in range(len(angs) - 1):
+                    a0, a1 = float(angs[k_s]), float(angs[k_s + 1])
+                    x0, z0 = radius_m * math.cos(a0), radius_m * math.sin(a0)
+                    x1, z1 = radius_m * math.cos(a1), radius_m * math.sin(a1)
+                    am = 0.5 * (a0 + a1)
+                    n_w = rot_p @ np.array([math.cos(am), 0.0, math.sin(am)], dtype=np.float32)
+                    d_diff = max(0.0, float(np.dot(n_w, light_dir)))
+                    f_col = shade_hex_color(c_set["hi" if d_diff > 0.45 else "base"], 0.58 + 0.58 * d_diff)
+                    v_side = [
+                        base + rot_p @ np.array([x0, -half_len, z0], dtype=np.float32),
+                        base + rot_p @ np.array([x1, -half_len, z1], dtype=np.float32),
+                        base + rot_p @ np.array([x1,  half_len, z1], dtype=np.float32),
+                        base + rot_p @ np.array([x0,  half_len, z0], dtype=np.float32),
+                    ]
+                    ps = [project_3d(v) for v in v_side]
+                    render_polys.append((sum(q[2] for q in ps) / 4.0, [(q[0], q[1]) for q in ps], f_col, b_col, 1))
+
+                # Top & bottom end caps (drawn concentrically for multi-layer rods)
+                for y_sign, key_c in ((1.0, "hi"), (-1.0, "shadow")):
+                    y_cap = y_sign * half_len
+                    cap_col = c_set[key_c]
+                    cap_pts = [base + rot_p @ np.array([radius_m * math.cos(float(a)), y_cap, radius_m * math.sin(float(a))], dtype=np.float32) for a in angs[:-1]]
+                    if self.cutaway_active:
+                        cap_pts.append(base + rot_p @ np.array([radius_m * math.cos(float(angs[-1])), y_cap, radius_m * math.sin(float(angs[-1]))], dtype=np.float32))
+                    pc = [project_3d(v) for v in cap_pts]
+                    render_polys.append((sum(q[2] for q in pc) / len(pc), [(q[0], q[1]) for q in pc], cap_col, b_col, 2 if is_sel else 1))
+
+                if self.cutaway_active:
+                    r_out = radius_m
+                    for lyr in layers:
+                        thk_m = float(lyr.get("thickness", 0.0)) / 1000.0
+                        r_in = max(0.0, r_out - thk_m)
+                        lc = MAT_FACE_COLORS.get(lyr.get("material", "MAT_RHA"), MAT_FACE_COLORS["MAT_RHA"])["base"]
+                        for x_s in (-1.0, 1.0):
+                            vc = [
+                                base + rot_p @ np.array([x_s * r_in, -half_len, 0.0], dtype=np.float32),
+                                base + rot_p @ np.array([x_s * r_out, -half_len, 0.0], dtype=np.float32),
+                                base + rot_p @ np.array([x_s * r_out,  half_len, 0.0], dtype=np.float32),
+                                base + rot_p @ np.array([x_s * r_in,  half_len, 0.0], dtype=np.float32),
+                            ]
+                            pcp = [project_3d(v) for v in vc]
+                            render_polys.append((sum(q[2] for q in pcp) / 4.0, [(q[0], q[1]) for q in pcp], lc, "#00E5FF" if is_sel else b_col, 1))
+                        r_out = r_in
+
             elif str(p.get("shape", p.get("type", "box"))).lower() in (
                 "tiger2_p_turret", "saukopf_mantlet", "is3_pike_nose", "is3_lower_glacis",
                 "is5_pike_nose", "is5_lower_glacis", "cast_turret_dome", "is3_full_turret_dome", "is3_hull_roof"
@@ -2318,6 +2407,9 @@ class ArmorBuilder3DApp:
         self.ent_plate_pitch.insert(0, str(p.get("pitch", p.get("angle", 0.0))))
         self.ent_plate_yaw.delete(0, tk.END)
         self.ent_plate_yaw.insert(0, str(p.get("yaw", 0.0)))
+        if hasattr(self, "ent_plate_roll"):
+            self.ent_plate_roll.delete(0, tk.END)
+            self.ent_plate_roll.insert(0, str(p.get("roll", 0.0)))
 
         self.ent_plate_x.delete(0, tk.END)
         self.ent_plate_x.insert(0, str(p.get("x", 0.0)))
@@ -2333,8 +2425,10 @@ class ArmorBuilder3DApp:
 
         primary_mat = layers[0].get("material", "MAT_RHA") if layers else "MAT_RHA"
         self.cbo_plate_primary_mat.set(primary_mat)
+        shape_val = str(p.get("shape", p.get("type", "box"))).lower()
         if hasattr(self, "cbo_plate_shape"):
-            self.cbo_plate_shape.set(str(p.get("shape", p.get("type", "box"))).lower())
+            self.cbo_plate_shape.set(shape_val)
+        self._update_plate_shape_labels(shape_val)
 
         self.layer_tree.delete(*self.layer_tree.get_children())
         for l_idx, lyr in enumerate(layers):
@@ -2570,6 +2664,13 @@ class ArmorBuilder3DApp:
             self._initializing = False
         self._commit_history_snapshot()
 
+    def _update_plate_shape_labels(self, shape_str: str):
+        is_cyl = str(shape_str).lower() in ("cylinder", "rod", "rods")
+        if hasattr(self, "lbl_plate_thick"):
+            self.lbl_plate_thick.config(text="Radius [mm]:" if is_cyl else "Total Thick:")
+        if hasattr(self, "lbl_plate_height"):
+            self.lbl_plate_height.config(text="Length [mm]:" if is_cyl else "Height [mm]:")
+
     def _on_plate_shape_changed(self, event=None):
         plates = self.config.get("plates", [])
         if not (0 <= self.selected_plate_idx < len(plates)):
@@ -2578,7 +2679,35 @@ class ArmorBuilder3DApp:
         p = plates[self.selected_plate_idx]
         p["shape"] = new_shape
         p["type"] = new_shape
+        self._update_plate_shape_labels(new_shape)
         self.update_particle_budget()
+        self.draw_viewport()
+
+    def _auto_compute_proj_spin(self):
+        projs = self.config.get("projectiles", [])
+        if not (0 <= self.selected_proj_idx < len(projs)):
+            return
+        pr = projs[self.selected_proj_idx]
+        ptype = str(pr.get("type", "AP")).upper()
+        speed = float(pr.get("speed", 900.0) or 900.0)
+        cal_mm = float(pr.get("calibre", 88.0) or 88.0)
+        if ptype in ("APFSDS", "HEAT", "HESH"):
+            rpm = 0.0
+        elif cal_mm < 8.0:
+            # Rifle 1:7 in twist (0.1778 m/turn)
+            rpm = (speed / 0.1778) * 60.0
+        elif cal_mm < 15.0:
+            # Pistol / heavy MG 1:10 in twist (0.254 m/turn)
+            rpm = (speed / 0.254) * 60.0
+        else:
+            # Rifled tank/autocannon 1:25 calibers/turn
+            twist_m = max(0.25, 25.0 * cal_mm / 1000.0)
+            rpm = (speed / twist_m) * 60.0
+        rpm = round(rpm, 0)
+        pr["spin_rpm"] = rpm
+        if hasattr(self, "ent_proj_spin"):
+            self.ent_proj_spin.delete(0, tk.END)
+            self.ent_proj_spin.insert(0, f"{rpm:.0f}")
         self.draw_viewport()
 
     def _on_range_slider_moved(self, val=None):
@@ -2965,11 +3094,13 @@ class ArmorBuilder3DApp:
                 y_pos = round(float(ref.get("y", 0.0)), 1)
                 z_pos = round(float(ref.get("z", 0.0)), 1)
 
+        preset_shape = str(spec.get("shape", spec.get("type", "box"))).lower()
         new_p = {
             "name": spec["name"],
-            "type": "box",
+            "type": preset_shape,
+            "shape": preset_shape,
             "x": x_pos, "y": y_pos, "z": z_pos,
-            "pitch": pitch, "yaw": yaw, "roll": roll,
+            "pitch": pitch, "yaw": yaw, "roll": float(spec.get("roll", roll)),
             "height": height, "width": width,
             "layers": [dict(l) for l in spec["layers"]],
             "is_fixed": is_fixed, "anchor_mode": anchor_mode,
@@ -3396,6 +3527,9 @@ class ArmorBuilder3DApp:
             if hasattr(self, "ent_proj_attack_yaw"):
                 self.ent_proj_attack_yaw.delete(0, tk.END)
                 self.ent_proj_attack_yaw.insert(0, str(pr.get("attack_yaw", 0.0)))
+            if hasattr(self, "ent_proj_attack_pitch"):
+                self.ent_proj_attack_pitch.delete(0, tk.END)
+                self.ent_proj_attack_pitch.insert(0, str(pr.get("attack_pitch", 0.0)))
             if hasattr(self, "ent_proj_spin"):
                 self.ent_proj_spin.delete(0, tk.END)
                 self.ent_proj_spin.insert(0, str(pr.get("spin_rpm", 0.0)))
@@ -3569,6 +3703,13 @@ class ArmorBuilder3DApp:
                     pr["attack_yaw"] = ay_v
                 elif "attack_yaw" in pr:
                     del pr["attack_yaw"]
+            if hasattr(self, "ent_proj_attack_pitch"):
+                ap_s = self.ent_proj_attack_pitch.get().strip()
+                ap_v = float(ap_s) if ap_s else 0.0
+                if abs(ap_v) > 1e-6:
+                    pr["attack_pitch"] = ap_v
+                elif "attack_pitch" in pr:
+                    del pr["attack_pitch"]
             if hasattr(self, "ent_proj_spin"):
                 sp_s = self.ent_proj_spin.get().strip()
                 sp_v = float(sp_s) if sp_s else 0.0
@@ -3699,6 +3840,8 @@ class ArmorBuilder3DApp:
             p["width"] = float(self.ent_plate_width.get() or 500.0)
             p["pitch"] = float(self.ent_plate_pitch.get() or 0.0)
             p["yaw"] = float(self.ent_plate_yaw.get() or 0.0)
+            if hasattr(self, "ent_plate_roll"):
+                p["roll"] = float(self.ent_plate_roll.get() or 0.0)
             p["x"] = float(self.ent_plate_x.get() or 0.0)
             p["y"] = float(self.ent_plate_y.get() or 0.0)
             p["z"] = float(self.ent_plate_z.get() or 0.0)
@@ -4161,6 +4304,13 @@ class ArmorBuilder3DApp:
                         pr["attack_yaw"] = ay_v
                     elif "attack_yaw" in pr:
                         del pr["attack_yaw"]
+                if hasattr(self, "ent_proj_attack_pitch"):
+                    ap_s = self.ent_proj_attack_pitch.get().strip()
+                    ap_v = float(ap_s) if ap_s else 0.0
+                    if abs(ap_v) > 1e-6:
+                        pr["attack_pitch"] = ap_v
+                    elif "attack_pitch" in pr:
+                        del pr["attack_pitch"]
                 if hasattr(self, "ent_proj_spin"):
                     sp_s = self.ent_proj_spin.get().strip()
                     sp_v = float(sp_s) if sp_s else 0.0
