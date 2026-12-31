@@ -32,7 +32,7 @@ from version import APP_VERSION
 from mesh_utils import simplify_mesh_grid, decimate_mesh_to_target, parse_3d_model_file
 
 __version__ = APP_VERSION
-__module_version__ = "9.11.0"
+__module_version__ = "9.13.0"
 
 
 def make_json_serializable(obj):
@@ -261,6 +261,8 @@ def generate_3d_shell_mesh(pr, is_selected, cutaway_active, rot_cam, project_3d)
         stype = "APCR_HOLLOW" if ("HOLLOW" in raw_type) else "APCR"
     elif "HESH" in raw_type or "HEP" in raw_type:
         stype = "HESH"
+    elif "SAPHECBC" in raw_type or "SAPCBC" in raw_type:
+        stype = "SAPHECBC"
     elif "APHECBC" in raw_type:
         stype = "APHECBC"
     elif "APCBC" in raw_type:
@@ -424,6 +426,31 @@ def generate_3d_shell_mesh(pr, is_selected, cutaway_active, rot_cam, project_3d)
             (0.65 * L, 0.80 * R, "#42A5F5", 0.0, "#1A237E"),             # Projectile steel body tip inside cap
             (0.70 * L, 0.68 * R, "#42A5F5", 0.0, "#42A5F5"),             # Soft steel penetrative cap blunt dome
             (0.85 * L, 0.40 * R, "#78909C", 0.0, "#111722"),             # Hollow ballistic windscreen
+            (1.00 * L, 0.001, "#90A4AE", 0.0, "#90A4AE"),                # Windscreen sharp tip
+        ]
+
+    elif stype == "SAPHECBC":
+        L = custom_length if custom_length else calibre_m * 4.8  # Elongated naval SAPHE-CBC (e.g. 130mm PB-46A)
+        cav = compute_aphe_cavity_geometry(
+            calibre_mm, L * 1000.0, pr.get("he_filler_g", None),
+            pr.get("he_type", "TNT"), "SAPHECBC"
+        )
+        r_cav = cav["r_cav_m"]
+        x_c0 = min(0.30 * L, max(0.07 * L, cav["x_start_m"]))
+        x_c1 = min(0.63 * L, max(x_c0 + 0.04 * L, cav["x_end_m"]))
+        he_col = "#FFA000" if r_cav > 0.0 else "#1A237E"
+        stations = [
+            (0.00 * L, 0.92 * R, "#263238", 0.22 * R, "#8E24AA"),        # Boattail base / base delay fuze
+            (0.06 * L, 1.03 * R, "#D84315", 0.22 * R, "#8E24AA"),        # Copper driving band start
+            (x_c0,     1.03 * R, "#D84315", r_cav,    he_col),           # Naval SAP explosive cavity start
+            (0.16 * L, 1.03 * R, "#D84315", r_cav,    he_col),           # Copper driving band end
+            (x_c1,     R,        "#283593", 0.55 * r_cav, he_col),       # Large burster cavity forward wall
+            (max(x_c1 + 0.01 * L, 0.48 * L), R, "#283593", 0.0, "#1A237E"),
+            (0.50 * L, R, "#283593", 0.85 * R, "#1A237E"),               # Forged AP cap skirt start
+            (0.60 * L, R, "#42A5F5", 0.55 * R, "#1A237E"),               # Forged AP cap shoulder
+            (0.68 * L, 0.78 * R, "#42A5F5", 0.0, "#1A237E"),             # Naval SAP body tip inside cap
+            (0.78 * L, 0.52 * R, "#42A5F5", 0.0, "#42A5F5"),             # Forged AP cap blunt dome
+            (0.88 * L, 0.34 * R, "#78909C", 0.0, "#111722"),             # Hollow ballistic windscreen
             (1.00 * L, 0.001, "#90A4AE", 0.0, "#90A4AE"),                # Windscreen sharp tip
         ]
 
@@ -2785,7 +2812,7 @@ class ArmorBuilder3DApp:
             k_drag = 0.000240  # Lightweight sub-calibre loses velocity rapidly
         elif ptype == "HEAT":
             k_drag = 0.000020  # Rocket/fin-stabilized warhead (penetration is velocity-independent)
-        elif ptype in ("APCBC", "APHECBC"):
+        elif ptype in ("APCBC", "APHECBC", "SAPHECBC"):
             k_drag = 0.000125  # Aerodynamic ballistic cap (~115 m/s per km)
         else:
             k_drag = 0.000160  # Uncapped AP / HE / HESH
@@ -3657,9 +3684,9 @@ class ArmorBuilder3DApp:
         if he_type not in EXPLOSIVE_TYPES:
             he_type = DEFAULT_EXPLOSIVE_BY_SHELL.get(ptype, "RDX_WAX")
 
-        has_he = ptype in ("APHE", "APHECBC", "HE", "HESH")
+        has_he = ptype in ("APHE", "APHECBC", "SAPHECBC", "HE", "HESH")
         self.cbo_proj_he_type.set(he_type)
-        if ptype in ("APHE", "APHECBC"):
+        if ptype in ("APHE", "APHECBC", "SAPHECBC"):
             cav = compute_aphe_cavity_geometry(cal, length_mm, pr.get("he_filler_g", None), he_type, ptype)
             max_g = max(10.0, round(cav["max_filler_g"], 0))
             cur_g = cav["he_filler_g"]
@@ -3835,7 +3862,7 @@ class ArmorBuilder3DApp:
                 elif "fuze_sensitivity_mm" in pr:
                     del pr["fuze_sensitivity_mm"]
             self._update_analytical_pen_label(pr)
-            if hasattr(self, "ent_proj_he_g") and str(pr.get("type", "")).upper() in ("APHE", "APHECBC", "HE", "HESH"):
+            if hasattr(self, "ent_proj_he_g") and str(pr.get("type", "")).upper() in ("APHE", "APHECBC", "SAPHECBC", "HE", "HESH"):
                 he_s = self.ent_proj_he_g.get().strip()
                 if he_s:
                     pr["he_filler_g"] = max(0.0, float(he_s))
@@ -3846,7 +3873,7 @@ class ArmorBuilder3DApp:
                 cal = float(pr.get("calibre", 88.0) or 88.0)
                 spd = float(pr.get("speed", 1000.0) or 1000.0)
                 fdelay = float(pr.get("fuze_delay", 0.0) or 0.0)
-                if ptype in ("APHE", "APHECBC"):
+                if ptype in ("APHE", "APHECBC", "SAPHECBC"):
                     length_mm = float(pr.get("length", 0.0) or 0.0) or (cal * 3.6)
                     cav = compute_aphe_cavity_geometry(cal, length_mm, pr.get("he_filler_g", None), pr.get("he_type", "RDX_WAX"), ptype)
                     self._updating_he_slider = True

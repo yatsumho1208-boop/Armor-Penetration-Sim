@@ -10,7 +10,8 @@ Format adheres to [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) and [
 
 | Version | Release Date | Primary Highlights | Status |
 | :--- | :--- | :--- | :--- |
-| **[v9.12.0](#9120---2026-12-27)** | Dec 27, 2026 | 🔬 **Constitutive Physics & Armor-Steel Calibration**: **Triaxial RHA/CHA/HHS/FHA Tensile Petaling (`14–22%`) & Confined Shear Plugging (`55%`, `ep_pl > 0.45`, `rubble_cap = 0.08Y`)**, **Two-Stage Bažant Crack-Band Fracture (`dx/7.5 mm` + `CHA`/`HHS` ASB)**, **Grüneisen Shock Heating + Latent Melt Arrest (`Cp_eff`) & `rho0` Debris-Heating Fix (`1,669 K → 727 K`)**, **4-Case HD Calibration** (De Marre `-1.0%` / `+1.9%` vs `410.5 m/s`, Oblique `60°` Clean Ricochet, Tiger I `80.1%` Core / `98.7%` HE & Pz IV `63.6%` HE / `100%` Fuze vs T-34 `45 mm @ 60°`), **Dynamic HUD `APP_VERSION` Sync** | **Current** |
+| **[v9.13.0](#9130---2026-12-31)** | Dec 31, 2026 | 🧩 **Solver Modularization, Oblique Drag Calibration, `SAPHECBC` (SU-100Y), Opt-In `HEAT v2` & Native Viewer Parity**: Split `mpm_solver_gpu.py` (`4,199 → 916` lines) into `mpm_cpu_kernels.py` + `mpm_gpu_core.py` (+ fixed latent CPU `block_active` crash), calibrated steel oblique bite (`De Marre -0.8%`, `60°` ricochet `471 m/s`, `Pz IV` T-34 `81.8%` HE, `Tiger II` SP `+55.4°`), added **`SAPHECBC`** naval shell type + **`130mm PB-46A` (SU-100Y, `2,350 g TNT`)** (`42` ammo presets), added opt-in pure JWL-driven **`--heat-model v2`** sandbox study, expanded `validate_physics.py` + fixed CLI `--help` / `--gif` `elevation = 0°`, and updated `APS_FrameViewer.exe` to `v9.13.0` with **Volumetric HE Fire/Smoke Plumes** & **A/B Split-Screen Compare** | **Current** |
+| **[v9.12.0](#9120---2026-12-27)** | Dec 27, 2026 | 🔬 **Constitutive Physics & Armor-Steel Calibration**: **Triaxial RHA/CHA/HHS/FHA Tensile Petaling (`14–22%`) & Confined Shear Plugging (`55%`, `ep_pl > 0.45`, `rubble_cap = 0.08Y`)**, **Two-Stage Bažant Crack-Band Fracture (`dx/7.5 mm` + `CHA`/`HHS` ASB)**, **Grüneisen Shock Heating + Latent Melt Arrest (`Cp_eff`) & `rho0` Debris-Heating Fix (`1,669 K → 727 K`)**, **4-Case HD Calibration** (De Marre `-1.0%` / `+1.9%` vs `410.5 m/s`, Oblique `60°` Clean Ricochet, Tiger I `80.1%` Core / `98.7%` HE & Pz IV `63.6%` HE / `100%` Fuze vs T-34 `45 mm @ 60°`), **Dynamic HUD `APP_VERSION` Sync** | Verified |
 | **[v9.11.0](#9110---2026-12-27)** | Dec 27, 2026 | 💥 **Authentic Mechanical Setback APHE Base-Fuze (`fuze_sensitivity_mm` Striker Integrator — Zero False Arming on Oak Wood/Sandbags)**, ⚡ **Sparse `2×2×2` Sub-Block GPU `grid_op` (8× Fewer Threads) + Hoisted `p2g` Block Marking + Material-Aware Dynamic Adaptive CFL (`c_L_max` + Shock-Pressure Scaling, `~0.9–1.0 ms/substep` @ 153k HD)**, 📊 **Quantitative Ballistics Validation Suite (`tests/validate_physics.py`: De Marre, Lanz-Odermatt / Tate-Alekseevskii, Gel + CFL, Setback Fuze Filter)** | Verified |
 | **[v9.10.0](#9100---2026-12-27)** | Dec 27, 2026 | 🛢️ **Hollow Cylinder / Pipe (`inner_radius`) + 1-Click `🛢️ + Pipe` & `🧱 + Slat Cage` Rod Array (`15` Plate Presets)**, 🚀 **Native Rust GPU Viewer `APS_FrameViewer.exe` v9.10.0 (`wgpu` Readback, `📸 Snap` PNG, Non-Blocking GPU `.mp4` / Pure-Rust `.gif` Export, Director Mode Keyframes, 2-Point `mm` Caliper Ruler, Viewport HUD `H`, Persistent Material Colors)**, 📦 **Auto GitHub Releases Publishing on `v*` Tags** | Verified |
 | **[v9.9.0](#990---2026-12-26)** | Dec 26, 2026 | 🛡️ **6-Field Multi-Plate Contact Decoupling (`Field 5: t2` Alternating Parity + Removed Redundant `grid_m`/`grid_v` Atomics)**, 🎯 **APIC-Synced COM Rifling Spin (`C_init = W_spin`, `|L_end|/|L_0| = 1.0001`) + Separate `Attack Pitch`/`Attack Yaw` & `⚡ Auto Spin`**, 🔩 **New `cylinder` / `rod` Armor Shape (`thickness = radius`, Vertical Y Default + `Roll [°]` UI + 3D Shaded Preview + 1-Click `cylinder_rod.json` Preset)** | Verified |
@@ -60,6 +61,42 @@ Format adheres to [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) and [
 | **[v8.4.1](#841---2026-10-27)** | Oct 27, 2026 | 🎯 **Terminal Ballistics Physics Recalibration**, 🛡️ **Armor Over-Strength Fixed**, 📉 **Compressive Failure Strain Capped**, ⛰️ **Failed Rubble Shear Limits** | Verified |
 | **[v8.4.0](#840---2026-10-27)** | Oct 27, 2026 | 🔄 **Complete BHN Hardness Removal & Revert**, 🎯 **3D Shell Nose-Tip Coordinate Alignment**, 🌐 **Arena Domain Resizing & Persistence**, 📦 **3D Domain Constraint Wireframe Box**, 📥 **3D CAD Model Importer (.stl/.obj)** | Verified |
 | **[v8.3.0](#830---2026-10-27)** | Oct 27, 2026 | 🎨 **Complete Dark Theme Overhaul** (Zero White Backgrounds), ⏱️ **HESH Fuze Delay Halved** | Verified |
+
+---
+
+## [9.13.0] - 2026-12-31
+
+### Added & Improved
+- **Modular 3-File Hydrocode Architecture (`mpm_cpu_kernels.py`, `mpm_gpu_core.py`, `mpm_solver_gpu.py`):**
+  - Split the monolithic `4,199`-line `mpm_solver_gpu.py` into **`mpm_cpu_kernels.py`** (`1,615` lines, Numba CPU fallback), **`mpm_gpu_core.py`** (`1,728` lines, GPU probes + `TaichiMPMCore`), and slim **`mpm_solver_gpu.py`** (`916` lines, `MPMSolver3D` orchestrator with full backwards-compatible re-exports).
+  - **Caught & fixed latent CPU fallback crash:** Removed two stray GPU-only `block_active` pastes (`ti.max`, `self.nx`, `self.block_active`) inside CPU `p2g_kernel_cpu` (`--device cpu` verified `40,887` pts, `NaN = 0`, `3.6–3.9 ms/substep`).
+- **Steel Oblique Drag Calibration (`mpm_gpu_core.py` & `mpm_cpu_kernels.py`, CPU & GPU Parity):**
+  - Preserved heavy-metal APFSDS (`rho_B > 12,000 kg/m³`) untouched while raising steel AP hydrodynamic bite threshold (`0.25–0.65 → 0.90–1.80 GPa`) and lowering partial crater-lip interlock (`psi_lock → 0.25·psi_lock`, `normal_gate 140..320 m/s`) so sloped `52°–60°` plates don't weld `v_tan = 0`.
+- **New `SAPHECBC` Naval Shell Type & SU-100Y `130mm PB-46A` Preset (`material_models_3d.py`, `simulator_v8.py`, `armor_builder_3d.py`, `presets/ammunition/130mm_pb46a_saphecbc.json`):**
+  - Added `SHELL_SAPHECBC = 15` (`SAPHECBC`/`SAPHE-CBC`/`SAPCBC` aliases), enlarged naval burster cavity (`0.07–0.64 L`, `0.78 R`), `TNT` default, `0.84×` De Marre factor, 3D cutaway preview, and setback fuze wiring (`42` ammo presets total).
+  - **`130mm PB-46A` (`SU-100Y`):** `640 mm`, `870 m/s`, `2,350 g TNT` (`8,084` HE pts, `yield = 0.97×`, `wall = 24.3 mm`), `19 mm` setback sensitivity.
+- **Opt-In Experimental Hydrocode `HEAT v2` (`--heat-model v2` / `"heat_model": "v2"`, CPU & GPU Parity):**
+  - Disabled all scripted BMPT liner overrides (`v_collapse`, `v_jet`, `dv_in`, `0.15·v_t`, `0.65/0.35` G2P blend, and `jet_v_scale`) and kept detonated explosive gas in Field 1 so JWL pressure drives copper liner collapse directly. **Default remains `"v1"`** because `2.5 mm` is not yet grid-converged (`PG-7VL` `vTip_max`: `1,891 → 3,472 m/s` from `3.5 → 2.5 mm`).
+- **Native Rust GPU Viewer `APS_FrameViewer.exe` v9.13.0 Parity (`native_viewer/`):**
+  - Bumped `Cargo.toml` and UI header to **`v9.13.0`**.
+  - Added **Volumetric HE Fire → Charcoal Smoke Plume** pass in `particles.wgsl` / `renderer.rs` / `app.rs` (default ON, zero extra pipelines/bind groups).
+  - Added **A/B Split-Screen Run Comparison** (lazy dual `SceneRenderer`, synced camera/slice/mode, draggable split slider & A/B labels). *(Compiled via GitHub Actions CI.)*
+- **CLI Fixes & Validation Lock-In (`simulator_v8.py`, `tests/validate_physics.py`):**
+  - Escaped `%` in `argparse` help strings (fixing `--help` `TypeError`), enforced explicit `elevation=0.0` on `--gif`/`--mp4`, and added **Tiger I** & **Pz IV vs T-34 (`45 mm @ -60°`)** checks into `tests/validate_physics.py`.
+
+### Verification
+- `tests/run_regression.py --quick`: `16/16` `.py` modules, `42` ammo | `15` plate | `12` armor/scenario presets (`0` errors, zero Tkinter leak).
+- **HD (`5.0 mm`) Stage 2 Calibration (`NaN = 0` on all 6 shots):**
+  - De Marre `88 mm` vs `100 mm @ 0°`: **`407.2 m/s` (`-0.8%` vs `410.5 m/s`), `96.8%` behind**.
+  - Oblique `60°` `76 mm M79` vs `80 mm @ -60°`: **`0.0%` behind, `+49.9°` clean ricochet, `471.0 m/s`** (`+60.6 m/s` less sliding drag).
+  - Tiger I `88 mm` vs T-34 `45 mm @ -60°`: **`91.0%` core / `96.9%` HE / `100%` fuze, `303.6 m/s`**.
+  - Pz IV `75 mm` vs T-34 `45 mm @ -60°`: **`32.7%` core / `81.8%` HE / `100%` fuze, `162.1 m/s` (`+34.9°`)**.
+  - Tiger II `88 mm` vs Super Pershing (3-plate): **`558.7 m/s` (`+1.1°`) after P2, `+55.4°` deflect** off main CHA hull (improved from `+72.9°`).
+  - SU-100Y `130 mm PB-46A` vs `100 mm @ -20°`: **`97.3%` core / `97.4%` HE / `100%` fuze, `804.8 m/s`, `P_max = 122.7 GPa`, `T_max = 4,500 K`**.
+- **HEAT `v1` vs `v2` Sandbox Study (`sandbox/heat_lab/run_heat_v2_study.py`, `NaN = 0`, `0` cap hits):**
+  - `PG-7VL`: `v1 @ 3.5 mm` `vTip_max = 7,324 m/s`, `44 mm` (`33.7%` `KE/E_HE`) vs `v2 @ 3.5 mm` `1,891 m/s`, `21 mm` (`20.9%`) vs `v2 @ 2.5 mm` `3,472 m/s`, `34 mm` (`21.9%`).
+  - `Panzerfaust 60`: `v1 @ 3.5 mm` `7,492 m/s`, `117 mm` (`29.6%`) vs `v2 @ 2.5 mm` `3,010 m/s`, `0 mm` in `270 µs` (`8.6%`).
+  - `120 mm DM12`: `v1 @ 3.5 mm` `8,840 m/s`, `159 mm` (`52.4%`) vs `v2 @ 2.5 mm` `5,472 m/s`, `89 mm` (`35.1%`).
 
 ---
 

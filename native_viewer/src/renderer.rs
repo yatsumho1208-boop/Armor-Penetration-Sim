@@ -195,6 +195,7 @@ pub struct SceneRenderer {
     pub egui_tex_id: Option<egui::TextureId>,
     pub upload_ms: f32,
     pub present_mat_mask: u32,
+    pub smoke_plume: bool,
     last_domain: [f32; 3],
     last_light: bool,
 }
@@ -797,6 +798,7 @@ impl SceneRenderer {
             egui_tex_id: None,
             upload_ms: 0.0,
             present_mat_mask: 0,
+            smoke_plume: true,
             last_domain: default_dom,
             last_light: false,
         }
@@ -932,7 +934,9 @@ impl SceneRenderer {
                     VisualMode::Stress => cmap_stress(stress.map(|a| a[i]).unwrap_or(0.0)),
                     VisualMode::Temperature => cmap_temperature(t_val),
                 };
-                let alpha = if translucent_xray && mode == VisualMode::Material {
+                let alpha = if mode == VisualMode::Material && self.smoke_plume && m == 3 {
+                    if t_val > 1500.0 { 0.48 } else { 0.34 }
+                } else if translucent_xray && mode == VisualMode::Material {
                     translucent_alpha(m)
                 } else {
                     1.0
@@ -955,11 +959,12 @@ impl SceneRenderer {
             })
             .collect();
 
-        let has_trans = translucent_xray
-            && mode == VisualMode::Material
-            && (0..upload_n)
-                .into_par_iter()
-                .any(|k| is_translucent_mat(mats[k * upload_stride] as u32));
+        let has_trans = mode == VisualMode::Material
+            && (translucent_xray || self.smoke_plume)
+            && (0..upload_n).into_par_iter().any(|k| {
+                let m = mats[k * upload_stride] as u32;
+                (translucent_xray && is_translucent_mat(m)) || (self.smoke_plume && m == 3)
+            });
 
         if upload_n > self.particle_capacity {
             let new_cap = ((upload_n as f64 * 1.25) as usize).min(max_fit).max(upload_n);

@@ -1,0 +1,17 @@
+{
+  "preset_type": "ammunition",
+  "version": "9.13.0",
+  "id": "130mm_pb46a_saphecbc",
+  "name": "130mm PB-46A SAPHE-CBC (SU-100Y)",
+  "type": "SAPHECBC",
+  "calibre": 130.0,
+  "length_mm": 640.0,
+  "speed": 870.0,
+  "spin_rpm": 13385.0,
+  "he_filler_g": 2350.0,
+  "he_type": "TNT",
+  "fuze_delay": 0.0003,
+  "fuze_sensitivity_mm": 19.0,
+  "platform": "130mm — B-13 L/50 Naval Gun (SU-100Y)",
+  "description": "Soviet SU-100Y 130mm B-13 naval semi-armor-piercing capped ballistic-capped shell with massive 2.35 kg TNT burster charge."
+}

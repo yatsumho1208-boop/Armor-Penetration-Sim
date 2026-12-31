@@ -13,7 +13,7 @@ import numpy as np
 from version import APP_VERSION
 
 __version__ = APP_VERSION
-__module_version__ = "9.7.0"
+__module_version__ = "9.13.0"
 
 # ---------------------------------------------------------------------------
 # Material ID Classifications
@@ -230,6 +230,7 @@ EXPLOSIVE_TYPES = {
 DEFAULT_EXPLOSIVE_BY_SHELL = {
     "APHE": "A_IX_2",
     "APHECBC": "RDX_WAX",
+    "SAPHECBC": "TNT",
     "HE": "TNT",
     "HESH": "COMP_B",
     "HEAT": "COMP_B",
@@ -261,6 +262,11 @@ def compute_aphe_cavity_geometry(calibre_mm: float, length_mm: float, he_filler_
         x_start_m = l_m * 0.06
         x_end_max = l_m * 0.56
         r_max_frac = 0.72
+    elif st_u in ("SAPHECBC", "SAPHE-CBC", "SAPCBC"):
+        # Naval Semi-Armor-Piercing Capped Ballistic-Capped (e.g. 130mm PB-46A): longer, wider HE burster
+        x_start_m = l_m * 0.07
+        x_end_max = l_m * 0.64
+        r_max_frac = 0.78
     else:  # APHECBC
         x_start_m = l_m * 0.08
         x_end_max = l_m * 0.48
@@ -273,8 +279,9 @@ def compute_aphe_cavity_geometry(calibre_mm: float, length_mm: float, he_filler_
 
     # Default historic filler when None is supplied
     if he_filler_g is None:
-        # Calibre-scaled historical baseline (~22% of max cavity capacity)
-        he_g = round(max_filler_g * (0.28 if st_u == "APHE" else 0.22), 1)
+        # Calibre-scaled historical baseline (~22% of max cavity capacity; ~55% for naval SAPHE-CBC)
+        def_frac = 0.55 if st_u in ("SAPHECBC", "SAPHE-CBC", "SAPCBC") else (0.28 if st_u == "APHE" else 0.22)
+        he_g = round(max_filler_g * def_frac, 1)
     else:
         he_g = max(0.0, min(float(he_filler_g), max_filler_g * 1.25))
 
@@ -338,6 +345,7 @@ SHELL_APHECBC = 11
 SHELL_HVAP = 12
 SHELL_FMJ = 13
 SHELL_JHP = 14
+SHELL_SAPHECBC = 15
 
 SHELL_NAME_MAP = {
     "AP": SHELL_AP,
@@ -349,6 +357,9 @@ SHELL_NAME_MAP = {
     "APCBC": SHELL_APCBC,
     "APHECBC": SHELL_APHECBC,
     "APHE-CBC": SHELL_APHECBC,
+    "SAPHECBC": SHELL_SAPHECBC,
+    "SAPHE-CBC": SHELL_SAPHECBC,
+    "SAPCBC": SHELL_SAPHECBC,
     "APCR": SHELL_APCR,
     "HVAP": SHELL_HVAP,
     "APCR_HOLLOW": SHELL_APCR_HOLLOW,
@@ -368,6 +379,7 @@ DEFAULT_SHELL_FUZE_DELAYS = {
     SHELL_APC: 0.0,
     SHELL_APCBC: 0.0,
     SHELL_APHECBC: 0.00030,
+    SHELL_SAPHECBC: 0.00030,
     SHELL_APCR: 0.0,
     SHELL_HVAP: 0.0,
     SHELL_APCR_HOLLOW: 0.0,
@@ -396,7 +408,9 @@ def get_default_fuze_delay(shell_type_or_name, calibre_mm=None, speed_ms=None) -
             stype_id = SHELL_NAME_MAP[key]
         else:
             norm = key.replace("-", "").replace(" ", "").replace("_", "")
-            if "APHECBC" in norm:
+            if "SAPHECBC" in norm or "SAPCBC" in norm:
+                stype_id = SHELL_SAPHECBC
+            elif "APHECBC" in norm:
                 stype_id = SHELL_APHECBC
             elif "APHE" in norm:
                 stype_id = SHELL_APHE
@@ -423,7 +437,7 @@ def get_default_fuze_delay(shell_type_or_name, calibre_mm=None, speed_ms=None) -
         spd_factor = max(0.5, min(2.0, 730.0 / max(250.0, spd)))
         return round(base_delay * cal_factor * spd_factor, 5)
 
-    if stype_id in (SHELL_APHE, SHELL_APHECBC) and calibre_mm is not None and float(calibre_mm) > 0.0:
+    if stype_id in (SHELL_APHE, SHELL_APHECBC, SHELL_SAPHECBC) and calibre_mm is not None and float(calibre_mm) > 0.0:
         cal = float(calibre_mm)
         cal_factor = max(0.6, min(2.0, (cal / 88.0) ** 0.5))
         return round(base_delay * cal_factor, 5)
@@ -536,6 +550,9 @@ def estimate_analytical_penetration_mm(proj_dict: dict, obliquity_deg: float = 0
     pen_0 = (mass_kg ** 0.55) * (spd ** 1.43) / ((d_eff ** 0.65) * 1950.0)
     if ptype in ("APCBC", "APHECBC"):
         pen_ob = pen_0 * (cos_t ** 1.15)  # Capped shell resists oblique shatter
+    elif ptype in ("SAPHECBC", "SAPHE-CBC", "SAPCBC"):
+        pen_0 *= 0.84  # Thinner naval SAP wall trades peak penetration for massive HE burster
+        pen_ob = pen_0 * (cos_t ** 1.20)
     elif is_subcal:
         pen_ob = pen_0 * (cos_t ** 1.55)  # Rigid WC core loses efficiency sharply on steep slopes
     else:

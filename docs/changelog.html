@@ -251,7 +251,21 @@
 
     <div class="release latest">
       <div class="rel-top">
-        <div class="rel-ver">v9.12.0 <span class="pill-new" style="margin-left:8px;vertical-align:middle;">Current</span></div>
+        <div class="rel-ver">v9.13.0 <span class="pill-new" style="margin-left:8px;vertical-align:middle;">Current</span></div>
+        <div class="rel-date">Dec 31, 2026</div>
+      </div>
+      <ul class="rel-list">
+        <li><strong>&#x1F9E9; Modular 3-File Hydrocode Split &amp; CPU Fallback Fix:</strong> Split <code>mpm_solver_gpu.py</code> (<code>4,199 &rarr; 916</code> lines) into <code>mpm_cpu_kernels.py</code>, <code>mpm_gpu_core.py</code>, and <code>mpm_solver_gpu.py</code> with full backwards-compatible re-exports, and removed two stray GPU-only <code>block_active</code> pastes from <code>p2g_kernel_cpu</code> (rescuing <code>--device cpu</code>, verified <code>NaN = 0</code>).</li>
+        <li><strong>&#x1F6E1;&#xFE0F; Steep-Slope Oblique Drag Calibration (CPU &amp; GPU):</strong> Raised steel AP hydrodynamic bite threshold (<code>0.90&ndash;1.80 GPa</code>) and reduced partial crater-lip interlock (<code>0.25&times;</code>) while leaving APFSDS untouched. HD verified: <strong>De Marre <code>88 mm</code></strong> <code>407.2 m/s</code> (<code>-0.8%</code>); <strong>Oblique <code>60&deg;</code></strong> clean ricochet at <code>471.0 m/s</code> (<code>+60.6 m/s</code> less sliding drag); <strong>Tiger I vs T-34</strong> <code>91.0%</code> core; <strong>Pz IV vs T-34</strong> <code>81.8%</code> HE; <strong>Tiger II vs Super Pershing</strong> <code>+55.4&deg;</code> deflect (down from <code>+72.9&deg;</code>).</li>
+        <li><strong>&#x1F4A5; New <code>SAPHECBC</code> Naval Shell &amp; SU-100Y <code>130mm PB-46A</code>:</strong> Added <code>SHELL_SAPHECBC = 15</code> with enlarged burster cavity (<code>0.07&ndash;0.64 L</code>, <code>0.78 R</code>), 3D cutaway preview, and <code>130mm_pb46a_saphecbc.json</code> (<code>2,350 g TNT</code>, <code>8,084</code> pts, <code>yield = 0.97&times;</code>, <code>97.3%</code> core / <code>97.4%</code> HE behind <code>100 mm @ -20&deg;</code>, <code>42</code> ammo presets).</li>
+        <li><strong>&#x1F52C; Opt-In Experimental <code>HEAT v2</code> Sandbox (<code>--heat-model v2</code>):</strong> Pure JWL-driven copper liner collapse with all scripted BMPT overrides disabled (default remains <code>v1</code>; energy ledger closes cleanly at <code>8.6&ndash;35.1% KE/E_HE</code> with <code>0</code> cap hits and <code>NaN = 0</code>, while <code>2.5 mm</code> shows ongoing grid convergence).</li>
+        <li><strong>&#x1F680; Native Rust GPU Viewer v9.13.0 Parity &amp; CLI Fixes:</strong> Added <strong>Volumetric HE Fire &rarr; Smoke Plume</strong> rendering and <strong>A/B Split-Screen Run Comparison</strong> to <code>APS_FrameViewer.exe</code> (CI build), fixed <code>simulator_v8.py --help</code> <code>%</code> crash &amp; default <code>elevation = 0&deg;</code> GIF/MP4 export, and locked T-34 checks into <code>tests/validate_physics.py</code>.</li>
+      </ul>
+    </div>
+
+    <div class="release">
+      <div class="rel-top">
+        <div class="rel-ver">v9.12.0</div>
         <div class="rel-date">Dec 27, 2026</div>
       </div>
       <ul class="rel-list">

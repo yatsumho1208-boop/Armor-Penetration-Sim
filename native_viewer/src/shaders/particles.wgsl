@@ -124,7 +124,8 @@ fn vs_main(@builtin(vertex_index) vid: u32, @builtin(instance_index) iid: u32) -
     if (is_spall == 1u) {
         r_mul = r_mul * u.params.y;
     }
-    let rad = u.params.x * r_mul * select(1.0, min(1.35, sqrt(f32(stride))), stride > 1u);
+    let rad_base = u.params.x * r_mul * select(1.0, min(1.35, sqrt(f32(stride))), stride > 1u);
+    let rad = select(rad_base, rad_base * 1.85, pass_mode == 1u && mat_id == 3u);
     let z_center = max(u.cam_pos.w + 0.001, dot(pos - u.cam_pos.xyz, u.cam_fwd.xyz));
 
     var quad = QUAD;
@@ -178,8 +179,31 @@ fn fs_translucent(v_in: VsOut) -> @location(0) vec4<f32> {
     let spec = pow(max(0.0, dot(n, half_vec)), 32.0) * 0.45;
     let fresnel = pow(1.0 - nz, 3.0);
 
-    var base = v_in.color.rgb;
     let mat_id = v_in.v_flags & 31u;
+    let temp_k = v_in.v_meta.x;
+
+    // Volumetric HE Fireball -> Charcoal Smoke Puff (mat_id == 3)
+    if (mat_id == 3u) {
+        let falloff = (1.0 - r2) * (1.0 - r2);
+        var puff = vec3<f32>(0.18, 0.19, 0.22);
+        var alpha_p = 0.30;
+        if (temp_k > 2200.0) {
+            let f = clamp((temp_k - 2200.0) / 1400.0, 0.0, 1.0);
+            puff = mix(vec3<f32>(1.0, 0.56, 0.14), vec3<f32>(1.0, 0.94, 0.72), f);
+            alpha_p = 0.48;
+        } else if (temp_k > 1100.0) {
+            let f = clamp((temp_k - 1100.0) / 1100.0, 0.0, 1.0);
+            puff = mix(vec3<f32>(0.88, 0.22, 0.04), vec3<f32>(1.0, 0.56, 0.14), f);
+            alpha_p = 0.42;
+        } else {
+            let f = clamp((temp_k - 420.0) / 680.0, 0.0, 1.0);
+            puff = mix(vec3<f32>(0.17, 0.18, 0.21), vec3<f32>(0.52, 0.23, 0.12), f);
+            alpha_p = 0.32;
+        }
+        return vec4<f32>(puff, clamp(falloff * alpha_p, 0.0, 0.50));
+    }
+
+    var base = v_in.color.rgb;
     let dmg = v_in.v_meta.y;
     // Frosted white-blue shatter craze on damaged glass/ice
     if ((mat_id == 25u || mat_id == 29u) && dmg > 0.25) {
@@ -190,7 +214,6 @@ fn fs_translucent(v_in: VsOut) -> @location(0) vec4<f32> {
     var lit = base * (0.30 + 0.74 * ndl + fill) + vec3<f32>(spec);
 
     // Subtle emissive thermal glow for hot particles
-    let temp_k = v_in.v_meta.x;
     if (temp_k > 850.0) {
         let glow = clamp((temp_k - 850.0) / 2400.0, 0.0, 1.0);
         let ember = mix(vec3<f32>(1.0, 0.30, 0.05), vec3<f32>(1.0, 0.92, 0.65), glow);

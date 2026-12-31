@@ -27,7 +27,7 @@ from material_models_3d import (
     MAT_GLASS, MAT_LEAD, MAT_BONE, MAT_WOOD, MAT_ICE, MAT_COMPOSITE, DENSITY_MAP,
     SHELL_AP, SHELL_HE, SHELL_APHE, SHELL_APC, SHELL_APCBC, SHELL_APCR,
     SHELL_APFSDS, SHELL_HEAT, SHELL_HESH, SHELL_CUSTOM, SHELL_APCR_HOLLOW,
-    SHELL_APHECBC, SHELL_HVAP, SHELL_FMJ, SHELL_JHP, SHELL_NAME_MAP, get_default_fuze_delay, compute_apfsds_geometry,
+    SHELL_APHECBC, SHELL_HVAP, SHELL_FMJ, SHELL_JHP, SHELL_SAPHECBC, SHELL_NAME_MAP, get_default_fuze_delay, compute_apfsds_geometry,
     EXPLOSIVE_TYPES, DEFAULT_EXPLOSIVE_BY_SHELL, compute_aphe_cavity_geometry,
     eval_curved_plate_surface,
     FUZE_CONTACT, FUZE_INERTIAL_DECEL, FUZE_CRUSH, FUZE_TIME_DELAY,
@@ -38,7 +38,7 @@ from data_logger_3d import DataLogger3D
 from version import APP_VERSION
 
 __version__ = APP_VERSION
-__module_version__ = "9.12.0"
+__module_version__ = "9.13.0"
 
 
 # ---------------------------------------------------------------------------
@@ -1068,6 +1068,8 @@ def create_3d_shell_projectile(solver, proj_dict, spacing, target_pos=(0.9, 0.5,
         ld_ratio = 2.6
     elif shell_type in [SHELL_APCBC, SHELL_APHECBC]:
         ld_ratio = 3.6
+    elif shell_type == SHELL_SAPHECBC:
+        ld_ratio = 4.8
     elif shell_type in [SHELL_APCR, SHELL_APCR_HOLLOW]:
         ld_ratio = 3.0
     elif shell_type == SHELL_HVAP:
@@ -1114,7 +1116,7 @@ def create_3d_shell_projectile(solver, proj_dict, spacing, target_pos=(0.9, 0.5,
         # Refine particle spacing for Munroe-Neumann conical copper liner so cone collapse is smooth and continuous
         p_spacing = min(spacing, max(0.0022, radius_m / 8.5))
         outer_r = radius_m
-    elif shell_type in [SHELL_AP, SHELL_APC, SHELL_APCBC, SHELL_APHECBC, SHELL_APHE]:
+    elif shell_type in [SHELL_AP, SHELL_APC, SHELL_APCBC, SHELL_APHECBC, SHELL_APHE, SHELL_SAPHECBC]:
         if "length" in proj_dict:
             length_m = float(proj_dict["length"]) / 1000.0
         else:
@@ -1187,13 +1189,13 @@ def create_3d_shell_projectile(solver, proj_dict, spacing, target_pos=(0.9, 0.5,
     he_spec = EXPLOSIVE_TYPES[he_type_key]
     raw_he_g = proj_dict.get("he_filler_g", None)
     aphe_cav = None
-    if shell_type in (SHELL_APHECBC, SHELL_APHE):
+    if shell_type in (SHELL_APHECBC, SHELL_APHE, SHELL_SAPHECBC):
         aphe_cav = compute_aphe_cavity_geometry(
             calibre_mm=calibre_mm,
             length_mm=length_m * 1000.0,
             he_filler_g=raw_he_g,
             he_type=he_type_key,
-            shell_type_str="APHE" if shell_type == SHELL_APHE else "APHECBC",
+            shell_type_str="APHE" if shell_type == SHELL_APHE else ("SAPHECBC" if shell_type == SHELL_SAPHECBC else "APHECBC"),
         )
 
     for i in range(nx):
@@ -1704,6 +1706,82 @@ def create_3d_shell_projectile(solver, proj_dict, spacing, target_pos=(0.9, 0.5,
                             in_projectile = False  # Hollow internal chamber inside windscreen!
 
                 # =========================================================================
+                # 5b. SAPHECBC: Naval Semi-Armor-Piercing CBC (e.g. SU-100Y 130mm PB-46A)
+                # =========================================================================
+                elif shell_type == SHELL_SAPHECBC:
+                    if x_axial <= length_m * 0.54:
+                        core_r = radius_m
+                    else:
+                        tip_prog = (x_axial - length_m * 0.54) / (length_m * 0.46 + 1e-9)
+                        core_r = radius_m * (1.0 - (tip_prog**1.1))
+
+                    if r <= core_r:
+                        is_base_fuze = (x_axial >= length_m * 0.02 and x_axial <= length_m * 0.10 and r <= radius_m * 0.22)
+                        if aphe_cav is not None and aphe_cav["r_cav_m"] > 0.0:
+                            cav_x0 = aphe_cav["x_start_m"]
+                            cav_x1 = aphe_cav["x_end_m"]
+                            cav_r0 = aphe_cav["r_cav_m"]
+                            cav_prog = max(0.0, (x_axial - cav_x0) / (max(1e-6, cav_x1 - cav_x0)))
+                            is_explosive_cavity = (
+                                (x_axial >= cav_x0) and (x_axial <= cav_x1) and
+                                (r <= cav_r0 * math.sqrt(max(0.0, 1.0 - 0.70 * cav_prog)))
+                            )
+                        else:
+                            is_explosive_cavity = False
+
+                        is_driving_band = (x_axial >= length_m * 0.06 and x_axial <= length_m * 0.16 and r > max(radius_m * 0.92, radius_m - p_spacing * 1.15))
+
+                        # Thinner-walled elongated naval SAP steel body ogive under forged cap
+                        x_body_ogive_start = length_m * 0.44
+                        x_body_tip = length_m * 0.68
+                        body_prog = max(0.0, (x_axial - x_body_ogive_start) / (x_body_tip - x_body_ogive_start + 1e-9))
+                        r_body = radius_m if x_axial <= x_body_ogive_start else radius_m * math.sqrt(max(0.0, 1.0 - min(1.0, body_prog)**2))
+                        is_in_steel_body = (x_axial <= x_body_tip and r <= r_body)
+
+                        # Soft Steel Forged AP Cap
+                        x_pcap_start = length_m * 0.50
+                        x_pcap_shoulder = length_m * 0.60
+                        x_pcap_tip = length_m * 0.78
+                        if x_axial <= x_pcap_shoulder:
+                            r_pcap = radius_m
+                        else:
+                            pcap_prog = (x_axial - x_pcap_shoulder) / (x_pcap_tip - x_pcap_shoulder + 1e-9)
+                            r_pcap = radius_m * (1.0 - 0.55 * (pcap_prog**1.3))
+                        is_in_pcap = (x_axial >= x_pcap_start and x_axial <= x_pcap_tip and r <= r_pcap and not is_in_steel_body)
+
+                        # Hollow Stamped Sheet-Steel Ballistic Windscreen
+                        t_bcap = max(p_spacing * 1.15, radius_m * 0.035)
+                        is_bcap_skin = (x_axial > length_m * 0.54 and r >= core_r - t_bcap)
+
+                        if is_base_fuze:
+                            in_projectile = True
+                            mat_curr = MAT_FUZE
+                            f_mode = FUZE_TIME_DELAY
+                            curr_delay = default_fuze_delay
+                        elif is_explosive_cavity:
+                            in_projectile = True
+                            mat_curr = MAT_EXPLOSIVE
+                            f_mode = FUZE_TIME_DELAY
+                            curr_delay = default_fuze_delay
+                        elif is_driving_band:
+                            in_projectile = True
+                            mat_curr = MAT_COPPER
+                            f_mode = SACRIFICIAL_JACKET
+                        elif is_in_steel_body:
+                            in_projectile = True
+                            mat_curr = MAT_PROJECTILE_STEEL
+                        elif is_in_pcap:
+                            in_projectile = True
+                            mat_curr = MAT_SOFT_STEEL
+                            f_mode = SACRIFICIAL_JACKET
+                        elif is_bcap_skin:
+                            in_projectile = True
+                            mat_curr = MAT_SOFT_STEEL
+                            f_mode = THIN_WINDSCREEN
+                        else:
+                            in_projectile = False
+
+                # =========================================================================
                 # 6. APC: Armour-Piercing Capped (without Ballistic Cap) (v8.10)
                 # =========================================================================
                 elif shell_type == SHELL_APC:
@@ -1927,17 +2005,20 @@ def create_3d_shell_projectile(solver, proj_dict, spacing, target_pos=(0.9, 0.5,
     if positions:
         # V8.18: Coarse-grid APHE filler guarantee + physically scaled per-particle JWL yield
         he_yield_arr = np.ones(len(positions), dtype=np.float32)
-        if shell_type in (SHELL_APHECBC, SHELL_APHE, SHELL_HE, SHELL_HESH, SHELL_HEAT):
+        if shell_type in (SHELL_APHECBC, SHELL_APHE, SHELL_SAPHECBC, SHELL_HE, SHELL_HESH, SHELL_HEAT):
             mat_np = np.asarray(mat_ids, dtype=np.int32)
             he_idx = np.where(mat_np == MAT_EXPLOSIVE)[0]
             if shell_type == SHELL_HEAT:
                 # V9.2.6 Preset-Scaled Jet Velocity Factor stored in he_yield on LINER_CONE particles:
-                # WWII Panzerfaust wide cone (~5.8 km/s) vs PG-7VL (~7.0 km/s) vs modern 120mm HEAT-FS (~8.0 km/s)
+                # Ignored in experimental HEAT v2 (pure JWL-driven collapse, no scripted velocity scaling).
                 fm_np = np.asarray(fuze_modes, dtype=np.int32)
-                is_pzf_y = ("PANZERFAUST" in pname_up) or ("PZF" in pname_up)
-                is_rpg_y = ("RPG" in pname_up) or ("PG-7" in pname_up) or ("PG7" in pname_up)
-                jet_v_scale = 0.72 if is_pzf_y else (0.88 if is_rpg_y else 1.00)
-                he_yield_arr[fm_np == LINER_CONE] = jet_v_scale
+                if str(getattr(solver, "heat_model", "v1")).lower() == "v2":
+                    he_yield_arr[fm_np == LINER_CONE] = 1.0
+                else:
+                    is_pzf_y = ("PANZERFAUST" in pname_up) or ("PZF" in pname_up)
+                    is_rpg_y = ("RPG" in pname_up) or ("PG-7" in pname_up) or ("PG7" in pname_up)
+                    jet_v_scale = 0.72 if is_pzf_y else (0.88 if is_rpg_y else 1.00)
+                    he_yield_arr[fm_np == LINER_CONE] = jet_v_scale
 
             # Coarse-grid protection: ensure tiny historic APHE fillers (e.g. 18g 75mm PzGr 39)
             # never vanish to 0 particles on FAST grids
@@ -1981,7 +2062,7 @@ def create_3d_shell_projectile(solver, proj_dict, spacing, target_pos=(0.9, 0.5,
                     print(f"        [APHE FILLER] {aphe_cav['he_filler_g']:.1f} g {he_type_key} ({aphe_cav['tnt_eq_g']:.1f} g TNT eq. | {len(he_idx)} HE pts | yield={y_scale:.2f}x | wall={aphe_cav['min_wall_mm']:.1f} mm)")
 
         # V9.11 Authentic Mechanical Setback APHE Base-Fuze Sensitivity [mm RHA equivalent]
-        if shell_type in (SHELL_APHE, SHELL_APHECBC):
+        if shell_type in (SHELL_APHE, SHELL_APHECBC, SHELL_SAPHECBC):
             raw_sens = proj_dict.get("fuze_sensitivity_mm", None)
             if raw_sens is None or str(raw_sens).strip() == "":
                 sens_mm = 19.0 if shell_type == SHELL_APHE else 14.0
@@ -2109,7 +2190,7 @@ def main():
     parser.add_argument("--mp4", type=str, default=None, help="Optional output path for 24-bit H.264 MP4 video")
     parser.add_argument("--log-dir", type=str, default="logs_3d", help="Directory for VTK frames and CSV telemetry")
     parser.add_argument("--format", type=str, default="compressed", choices=["compressed", "vtk_gz", "vtk"],
-                        help="Frame storage format: 'compressed' (.npz, 98% smaller & 30x faster), 'vtk_gz' (gzip VTK), or 'vtk' (legacy ASCII)")
+                        help="Frame storage format: 'compressed' (.npz, 98%% smaller & 30x faster), 'vtk_gz' (gzip VTK), or 'vtk' (legacy ASCII)")
     parser.add_argument("--resume", action="store_true",
                         help="Continue simulation from the latest frame / checkpoint in --log-dir")
     parser.add_argument("--followup", action="store_true",
@@ -2119,7 +2200,9 @@ def main():
     parser.add_argument("--he-smoke", action="store_true",
                         help="Enable late-stage HE smoke plume physics (atmospheric drag, fireball-to-smoke cooling, gentle buoyancy on expanded <50 MPa gas)")
     parser.add_argument("--microstructure", action="store_true",
-                        help="Enable optional material microstructure (±12% interior-only sub-cell jitter + 3D grain-boundary fracture toughness contrast; keeps outer plate faces flat)")
+                        help="Enable optional material microstructure (±12%% interior-only sub-cell jitter + 3D grain-boundary fracture toughness contrast; keeps outer plate faces flat)")
+    parser.add_argument("--heat-model", type=str, default=None, choices=["v1", "v2"],
+                        help="HEAT shaped-charge model override: 'v1' (default BMPT-guided) or 'v2' (experimental pure JWL-driven liner collapse)")
     parser.add_argument("--resume-frame", type=int, default=None,
                         help="Optional specific frame number in --log-dir to resume from")
 
@@ -2304,6 +2387,12 @@ def run_simulation(args, frame_callback=None, cancel_check=None):
     solver = MPMSolver3D(domain_size=(lx, ly, lz), grid_res=grid_dx, device=args.device)
     solver.he_smoke_mode = bool(getattr(args, "he_smoke", False))
     solver.microstructure_mode = bool(getattr(args, "microstructure", False))
+    heat_model_arg = getattr(args, "heat_model", None)
+    solver.heat_model = str(heat_model_arg if heat_model_arg else cfg.get("heat_model", "v1")).strip().lower()
+    if solver.heat_model not in ("v1", "v2"):
+        solver.heat_model = "v1"
+    if solver.heat_model == "v2":
+        print("[HEAT V2] Experimental pure JWL-driven liner collapse ENABLED (all scripted jet overrides disabled).")
     if solver.he_smoke_mode:
         print("[HE SMOKE] Late-stage atmospheric gas drag, cooling (3500 K -> 420 K) & thermal buoyancy ENABLED.")
     if solver.microstructure_mode:
@@ -2694,7 +2783,7 @@ def run_simulation(args, frame_callback=None, cancel_check=None):
                 solver.save_checkpoint(ckpt_path, frame_idx=f_idx, spacing=effective_spacing)
 
             sim_t_us = f_idx * args.dt * 1e6
-            # V9.2.0 On-GPU Energy & Mass Conservation Ledger (zero 7.8M-particle CPU NumPy stall!)
+            # V9.2.0  On-GPU Energy & Mass Conservation Ledger (zero 7.8M-particle CPU NumPy stall!)
             e_th_kj, e_el_kj, mass_active_kg = 0.0, 0.0, 0.0
             if getattr(solver, "_last_energy_ledger", None) is not None and solver.use_gpu:
                 e_th_kj, e_el_kj, mass_active_kg = solver._last_energy_ledger
@@ -2770,6 +2859,7 @@ def run_simulation(args, frame_callback=None, cancel_check=None):
         from render_3d_batch import render_vtk_sequence_to_gif
         render_vtk_sequence_to_gif(
             args.log_dir, args.gif, fps=20, visual_mode="mat_id",
+            elevation=0.0,
             domain_size=(solver.lx, solver.ly, solver.lz),
             smooth_surface=True, smooth_iters=4, radius_scale=0.80, proj_radius_scale=0.20, cinema_fx=True
         )
@@ -2778,6 +2868,7 @@ def run_simulation(args, frame_callback=None, cancel_check=None):
         from render_3d_batch import render_vtk_sequence_to_mp4
         render_vtk_sequence_to_mp4(
             args.log_dir, args.mp4, fps=30, visual_mode="mat_id",
+            elevation=0.0,
             domain_size=(solver.lx, solver.ly, solver.lz),
             smooth_surface=True, smooth_iters=4, radius_scale=0.80, proj_radius_scale=0.20, cinema_fx=True
         )

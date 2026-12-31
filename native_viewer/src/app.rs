@@ -230,6 +230,16 @@ pub struct FrameViewerApp {
     drag_lod_mode: u32, // 0=Auto, 1=1x, 2=2x, 4=4x
     cache_budget_mb: usize,
 
+    // Volumetric HE fire/smoke plume & A/B split-screen comparison
+    smoke_plume: bool,
+    compare_run_dir: Option<PathBuf>,
+    compare_frames: Vec<(usize, PathBuf)>,
+    compare_meta: Option<Arc<StaticMeta>>,
+    compare_renderer: Option<SceneRenderer>,
+    compare_split: f32,
+    compare_uploaded_key: Option<(usize, VisualMode, bool, bool)>,
+    compare_has_trans: bool,
+
     // UI layout
     sidebar_visible: bool,
     light_theme: bool,
@@ -330,6 +340,14 @@ impl FrameViewerApp {
             render_scale: 0.75,
             drag_lod_mode: 0,
             cache_budget_mb,
+            smoke_plume: true,
+            compare_run_dir: None,
+            compare_frames: Vec::new(),
+            compare_meta: None,
+            compare_renderer: None,
+            compare_split: 0.50,
+            compare_uploaded_key: None,
+            compare_has_trans: false,
             sidebar_visible: true,
             light_theme: false,
             show_hud: true,
@@ -1189,7 +1207,7 @@ impl eframe::App for FrameViewerApp {
         // --- Top Compact Camera Bar ---
         egui::TopBottomPanel::top("topbar").exact_height(34.0).show(ctx, |ui| {
             ui.horizontal_centered(|ui| {
-                ui.label(RichText::new("⚡ APS NATIVE VIEWER v9.10").strong().color(Color32::from_rgb(56, 189, 248)));
+                ui.label(RichText::new("⚡ APS NATIVE VIEWER v9.13").strong().color(Color32::from_rgb(56, 189, 248)));
                 ui.separator();
                 if ui.button(if self.sidebar_visible { "⛶ Zen (Tab)" } else { "☰ Panel (Tab)" }).clicked() {
                     self.sidebar_visible = !self.sidebar_visible;
@@ -1363,6 +1381,15 @@ impl eframe::App for FrameViewerApp {
                         if ui.checkbox(&mut self.hide_spall_dust, "Hide Pulverized Spall Dust").changed() {
                             self.request_around_current();
                         }
+                        if ui.checkbox(&mut self.smoke_plume, "HE Fire / Smoke Plume").changed() {
+                            self.renderer.smoke_plume = self.smoke_plume;
+                            if let Some(ref mut cr) = self.compare_renderer {
+                                cr.smoke_plume = self.smoke_plume;
+                            }
+                            self.uploaded_key = None;
+                            self.compare_uploaded_key = None;
+                            self.request_around_current();
+                        }
                         if ui.checkbox(&mut self.cinema_fx, "Cinema FX (PBR/SSAO/Bloom/ACES) (C)").changed() {
                             self.uploaded_key = None;
                             self.request_around_current();
@@ -1503,6 +1530,53 @@ impl eframe::App for FrameViewerApp {
                                 }
                             } else if ui.button("🎬 Export Video...").clicked() {
                                 self.start_export_video();
+                            }
+                        });
+
+                        ui.separator();
+                        ui.collapsing("A/B Split Compare", |ui| {
+                            let cur_cmp_lbl = self
+                                .compare_run_dir
+                                .as_ref()
+                                .and_then(|p| p.file_name())
+                                .map(|n| n.to_string_lossy().to_string())
+                                .unwrap_or_else(|| "Off".to_string());
+                            let mut picked: Option<Option<PathBuf>> = None;
+                            egui::ComboBox::from_id_salt("ab_compare_cb")
+                                .width(190.0)
+                                .selected_text(cur_cmp_lbl)
+                                .show_ui(ui, |ui| {
+                                    if ui.selectable_label(self.compare_run_dir.is_none(), "Off").clicked() {
+                                        picked = Some(None);
+                                    }
+                                    for (label, path) in &self.run_dirs {
+                                        let is_sel = self.compare_run_dir.as_ref() == Some(path);
+                                        if ui.selectable_label(is_sel, label).clicked() {
+                                            picked = Some(Some(path.clone()));
+                                        }
+                                    }
+                                });
+                            if let Some(sel) = picked {
+                                match sel {
+                                    None => {
+                                        self.compare_run_dir = None;
+                                        self.compare_frames.clear();
+                                        self.compare_meta = None;
+                                        self.compare_renderer = None;
+                                        self.compare_uploaded_key = None;
+                                        self.compare_has_trans = false;
+                                    }
+                                    Some(p) => {
+                                        self.compare_frames = scan_frame_files(&p);
+                                        self.compare_meta = load_static_meta(&p).map(Arc::new);
+                                        self.compare_run_dir = Some(p);
+                                        self.compare_uploaded_key = None;
+                                        self.compare_has_trans = false;
+                                    }
+                                }
+                            }
+                            if self.compare_run_dir.is_some() {
+                                ui.add(egui::Slider::new(&mut self.compare_split, 0.10..=0.90).text("Split"));
                             }
                         });
 
@@ -1650,13 +1724,129 @@ impl eframe::App for FrameViewerApp {
                     };
                     self.renderer.render(&params);
 
+                    // Optional A/B Split-Screen Run B GPU Render (same camera, slice & visual mode)
+                    let mut cmp_tex_id: Option<egui::TextureId> = None;
+                    if self.compare_run_dir.is_some() && !self.compare_frames.is_empty() {
+                        if self.compare_renderer.is_none() {
+                            let mut cr = SceneRenderer::new(rs);
+                            cr.smoke_plume = self.smoke_plume;
+                            self.compare_renderer = Some(cr);
+                        }
+                        let c_pos = self.cur_pos.min(self.compare_frames.len() - 1);
+                        let c_key = (c_pos, self.visual_mode, self.translucent_xray, self.smoke_plume);
+                        let c_mode = self.visual_mode;
+                        let c_xray = self.translucent_xray;
+                        let c_smoke = self.smoke_plume;
+                        let (c_fi, c_fp) = self.compare_frames[c_pos].clone();
+                        let c_need = self.compare_uploaded_key != Some(c_key);
+                        let mut c_has_trans = self.compare_has_trans;
+                        let mut c_ok = true;
+                        let loaded_df = if c_need {
+                            match load_frame_npz(&c_fp, c_fi, needed, self.compare_meta.as_ref()) {
+                                Ok(df) => Some(df),
+                                Err(_) => {
+                                    c_ok = false;
+                                    None
+                                }
+                            }
+                        } else {
+                            None
+                        };
+                        if let Some(ref mut cr) = self.compare_renderer {
+                            cr.smoke_plume = c_smoke;
+                            if let Some(ref df) = loaded_df {
+                                c_has_trans = cr.upload_frame(df, c_mode, c_xray);
+                            }
+                            let c_resized = cr.ensure_targets(target_w, target_h, None);
+                            if c_resized || cr.egui_tex_id.is_none() {
+                                cr.sync_egui_texture(rs);
+                            }
+                            let c_params = RenderParams {
+                                view_proj: params.view_proj,
+                                cam_pos: params.cam_pos,
+                                cam_right: params.cam_right,
+                                cam_up: params.cam_up,
+                                cam_fwd: params.cam_fwd,
+                                domain_size: params.domain_size,
+                                slice_min: params.slice_min,
+                                slice_max: params.slice_max,
+                                slice_quarter: params.slice_quarter,
+                                point_radius_m: params.point_radius_m,
+                                spall_scale: params.spall_scale,
+                                hide_he: params.hide_he,
+                                mat_vis_mask: params.mat_vis_mask,
+                                lod_stride: params.lod_stride,
+                                light_theme: params.light_theme,
+                                has_translucent: c_has_trans,
+                                smooth_surface: params.smooth_surface,
+                                smooth_iters: params.smooth_iters,
+                                armor_radius_scale: params.armor_radius_scale,
+                                proj_radius_scale: params.proj_radius_scale,
+                                hide_spall_dust: params.hide_spall_dust,
+                                cinema_fx: params.cinema_fx,
+                                fx_shadows: params.fx_shadows,
+                                fx_bloom: params.fx_bloom,
+                                fx_vignette: params.fx_vignette,
+                                fx_exposure: params.fx_exposure,
+                                is_material_mode: params.is_material_mode,
+                                is_dragging: params.is_dragging,
+                                mat_palette: params.mat_palette,
+                            };
+                            cr.render(&c_params);
+                            cmp_tex_id = cr.egui_tex_id;
+                        }
+                        if c_need && c_ok {
+                            self.compare_uploaded_key = Some(c_key);
+                            self.compare_has_trans = c_has_trans;
+                        }
+                    }
+
                     if let Some(tex_id) = self.renderer.egui_tex_id {
-                        ui.painter().image(
-                            tex_id,
-                            rect,
-                            egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
-                            Color32::WHITE,
-                        );
+                        if let Some(b_id) = cmp_tex_id {
+                            let s = self.compare_split.clamp(0.10, 0.90);
+                            let sx = rect.left() + rect.width() * s;
+                            let r_a = egui::Rect::from_min_max(rect.min, egui::pos2(sx, rect.max.y));
+                            let r_b = egui::Rect::from_min_max(egui::pos2(sx, rect.min.y), rect.max);
+                            ui.painter().image(
+                                tex_id,
+                                r_a,
+                                egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(s, 1.0)),
+                                Color32::WHITE,
+                            );
+                            ui.painter().image(
+                                b_id,
+                                r_b,
+                                egui::Rect::from_min_max(egui::pos2(s, 0.0), egui::pos2(1.0, 1.0)),
+                                Color32::WHITE,
+                            );
+                            ui.painter().line_segment(
+                                [egui::pos2(sx, rect.min.y), egui::pos2(sx, rect.max.y)],
+                                egui::Stroke::new(2.0, Color32::WHITE),
+                            );
+                            let name_a = self.current_run_dir.as_ref().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "Run A".to_string());
+                            let name_b = self.compare_run_dir.as_ref().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "Run B".to_string());
+                            ui.painter().text(
+                                rect.left_top() + egui::vec2(12.0, 72.0),
+                                egui::Align2::LEFT_TOP,
+                                format!("A: {name_a}"),
+                                egui::FontId::monospace(11.0),
+                                Color32::from_rgb(125, 211, 252),
+                            );
+                            ui.painter().text(
+                                rect.right_top() + egui::vec2(-12.0, 12.0),
+                                egui::Align2::RIGHT_TOP,
+                                format!("B: {name_b}"),
+                                egui::FontId::monospace(11.0),
+                                Color32::from_rgb(251, 191, 36),
+                            );
+                        } else {
+                            ui.painter().image(
+                                tex_id,
+                                rect,
+                                egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+                                Color32::WHITE,
+                            );
+                        }
                     }
                 }
             } else {

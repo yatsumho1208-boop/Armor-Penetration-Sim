@@ -33,7 +33,7 @@ if SIM_DIR not in sys.path:
 from version import APP_VERSION
 
 __version__ = APP_VERSION
-__module_version__ = "9.12.0"
+__module_version__ = "9.12.1"
 
 
 def _resolve_py():
@@ -173,6 +173,39 @@ def _fuze_state(ckpt):
     det = int(np.any(ckpt["is_detonated"][fm] > 0)) if np.any(fm) else 0
     accum = float(ckpt["proj_fuze_cfg"][1, 4]) if "proj_fuze_cfg" in ckpt else 0.0
     return (trig, det, accum)
+
+
+def _sloped_behind_stats(ckpt, cx, cy, pitch_deg, half_thick_m):
+    """Returns behind-plate % for core (mat 9), HE (mat 3), fuze (mat 6), behind-core v_res, and peak proj speed."""
+    if not ckpt:
+        return {"core_beh": 0.0, "he_beh": 0.0, "fuze_beh": 0.0, "v_res_beh": 0.0, "v_max_proj": 0.0}
+    rad = math.radians(pitch_deg)
+    nx_r = math.cos(rad)
+    ny_r = math.sin(rad)
+    pos = ckpt["pos"]
+    vel = ckpt["vel"]
+    mat_id = ckpt["mat_id"]
+    mass = ckpt["mass"]
+    is_proj = ckpt["is_proj"]
+    d_rear = (pos[:, 0] - cx) * nx_r + (pos[:, 1] - cy) * ny_r
+    behind = d_rear > half_thick_m
+    spd = np.linalg.norm(vel, axis=1)
+    pm = (is_proj > 0) & (mass > 0.0)
+
+    def _pct(mid):
+        m = pm & (mat_id == mid)
+        return (100.0 * float(np.sum(m & behind)) / float(np.sum(m))) if np.any(m) else 0.0
+
+    cm_beh = pm & (mat_id == 9) & behind
+    v_res_beh = float(np.mean(spd[cm_beh])) if np.any(cm_beh) else 0.0
+    v_max_proj = float(np.max(spd[pm])) if np.any(pm) else 0.0
+    return {
+        "core_beh": _pct(9),
+        "he_beh": _pct(3),
+        "fuze_beh": _pct(6),
+        "v_res_beh": v_res_beh,
+        "v_max_proj": v_max_proj,
+    }
 
 
 def run_suite(preset="fast"):
@@ -368,6 +401,71 @@ def run_suite(preset="fast"):
     pass5 = (not behind_plate_5 and r5["nan_cnt"] == 0)
     rows.append(("Oblique 60 deg Ricochet", "vy_deflect [m/s]", f"{vy_mean_5:+.1f} ({'PERF!' if behind_plate_5 else 'RICOCHET'})", "DEFLECT/STOP", "N/A", "PASS" if pass5 else "FAIL"))
 
+    # ------------------------------------------------------------------
+    # 6. Tiger I 88mm PzGr 39 vs T-34 45mm RHA @ -60 deg (Sloped Breach + APHE JWL Sanity)
+    # ------------------------------------------------------------------
+    cfg_t34_tiger = {
+        "arena": {"width_m": 1.8, "height_m": 1.0, "depth_m": 0.8, "target_x_m": 0.9, "target_y_m": 0.5, "target_z_m": 0.4},
+        "plates": [{
+            "name": "T-34 Glacis (45mm RHA @ -60 deg)", "type": "box", "shape": "box",
+            "x": 0.0, "y": 0.0, "z": 0.0, "pitch": -60.0, "yaw": 0.0, "roll": 0.0,
+            "height": 620.0, "width": 500.0,
+            "layers": [{"material": "MAT_RHA", "thickness": 45.0}],
+            "is_fixed": True, "anchor_mode": "both_edges",
+        }],
+        "projectiles": [{
+            "name": "88mm PzGr 39 APCBC-HE (KwK 36)", "type": "APHECBC",
+            "calibre": 88.0, "length": 310.0, "speed": 773.0,
+            "he_filler_g": 59.0, "he_type": "RDX_WAX", "fuze_delay": 0.0003,
+            "fuze_sensitivity_mm": 14.0, "spin_rpm": 21082.0,
+            "x": -120.0, "y": 0.0, "z": 0.0, "pitch": 0.0, "yaw": 0.0, "enabled": True,
+        }],
+    }
+    r6 = _run_case("Tiger I 88mm PzGr 39 vs T-34 45mm @ -60°", cfg_t34_tiger, preset, 55, "val_tiger1_88mm_t34.gif", "val_t34_tiger")
+    gifs.append(("Tiger I 88mm vs T-34 45mm @ -60°", r6["gif"]))
+    st6 = _sloped_behind_stats(r6["ckpt"], 0.9, 0.5, -60.0, 0.0225)
+    vpen_max6 = max((float(row.get("v_pen_ms", 0.0)) for row in r6["tel"]), default=0.0)
+    vmax6 = max((float(row.get("v_max_ms", 0.0)) for row in r6["tel"]), default=0.0)
+    no_runaway6 = (vpen_max6 < 1600.0) and (vmax6 < 8500.0)
+    if preset == "hd":
+        pass6 = (r6["nan_cnt"] == 0 and no_runaway6 and st6["core_beh"] >= 50.0 and st6["he_beh"] >= 70.0)
+        st_lbl6 = "PASS" if pass6 else "FAIL"
+    else:
+        st_lbl6 = "FAIL" if (r6["nan_cnt"] > 0 or not no_runaway6) else ("PASS" if st6["core_beh"] >= 20.0 else "WARN")
+    rows.append(("Tiger I vs T-34 (-60°)", "core/HE beh | v_res", f"{st6['core_beh']:.0f}%/{st6['he_beh']:.0f}% | {st6['v_res_beh']:.0f}", ">=50%/70% (HD)", "N/A", st_lbl6))
+
+    # ------------------------------------------------------------------
+    # 7. Pz IV H/J 75mm PzGr 39 (285mm) vs T-34 45mm RHA @ -60 deg (Oblique Drag Baseline)
+    # ------------------------------------------------------------------
+    cfg_t34_pz4 = {
+        "arena": {"width_m": 1.8, "height_m": 1.0, "depth_m": 0.8, "target_x_m": 0.9, "target_y_m": 0.5, "target_z_m": 0.4},
+        "plates": [{
+            "name": "T-34 Glacis (45mm RHA @ -60 deg)", "type": "box", "shape": "box",
+            "x": 0.0, "y": 0.0, "z": 0.0, "pitch": -60.0, "yaw": 0.0, "roll": 0.0,
+            "height": 620.0, "width": 500.0,
+            "layers": [{"material": "MAT_RHA", "thickness": 45.0}],
+            "is_fixed": True, "anchor_mode": "both_edges",
+        }],
+        "projectiles": [{
+            "name": "75mm PzGr 39 (KwK 40 L/48)", "type": "APHECBC",
+            "calibre": 75.0, "length": 285.0, "speed": 750.0,
+            "he_filler_g": 18.0, "he_type": "RDX_WAX", "fuze_delay": 0.0003,
+            "fuze_sensitivity_mm": 14.0, "spin_rpm": 24000.0,
+            "x": -120.0, "y": 0.0, "z": 0.0, "pitch": 0.0, "yaw": 0.0, "enabled": True,
+        }],
+    }
+    r7 = _run_case("Pz IV H/J 75mm PzGr 39 vs T-34 45mm @ -60°", cfg_t34_pz4, preset, 55, "val_pz4_75mm_t34.gif", "val_t34_pz4")
+    gifs.append(("Pz IV H/J 75mm vs T-34 45mm @ -60°", r7["gif"]))
+    st7 = _sloped_behind_stats(r7["ckpt"], 0.9, 0.5, -60.0, 0.0225)
+    vpen_max7 = max((float(row.get("v_pen_ms", 0.0)) for row in r7["tel"]), default=0.0)
+    vmax7 = max((float(row.get("v_max_ms", 0.0)) for row in r7["tel"]), default=0.0)
+    no_runaway7 = (vpen_max7 < 1600.0) and (vmax7 < 8500.0)
+    if preset == "hd":
+        st_lbl7 = "FAIL" if (r7["nan_cnt"] > 0 or not no_runaway7) else ("PASS" if (st7["core_beh"] >= 25.0 or st7["he_beh"] >= 50.0) else "WARN")
+    else:
+        st_lbl7 = "FAIL" if (r7["nan_cnt"] > 0 or not no_runaway7) else ("PASS" if (st7["core_beh"] >= 15.0 or st7["he_beh"] >= 30.0) else "WARN")
+    rows.append(("Pz IV 75mm vs T-34", "core/HE beh | v_res", f"{st7['core_beh']:.0f}%/{st7['he_beh']:.0f}% | {st7['v_res_beh']:.0f}", ">=25%/50% (HD)", "N/A", st_lbl7))
+
     # Print Scorecard
     print("\n" + "=" * 98)
     print(f"APS 3D Terminal Ballistics Lab v{APP_VERSION} — Quantitative Physics Validation Scorecard ({preset.upper()})")
@@ -378,7 +476,7 @@ def run_suite(preset="fast"):
         print(f"{t:<25} | {m:<22} | {sim:<19} | {ref:<16} | {err:<7} | {st}")
     print("-" * 98)
     print("GPU Throughput Summary:")
-    for label, res in [("De Marre 88mm", r1), ("Lanz-Odermatt DM53", r2), ("Gel + CFL", r3), ("Oak Only", r4a), ("Sherman+Logs", r4b), ("Oblique 60°", r5)]:
+    for label, res in [("De Marre 88mm", r1), ("Lanz-Odermatt DM53", r2), ("Gel + CFL", r3), ("Oak Only", r4a), ("Sherman+Logs", r4b), ("Oblique 60°", r5), ("Tiger I vs T-34", r6), ("Pz IV vs T-34", r7)]:
         print(f"  {label:<20}: {res['n_pts']:>7,} pts | {res['avg_ms_sub']:5.2f} ms/substep | {res['mpts_s']:6.1f} M pts·steps/s | NaN={res['nan_cnt']} | {res['elapsed']:5.1f}s")
     print("=" * 98)
     print("Saved Verification GIFs (elevation = 0°):")

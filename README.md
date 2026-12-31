@@ -1,6 +1,6 @@
-# APS 3D Terminal Ballistics Lab — V9.12
+# APS 3D Terminal Ballistics Lab — V9.13
 
-[![Version](https://img.shields.io/badge/version-9.12.0-0ea5e9.svg)](#)
+[![Version](https://img.shields.io/badge/version-9.13.0-0ea5e9.svg)](#)
 [![Engine](https://img.shields.io/badge/compute-NVIDIA%20CUDA%20%2B%20Numba%20CPU-10b981.svg)](#)
 [![UI](https://img.shields.io/badge/desktop-PySide6%20%2B%20OpenGL%203.3-6366f1.svg)](#)
 [![Python](https://img.shields.io/badge/python-3.12-f59e0b.svg)](#)
@@ -18,7 +18,7 @@ A high-fidelity **3D GPU/CPU MLS-MPM Hydrocode & Terminal Ballistics Simulation 
 
 ## Table of Contents
 
-- [Key Highlights (V9.12)](#key-highlights-v912)
+- [Key Highlights (V9.13)](#key-highlights-v913)
 - [Quickstart](#quickstart)
 - [NVIDIA CUDA GPU Setup (Recommended)](#nvidia-cuda-gpu-setup-recommended)
 - [Desktop Suite & Tools](#desktop-suite--tools)
@@ -30,7 +30,9 @@ A high-fidelity **3D GPU/CPU MLS-MPM Hydrocode & Terminal Ballistics Simulation 
 
 ---
 
-## Key Highlights (V9.12)
+## Key Highlights (V9.13)
+
+- **Modular Hydrocode, Oblique Drag Calibration, `SAPHECBC` (SU-100Y) & Opt-In `HEAT v2`**: Split `mpm_solver_gpu.py` (`4,199 → 916` lines) into `mpm_cpu_kernels.py` + `mpm_gpu_core.py` (fixing a latent `--device cpu` crash), calibrated steel oblique bite (`De Marre -0.8%`, `60°` ricochet `471 m/s`, `Pz IV` T-34 `81.8%` HE, `Tiger II` SP `+55.4°`), added **`SAPHECBC`** naval shell + **`130mm PB-46A` (SU-100Y, `2,350 g TNT`)**, added opt-in pure JWL-driven **`--heat-model v2`** sandbox study, expanded `validate_physics.py`, and brought **`APS_FrameViewer.exe` v9.13.0** to parity with **Volumetric HE Fire/Smoke Plumes** & **A/B Split-Screen Compare**.
 
 - **Mesh-Convergent Fracture, Shock Thermodynamics & 4-Case HD Calibration**: Two-stage Bažant crack-band scaling (`dx/7.5 mm`), Grüneisen adiabatic shock heating with latent melt arrest (`Cp_eff`), `rho0` Taylor-Quinney debris-heating fix (`1,669 K → 727 K`), true adiabatic JWL `V^(1+ω)` tail & projectile HE venting (HESH preserved), zero tensile glue on shattered APHE casings (`dmg >= 0.90`), distinct `RHA`/`CHA`/`HHS`/`FHA`/`SOFT_STEEL` petaling & shear-plugging bounds, assembly-level APHE `DUD_SHATTERED` & spaced-plate setback fix, realistic driving bands (`r > 0.92R`), and verified `HD` De Marre (`-1.0%` / `+1.9%`), `60°` ricochet, T-34 & Super Pershing benchmarks.
 
@@ -158,7 +160,7 @@ Implemented with CPU + CUDA GPU parity in `mpm_solver_gpu.py` and `material_mode
 ## Ammunition Types & Presets
 
 - **Kinetic Energy**: `AP`, `APC`, `APBC`, `APCBC`, `APCR`, `HVAP`, and `APFSDS` (`DU` / `WHA` / `WC` / `Steel` cores, e.g., `120mm DM53`, `M829A3`, `3BM60`, `3BM42`).
-- **Chemical / Explosive**: `APHE` & `APHECBC` (customizable filler mass `[g]` & explosive type: `TNT`, `Explosive D`, `Fp.02 RDX-Wax`, `A-IX-2`, `Comp B`), `HE`, `HESH` (`105mm L35`, `183mm FV4005`), `HEAT` (`PG-7VL RPG-7`, `Panzerfaust 60`), and **Tandem-Charge HEAT** (`PG-7VR`, `9M133 Kornet`).
+- **Chemical / Explosive**: `APHE`, `APHECBC`, & **`SAPHECBC`** (naval semi-armor-piercing, e.g., **SU-100Y `130mm PB-46A`**, `2,350 g TNT`) with customizable filler mass `[g]` & explosive type (`TNT`, `Explosive D`, `Fp.02 RDX-Wax`, `A-IX-2`, `Comp B`), `HE`, `HESH` (`105mm L35`, `183mm FV4005`), `HEAT` (`PG-7VL RPG-7`, `Panzerfaust 60`; opt-in pure JWL-driven `--heat-model v2`), and **Tandem-Charge HEAT** (`PG-7VR`, `9M133 Kornet`).
 - **Tank Armor Presets (`presets/armor/`)**: `IS-3` (pike nose + CAD STL cast turret), `Tiger II (P)` & `(H)`, `Tiger I`, `Panther`, `T-34-85M Modernized`, `T-80U Kontakt-5`, `M1A2 SEP`, and `Leopard 2A6`.
 
 ---
@@ -197,13 +199,15 @@ python simulator_v8.py --followup --preset hd --frames 40
 aps_simulator/
 ├── APS_Ballistics_Lab.exe   # Native Windows GUI desktop launcher (zero console)
 ├── aps_lab.ico              # Multi-resolution application icon
-├── version.py               # Single source of truth for APP_VERSION (9.12.0)
+├── version.py               # Single source of truth for APP_VERSION (9.13.0)
 ├── mesh_utils.py            # Pure-NumPy headless STL/OBJ parser & decimator
-├── aps_desktop_app.py       # V9.12 PySide6 GPU Desktop App (+ native V50/Sweep/Validate)
+├── aps_desktop_app.py       # V9.13 PySide6 GPU Desktop App (+ native V50/Sweep/Validate)
 ├── gl_viewport_3d.py        # Hardware OpenGL 3.3 Core 3D particle viewport
 ├── cuda_worker_service.py   # Persistent warm Taichi NVIDIA CUDA worker
 ├── simulator_v8.py          # 3D simulation runner, geometry spawner & CLI
-├── mpm_solver_gpu.py        # 3D MLS-MPM CUDA GPU + Numba CPU hydrocode solver
+├── mpm_solver_gpu.py        # 3D MLS-MPM solver orchestrator & re-exports
+├── mpm_cpu_kernels.py       # Numba JIT multi-core CPU fallback kernels
+├── mpm_gpu_core.py          # Taichi CUDA GPU hardware-accelerated core
 ├── material_models_3d.py    # 30-material library, EOS/JWL/JH-2 & analytical predictors
 ├── data_logger_3d.py        # Async compressed .npz frame & telemetry logger
 ├── render_3d_batch.py       # Cinema PBR smooth-surface renderer & GIF/MP4 encoder
@@ -211,10 +215,11 @@ aps_simulator/
 ├── frame_viewer_3d.py       # Cinema PBR, Director Mode, Probe, Ruler, A/B MP4 & HTML Report
 ├── simulation_config.json   # Master physics & material parameters
 ├── armor_config_3d.json     # Active armor & projectile matchup configuration
-├── presets/                 # ammunition/ (41), plates/ (15), armor/ (10), scenarios/ (2), STL meshes
+├── presets/                 # ammunition/ (42), plates/ (15), armor/ (10), scenarios/ (2), STL meshes
+├── sandbox/heat_lab/        # Opt-in HEAT v2 emergent jet convergence study
 ├── tests/run_regression.py  # Automated headless checks & GPU smoke test suite
-├── tests/validate_physics.py # Quantitative De Marre / Lanz-Odermatt / Gel / Setback benchmarks
-├── CHANGELOG.md             # Full release history (V8.3 -> V9.12.0)
+├── tests/validate_physics.py # Quantitative De Marre / Lanz-Odermatt / Gel / Setback / T-34 benchmarks
+├── CHANGELOG.md             # Full release history (V8.3 -> V9.13.0)
 └── requirements.txt         # Python dependencies
 ```
 
