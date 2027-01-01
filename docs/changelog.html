@@ -192,6 +192,68 @@
     </p>
   </header>
 
+  <!-- V9.14.0 Mott Fragmentation & Armor Failure Highlight -->
+  <section id="v914-showcase" style="border-bottom: 1px solid var(--border);">
+    <h2>V9.14.0 Highlight: Mott Shell Fragmentation &amp; Armor Failure Modes</h2>
+    <p class="sub">
+      Four short looping Ultra (<code>3.5 mm</code>) CUDA captures showing curved Mott shell staves, low-filler <code>APHE</code> bursting, clean <code>60&deg;</code> ricochet, and solid sheared armor chunks with <strong>Hide Spall Dust ON</strong>.
+    </p>
+
+    <div class="compare-grid">
+      <div class="media-card" style="border-color: rgba(16, 185, 129, 0.35);">
+        <div class="media-head">
+          <span class="media-title">130mm PB-46A SAPHE-CBC (2.35 kg TNT)</span>
+          <span class="pill-new">v9.14.0 &bull; Ultra</span>
+        </div>
+        <div class="media-body">
+          <video src="assets/v914_saphe_130mm.mp4" autoplay loop muted playsinline controls preload="auto"></video>
+        </div>
+        <div class="media-cap">
+          Naval 130mm SAPHE-CBC vs 100mm RHA @ &minus;20&deg; splitting into 39 curved steel Mott staves.
+        </div>
+      </div>
+
+      <div class="media-card" style="border-color: rgba(16, 185, 129, 0.35);">
+        <div class="media-head">
+          <span class="media-title">88mm PzGr 39/43 APHE (59 g RDX-Wax)</span>
+          <span class="pill-new">v9.14.0 &bull; Ultra</span>
+        </div>
+        <div class="media-body">
+          <video src="assets/v914_aphe_88mm.mp4" autoplay loop muted playsinline controls preload="auto"></video>
+        </div>
+        <div class="media-cap">
+          Early-expansion Field 1 impulse coupling lets a 59 g APHE charge burst into heavy curved chunks with an intact nose ogive.
+        </div>
+      </div>
+
+      <div class="media-card" style="border-color: rgba(16, 185, 129, 0.35);">
+        <div class="media-head">
+          <span class="media-title">60&deg; Oblique Ricochet (76mm M79 AP)</span>
+          <span class="pill-new">v9.14.0 &bull; Ultra</span>
+        </div>
+        <div class="media-body">
+          <video src="assets/v914_ricochet_60deg.mp4" autoplay loop muted playsinline controls preload="auto"></video>
+        </div>
+        <div class="media-cap">
+          Clean diagonal surface gouge and +51.4&deg; upward deflection against 80mm RHA @ &minus;60&deg; (82.3% intact).
+        </div>
+      </div>
+
+      <div class="media-card" style="border-color: rgba(16, 185, 129, 0.35);">
+        <div class="media-head">
+          <span class="media-title">Flat Plugging &amp; Solid Sheared Chunks</span>
+          <span class="pill-new">v9.14.0 &bull; Ultra</span>
+        </div>
+        <div class="media-body">
+          <video src="assets/v914_plugging_88mm.mp4" autoplay loop muted playsinline controls preload="auto"></video>
+        </div>
+        <div class="media-cap">
+          88mm AP vs 100mm RHA @ 0&deg; with dead-center hydrostatic plug-core suppression keeping solid armor chunks visible.
+        </div>
+      </div>
+    </div>
+  </section>
+
   <!-- V9.0.1 Before / After HESH Comparison -->
   <section id="hesh-comparison" style="border-bottom: 1px solid var(--border);">
     <h2>V9.0.1 Highlight: 183mm HESH Spall Evolution (Before vs. After)</h2>
@@ -251,7 +313,20 @@
 
     <div class="release latest">
       <div class="rel-top">
-        <div class="rel-ver">v9.13.0 <span class="pill-new" style="margin-left:8px;vertical-align:middle;">Current</span></div>
+        <div class="rel-ver">v9.14.0 <span class="pill-new" style="margin-left:8px;vertical-align:middle;">Current</span></div>
+        <div class="rel-date">Dec 31, 2026</div>
+      </div>
+      <ul class="rel-list">
+        <li><strong>&#x1F4A5; Cylindrical Mott Stave Shell Fragmentation &amp; Filler-Ratio Scaling:</strong> Explosive shells (<code>APHE</code>/<code>APHECBC</code>/<code>SAPHECBC</code>/<code>HE</code>; <code>HESH</code> &amp; <code>HEAT</code> isolated) now break along wandering longitudinal seams and staggered transverse rings with intact nose ogives and <strong>Field 4</strong> crack-seam decoupling (<code>8</code> staves on high-filler <code>SAPHE-CBC</code>/<code>HE</code>; <code>6</code> heavier staves on low-filler thick-walled <code>APHE</code>).</li>
+        <li><strong>&#x1F525; Small-Cavity <code>APHE</code> Impulse Coupling &amp; Thermal Boiling Fix:</strong> Early detonated gas (<code>J &lt; 4.5</code>) stays coupled in <strong>Field 1</strong> for low-filler <code>APHE</code> so <code>88 mm PzGr 39</code> (<code>59 g</code> RDX-Wax) bursts into heavy curved chunks instead of venting out the rear fuze hole, and <code>dt</code>-scaled asymmetric gas&rarr;metal thermal conduction prevents <code>4,500 K</code> HE gas from boiling adjacent steel/copper past <code>T_vapor</code>.</li>
+        <li><strong>&#x1F6E1;&#xFE0F; Multi-Mode Armor Failure (Plugging, Petalling &amp; Brittle Chunking):</strong> Tension-exempt ASB softening (<code>p_val &gt; 0</code> only), weak-seam petal localization (<code>ff_p &lt; 0.78</code>), metallurgy-specific Weibull contrast (<code>RHA</code>/<code>SOFT_STEEL</code> vs <code>CHA</code>/<code>HHS</code>/<code>FHA</code>), and dead-center hydrostatic plug-core suppression (<code>p &gt; 2.2&middot;s_eff</code>) keep sheared armor chunks and rear exit petals solid and visible with <strong>Hide Spall Dust ON</strong>.</li>
+        <li><strong>&#x1F52C; Ultra (<code>3.5 mm</code>) Verification Suite (<code>NaN = 0</code>):</strong> Verified across flat plugging, <code>45&deg;</code> breach &amp; <code>60&deg;</code> ricochet (<code>+51.4&deg;</code>, <code>82.3%</code> intact), <code>35 mm</code> petalling, <code>80 mm CHA</code> brittle chunking, <code>88 mm APHE</code>, <code>130 mm SAPHE-CBC</code> (<code>39</code> staves), <code>Pz IV H vs T-34</code>, <code>105 mm HE</code>, and <code>183 mm HESH</code>.</li>
+      </ul>
+    </div>
+
+    <div class="release">
+      <div class="rel-top">
+        <div class="rel-ver">v9.13.0</div>
         <div class="rel-date">Dec 31, 2026</div>
       </div>
       <ul class="rel-list">

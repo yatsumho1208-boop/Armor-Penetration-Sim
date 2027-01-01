@@ -47,7 +47,7 @@ from material_models_3d import (
 from version import APP_VERSION
 
 __version__ = APP_VERSION
-__module_version__ = "9.13.0"
+__module_version__ = "9.14.0"
 
 # Extracted CPU (Numba) and GPU (Taichi CUDA) engines — re-exported for full compatibility
 from mpm_cpu_kernels import (
@@ -128,6 +128,7 @@ class MPMSolver3D:
         self.he_smoke_mode = False
         self.microstructure_mode = False
         self.heat_model = "v1"
+        self.proj_det_flag = np.zeros(32, dtype=np.int32)
         # V9.11 Mechanical inertia setback striker cfg/state per projectile ID (1..31)
         # [0]=a_preload [m/s^2], [1]=dv_arm [m/s], [2]=v_ax_prev, [3]=a_ema, [4]=setback_accum, [5]=fuze_sens_mm
         self.proj_fuze_cfg = np.zeros((32, 6), dtype=np.float32)
@@ -421,6 +422,126 @@ class MPMSolver3D:
         else:
             self.flaw_factor = np.clip(1.0 + spread * u, 0.55, 1.55).astype(np.float32)
 
+        # V9.14 Armor Steel Coherent Petal/Scab/Chunk Contrast:
+        # Ductile armor (RHA/Soft Steel) gets moderate contrast for clean petals;
+        # Brittle/hard armor (CHA/HHS/FHA) gets stronger contrast so cracks split into discrete angular chunks.
+        ductile_armor_mask = (self.is_proj == 0) & np.isin(self.mat_id, [MAT_RHA, MAT_SOFT_STEEL])
+        if np.any(ductile_armor_mask):
+            self.flaw_factor[ductile_armor_mask] = np.clip(
+                1.0 + (spread[ductile_armor_mask] * 1.25) * u[ductile_armor_mask], 0.48, 1.72
+            ).astype(np.float32)
+        brittle_armor_mask = (self.is_proj == 0) & np.isin(self.mat_id, [MAT_CHA, MAT_HHS, MAT_FHA])
+        if np.any(brittle_armor_mask):
+            self.flaw_factor[brittle_armor_mask] = np.clip(
+                1.0 + (spread[brittle_armor_mask] * 1.55) * u[brittle_armor_mask], 0.38, 1.85
+            ).astype(np.float32)
+
+        # V9.14 Cylindrical Mott Stave Flaw Field for Explosive Shells (APHE / APHECBC / SAPHECBC / HE):
+        # Anisotropic toughness correlation stretched axially with deterministic longitudinal crack seams +
+        # staggered transverse rings. Zero pre-cut geometry at t=0, preserves full compressive AP strength,
+        # and lets expanding shells split into coherent curved steel staves with an intact nose ogive.
+        if not hasattr(self, "proj_axes") or self.proj_axes is None:
+            self._compute_proj_axes()
+        for pid_int in range(1, 32):
+            pm = (self.is_proj == pid_int) & (self.mass > 0.0)
+            if not np.any(pm):
+                continue
+            he_m = pm & (self.mat_id == MAT_EXPLOSIVE)
+            if not np.any(he_m):
+                continue
+            # Strictly isolate HESH and HEAT shaped charges
+            if np.any(pm & ((self.fuze_mode == HESH_PLASTIC_HE) | (self.fuze_mode == LINER_CONE))):
+                continue
+            bm = pm & (self.mat_id == MAT_PROJECTILE_STEEL) & (self.fuze_mode != SACRIFICIAL_JACKET) & (self.fuze_mode != THIN_WINDSCREEN)
+            n_bm = int(np.sum(bm))
+            if n_bm < 60:
+                continue
+
+            ax = self.proj_axes[pid_int, 0:3].astype(np.float64)
+            ax_n = float(np.linalg.norm(ax))
+            if ax_n < 1e-6:
+                continue
+            ax = ax / ax_n
+            c_pt = self.proj_axes[pid_int, 3:6].astype(np.float64)
+            ref = np.array([0.0, 1.0, 0.0]) if abs(ax[1]) < 0.8 else np.array([0.0, 0.0, 1.0])
+            e1 = np.cross(ax, ref)
+            e1 /= max(1e-9, float(np.linalg.norm(e1)))
+            e2 = np.cross(ax, e1)
+
+            he_rel = self.pos[he_m].astype(np.float64) - c_pt[None, :]
+            he_x = he_rel @ ax
+            he_x_max = float(np.max(he_x))
+
+            b_idx = np.where(bm)[0]
+            rel = self.pos[b_idx].astype(np.float64) - c_pt[None, :]
+            x_ax = rel @ ax
+            p1 = rel @ e1
+            p2 = rel @ e2
+            r_perp = np.sqrt(p1 * p1 + p2 * p2)
+            theta = np.arctan2(p2, p1)
+            r_max = max(0.015, float(np.percentile(r_perp, 98)))
+
+            # Solid nose ogive stays high-toughness coherent chunk
+            nose_m = x_ax > (he_x_max + 0.012)
+            if np.any(nose_m):
+                ni = b_idx[nose_m]
+                self.flaw_factor[ni] = np.clip(1.65 + 0.25 * u[ni], 1.45, 1.95).astype(np.float32)
+
+            # Cylindrical casing wall: longitudinal Mott seams + staggered transverse rings
+            wall_m = ~nose_m
+            if np.any(wall_m):
+                wi = b_idx[wall_m]
+                xw = x_ax[wall_m]
+                rw = np.maximum(r_perp[wall_m], 0.35 * r_max)
+                th = theta[wall_m]
+
+                # Filler-mass-ratio scaling: high-filler SAPHE-CBC/HE (f_he >= 0.055) stay 100% unchanged;
+                # thick-walled low-filler APHE (f_he < 0.055, e.g. 88 mm PzGr 39) uses 6 slightly wider/weaker seams
+                # and moderate stave interior toughness so small charges burst into coherent curved fragments.
+                m_he = float(np.sum(self.mass[he_m]))
+                m_body = float(np.sum(self.mass[bm]))
+                f_he = m_he / max(1e-6, m_he + m_body)
+                low_filler = float(np.clip((0.055 - f_he) / 0.040, 0.0, 1.0))
+
+                n_mott = 6 if low_filler > 0.45 else 8
+                rng = np.random.default_rng(1337 + pid_int * 97)
+                base_ang = np.linspace(-np.pi, np.pi, n_mott, endpoint=False)
+                jitter = rng.uniform(-0.16, 0.16, size=n_mott) * (2.0 * np.pi / n_mott)
+                theta_k = base_ang + jitter
+                phase_k = rng.uniform(0.0, 2.0 * np.pi, size=n_mott)
+                L_ring = max(0.045, (2.3 - 0.55 * low_filler) * r_max)
+                phi_ring = rng.uniform(0.0, L_ring, size=n_mott)
+                L_wander = max(0.05, 3.0 * r_max)
+
+                # Vectorized angular distance to nearest wandering longitudinal crack seam
+                ang_diff = np.empty((len(wi), n_mott), dtype=np.float64)
+                for kk in range(n_mott):
+                    wander = 0.11 * np.sin((2.0 * np.pi * xw / L_wander) + phase_k[kk])
+                    dth = th - (theta_k[kk] + wander)
+                    dth = (dth + np.pi) % (2.0 * np.pi) - np.pi
+                    ang_diff[:, kk] = np.abs(dth)
+
+                k_near = np.argmin(ang_diff, axis=1)
+                d_arc = ang_diff[np.arange(len(wi)), k_near] * rw
+                # Staggered transverse break rings per stave
+                d_ring_raw = (xw - phi_ring[k_near] + 0.5 * L_ring) % L_ring - 0.5 * L_ring
+                d_ring = np.abs(d_ring_raw)
+
+                w_seam = max((0.80 + 0.35 * low_filler) * float(self.dx), (0.075 + 0.045 * low_filler) * r_max)
+                s_long = np.clip(1.0 - d_arc / w_seam, 0.0, 1.0)
+                s_ring = np.clip(1.0 - d_ring / (0.85 * w_seam), 0.0, 1.0) * 0.85
+                s_seam = np.maximum(s_long, s_ring)
+
+                # Stave interior (s=0) -> 2.00..2.35 for high-filler (1.40..1.72 for low-filler APHE)
+                # Seam line (s=1)      -> 0.20..0.32 for high-filler (0.11..0.20 for low-filler APHE)
+                if low_filler > 0.0:
+                    ff_int = np.clip((2.15 - 0.60 * low_filler) + 0.16 * u[wi], 1.40, 2.35)
+                    ff_seam = np.clip((0.25 - 0.12 * low_filler) + 0.04 * u[wi], 0.11, 0.32)
+                else:
+                    ff_int = np.clip(2.15 + 0.18 * u[wi], 2.00, 2.35)
+                    ff_seam = np.clip(0.25 + 0.05 * u[wi], 0.20, 0.32)
+                self.flaw_factor[wi] = (ff_int * (1.0 - s_seam) + ff_seam * s_seam).astype(np.float32)
+
         # Pyrophoric fuel = 1.0 for DU / Titanium / Aluminum, 0.0 for non-pyrophoric materials
         self.ox_fuel = np.where(self.mat_pyro[m_clipped, 0] > 0.0, 1.0, 0.0).astype(np.float32)
 
@@ -559,7 +680,7 @@ class MPMSolver3D:
                 self.mat_id, self.is_proj, self.fuze_mode, self.fuze_delay,
                 self.is_triggered, self.detonation_timer, self.is_detonated,
                 dt_f, self.dx, self.jwl_params, self.proj_axes, self.proj_start, self.he_yield,
-                self.proj_fuze_cfg, heat_v2_flag
+                self.proj_fuze_cfg, heat_v2_flag, self.proj_det_flag
             )
             g2p_and_constitutive_kernel_cpu(
                 self.pos, self.vel, self.C, self.stress, self.pressure, self.damage, self.temp,
@@ -570,7 +691,7 @@ class MPMSolver3D:
                 self.nx, self.ny, self.nz, self.lx, self.ly, self.lz, self.dx, self.inv_dx, dt_f,
                 self.grid_v, self.grid_v_t, self.grid_v_c, self.grid_v_s, self.grid_m_c, self.grid_m_s, self.grid_era_det,
                 self.mat_params, self.mat_eos, self.mat_damage, self.spall, self.jwl_params,
-                self.rubble_friction, self.mat_pyro, smoke_flag, heat_v2_flag
+                self.rubble_friction, self.mat_pyro, smoke_flag, heat_v2_flag, self.proj_det_flag
             )
 
         self.time += dt_f

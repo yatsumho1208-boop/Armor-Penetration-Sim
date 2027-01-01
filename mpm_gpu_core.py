@@ -15,7 +15,7 @@ warnings.filterwarnings("ignore", category=DeprecationWarning)
 
 from material_models_3d import (
     MAT_PARAMS, JWL_PARAMS,
-    MAT_RHA, MAT_TUNGSTEN, MAT_AL, MAT_EXPLOSIVE, MAT_SOFT_STEEL,
+    MAT_RHA, MAT_TUNGSTEN, MAT_AL, MAT_EXPLOSIVE, MAT_SOFT_STEEL, MAT_COPPER,
     MAT_FUZE, MAT_DU, MAT_CERAMIC, MAT_PROJECTILE_STEEL, MAT_RUBBER, MAT_TITANIUM,
     MAT_FHA, MAT_WC, MAT_KEVLAR, MAT_AL_FOAM, MAT_TEXTOLITE, MAT_CHA, MAT_HHS,
     MAT_CONCRETE, MAT_GOLD, MAT_SAND, MAT_WATER, MAT_FABRIC, MAT_JELLY,
@@ -27,7 +27,7 @@ from material_models_3d import (
 from version import APP_VERSION
 
 __version__ = APP_VERSION
-__module_version__ = "9.13.0"
+__module_version__ = "9.14.0"
 
 
 # Probe NVIDIA GPU hardware name via nvidia-smi
@@ -200,6 +200,7 @@ if TAICHI_CUDA_AVAILABLE:
             self.proj_axes = ti.field(dtype=ti.f32, shape=(32, 6))
             self.proj_impacted = ti.field(dtype=ti.i32, shape=(32,))
             self.proj_body_cnt = ti.field(dtype=ti.i32, shape=(32,))
+            self.proj_det_flag = ti.field(dtype=ti.i32, shape=(32,))
             # V9.11 Mechanical Inertia Setback Striker Config & State per Projectile
             # [0]=a_preload [m/s^2], [1]=dv_arm [m/s], [2]=v_ax_prev [m/s], [3]=a_ema [m/s^2], [4]=setback_accum [m/s], [5]=fuze_sens_mm
             self.proj_fuze_cfg = ti.field(dtype=ti.f32, shape=(32, 6))
@@ -274,11 +275,17 @@ if TAICHI_CUDA_AVAILABLE:
                     is_p = self.is_proj[p]
                     f_m = self.fuze_mode[p]
                     m_grid_mul = 1.0
-                    # V9.9.0 6-Field Contact: 0=Armor(even), 1=Core/Jet, 2=Cap/DetGas, 3=ERA Flyer, 4=Fractured Debris, 5=Armor(odd)
+                    # V9.14 6-Field Contact + Projectile Crack-Seam Decoupling (Field 4 breaks B-spline hoop coupling!)
                     mid_p = self.mat_id[p]
-                    is_frac_f = (is_p == 0 and (f_m & 256) == 0 and mid_p != MAT_EXPLOSIVE and mid_p != MAT_WATER and self.damage[p] >= 0.92)
-                    is_det_gas_s = (heat_v2 == 0 and is_p > 0 and mid_p == MAT_EXPLOSIVE and self.is_detonated[p] == 1 and f_m != HESH_PLASTIC_HE)
-                    field_id = (4 if is_frac_f else (3 if (f_m & 256) != 0 else (5 if (f_m & 512) != 0 else 0))) if is_p == 0 else (2 if (f_m == 7 or f_m == 8 or is_det_gas_s) else 1)
+                    is_proj_frac_f = (
+                        is_p > 0 and self.damage[p] >= 0.92
+                        and (mid_p == MAT_PROJECTILE_STEEL or mid_p == MAT_SOFT_STEEL)
+                        and f_m != 4 and f_m != 7 and f_m != 8
+                    )
+                    is_frac_f = (is_p == 0 and (f_m & 256) == 0 and mid_p != MAT_EXPLOSIVE and mid_p != MAT_WATER and self.damage[p] >= 0.92) or is_proj_frac_f
+                    is_small_aphe_early = (f_m == FUZE_TIME_DELAY and self.he_yield[p] > 1.15 and self.J_rel[p] < 4.5)
+                    is_det_gas_s = (heat_v2 == 0 and is_p > 0 and mid_p == MAT_EXPLOSIVE and self.is_detonated[p] == 1 and f_m != HESH_PLASTIC_HE and not is_small_aphe_early)
+                    field_id = (4 if is_frac_f else (3 if (f_m & 256) != 0 else (5 if (f_m & 512) != 0 else 0))) if is_p == 0 else (4 if is_proj_frac_f else (2 if (f_m == 7 or f_m == 8 or is_det_gas_s) else 1))
                     psi_p = ti.min(1.0, self.damage[p] + 0.8 * self.ep_pl[p]) if (field_id == 0 or field_id == 3 or field_id == 5) else 0.0
                     rho_c_p = (m_p / ti.max(1e-12, vol_p)) if field_id == 1 else 0.0
                     # Per-plate bitmask (low 8 bits = plate_id) so detonation wave stays isolated inside struck ERA brick!
@@ -771,7 +778,12 @@ if TAICHI_CUDA_AVAILABLE:
                 self.proj_mass_sum[k] = 0.0
                 self.proj_impacted[k] = 0
                 self.proj_body_cnt[k] = 0
+                self.proj_det_flag[k] = 0
             for i in range(self.proj_start, self.n_particles):
+                if self.mass[i] > 0.0 and self.mat_id[i] == MAT_EXPLOSIVE and self.is_detonated[i] == 1 and self.fuze_mode[i] != HESH_PLASTIC_HE:
+                    pid_e = self.is_proj[i]
+                    if 0 < pid_e < 32:
+                        self.proj_det_flag[pid_e] = 1
                 if self.mass[i] > 0.0 and self.mat_id[i] == MAT_PROJECTILE_STEEL:
                     fm = self.fuze_mode[i]
                     if fm != SACRIFICIAL_JACKET and fm != THIN_WINDSCREEN and self.damage[i] < 0.85:
@@ -889,6 +901,8 @@ if TAICHI_CUDA_AVAILABLE:
                             self.temp[i] = ti.min(4500.0, self.temp[i] + 3500.0)
                             self.damage[i] = 1.0
                             pid_i = self.is_proj[i]
+                            if 0 < pid_i < 32 and self.fuze_mode[i] != HESH_PLASTIC_HE:
+                                self.proj_det_flag[pid_i] = 1
 
                             ax = self.proj_axes[pid_i, 0]
                             ay = self.proj_axes[pid_i, 1]
@@ -1012,9 +1026,15 @@ if TAICHI_CUDA_AVAILABLE:
                     is_p = self.is_proj[p]
                     f_m_p = self.fuze_mode[p]
                     mid_p0 = self.mat_id[p]
-                    is_frac_f = (is_p == 0 and (f_m_p & 256) == 0 and mid_p0 != MAT_EXPLOSIVE and mid_p0 != MAT_WATER and self.damage[p] >= 0.92)
-                    is_det_gas_s = (heat_v2 == 0 and is_p > 0 and mid_p0 == MAT_EXPLOSIVE and self.is_detonated[p] == 1 and f_m_p != HESH_PLASTIC_HE)
-                    field_id = (4 if is_frac_f else (3 if (f_m_p & 256) != 0 else (5 if (f_m_p & 512) != 0 else 0))) if is_p == 0 else (2 if (f_m_p == 7 or f_m_p == 8 or is_det_gas_s) else 1)
+                    is_proj_frac_f = (
+                        is_p > 0 and self.damage[p] >= 0.92
+                        and (mid_p0 == MAT_PROJECTILE_STEEL or mid_p0 == MAT_SOFT_STEEL)
+                        and f_m_p != 4 and f_m_p != 7 and f_m_p != 8
+                    )
+                    is_frac_f = (is_p == 0 and (f_m_p & 256) == 0 and mid_p0 != MAT_EXPLOSIVE and mid_p0 != MAT_WATER and self.damage[p] >= 0.92) or is_proj_frac_f
+                    is_small_aphe_early = (f_m_p == FUZE_TIME_DELAY and self.he_yield[p] > 1.15 and self.J_rel[p] < 4.5)
+                    is_det_gas_s = (heat_v2 == 0 and is_p > 0 and mid_p0 == MAT_EXPLOSIVE and self.is_detonated[p] == 1 and f_m_p != HESH_PLASTIC_HE and not is_small_aphe_early)
+                    field_id = (4 if is_frac_f else (3 if (f_m_p & 256) != 0 else (5 if (f_m_p & 512) != 0 else 0))) if is_p == 0 else (4 if is_proj_frac_f else (2 if (f_m_p == 7 or f_m_p == 8 or is_det_gas_s) else 1))
                     px_n = self.pos[p, 0] * inv_dx + 3.0
                     py_n = self.pos[p, 1] * inv_dx + 3.0
                     pz_n = self.pos[p, 2] * inv_dx + 3.0
@@ -1397,19 +1417,25 @@ if TAICHI_CUDA_AVAILABLE:
                     elif mid == MAT_WOOD and p_val > 0.0:
                         flow_stress = ti.min(140.0e6, flow_stress + 0.12 * p_val)
 
-                    # V8.20 1-Pass Eulerian Grid Thermal Diffusion (smooths crater-rim thermal gradients)
+                    # V9.14 Physical dt-scaled thermal smoothing (capped below 0.85*Tm so 4500 K HE gas never boils adjacent steel/copper!)
                     if mid != MAT_EXPLOSIVE and mid != MAT_ICE:
                         t_gx = ti.min(self.nx - 1, ti.max(0, b_x + 1))
                         t_gy = ti.min(self.ny - 1, ti.max(0, b_y + 1))
                         t_gz = ti.min(self.nz - 1, ti.max(0, b_z + 1))
                         t_node = self.grid_T[t_gx, t_gy, t_gz]
                         if t_node > 290.0:
-                            self.temp[p] = ti.min(5500.0, ti.max(298.0, self.temp[p] + 0.012 * (t_node - self.temp[p])))
+                            if t_node < self.temp[p]:
+                                self.temp[p] = ti.min(5500.0, ti.max(298.0, self.temp[p] + 0.012 * (t_node - self.temp[p])))
+                            else:
+                                t_target = ti.min(t_node, 0.85 * Tm)
+                                if t_target > self.temp[p]:
+                                    t_blend = ti.min(0.004, 15.0 * dt)
+                                    self.temp[p] = ti.min(5500.0, ti.max(298.0, self.temp[p] + t_blend * (t_target - self.temp[p])))
 
                     if self.is_proj[p] == 0 and (mid == MAT_RHA or mid == MAT_FHA or mid == MAT_CHA or mid == MAT_HHS or mid == MAT_SOFT_STEEL or mid == MAT_AL or mid == MAT_TITANIUM):
-                        if (p_val > 1.8e9 or self.ep_pl[p] > 0.04) and eps_dot_eff > 400.0:
+                        if (p_val > 1.8e9 or (p_val > 0.0 and self.ep_pl[p] > 0.04)) and eps_dot_eff > 400.0:
                             p_gate = ti.max(0.0, ti.min(1.0, (p_val - 1.5e9) / 3.0e9))
-                            s_gate = ti.max(0.0, ti.min(1.0, (self.ep_pl[p] - 0.03) / 0.18))
+                            s_gate = ti.max(0.0, ti.min(1.0, (self.ep_pl[p] - 0.03) / 0.18)) if p_val > 0.0 else 0.0
                             asb_drive = ti.max(p_gate, s_gate)
                             asb_rate = ti.max(0.0, ti.min(1.0, (eps_dot_eff - 400.0) / 2500.0))
                             flow_stress /= (1.0 + (dx / 0.0023) * asb_drive * asb_rate)
@@ -1494,9 +1520,13 @@ if TAICHI_CUDA_AVAILABLE:
                     temp_dmg = ti.max(0.5, 1.0 + D5 * T_star)
                     eps_f = (D1 + D2 * ti.exp(D3 * sigma_star)) * rate_dmg * temp_dmg * bridgman_factor
 
+                    is_det_shell = (is_p > 0 and is_p < 32 and self.proj_det_flag[is_p] != 0)
+                    ff_p = self.flaw_factor[p]
                     eps_f_max = 1.25
                     if mid == MAT_CERAMIC:
                         eps_f_max = 0.12
+                    elif mid == MAT_COPPER:
+                        eps_f_max = 2.00
                     elif mid == MAT_EXPLOSIVE or mid == MAT_FUZE:
                         eps_f_max = 0.05
                     elif mid == MAT_RUBBER:
@@ -1506,7 +1536,10 @@ if TAICHI_CUDA_AVAILABLE:
                     elif mid == MAT_WC:
                         eps_f_max = 0.35
                     elif mid == MAT_PROJECTILE_STEEL:
-                        eps_f_max = 0.75
+                        if is_det_shell and ff_p < 0.65 and p_val < 0.5 * yield_stress:
+                            eps_f_max = ti.max(0.05, 0.22 * ti.exp(-1.8 * sigma_star))
+                        else:
+                            eps_f_max = 0.75
                     elif mid == MAT_CONCRETE:
                         eps_f_max = 0.04
                     elif mid == MAT_SAND:
@@ -1549,16 +1582,39 @@ if TAICHI_CUDA_AVAILABLE:
                             eps_f_max = 0.70
 
                     eps_f = ti.min(eps_f_max, ti.max(0.005, eps_f))
+                    if mid == MAT_COPPER and is_p > 0:
+                        eps_f = ti.max(eps_f, 1.40)
                     if f_m_p == 8:
                         eps_f = ti.min(eps_f, 0.04)
 
                     if mid == MAT_DU and T_star > 0.35:
                         eps_f = ti.max(0.05, eps_f * 0.25)
 
-                    # V8.16 Coherent Metal Chunk Fracture (Weibull flaw heterogeneity + narrow crack-band localization)
-                    ff_p = self.flaw_factor[p]
+                    # V9.14 Multi-mode crack-band localization: intact staves/Cu calm, weak-seam localization on armor petals/chunks
+                    is_intact_stave = (is_det_shell and mid == MAT_PROJECTILE_STEEL and ff_p >= 0.65)
+                    is_proj_cu = (self.is_proj[p] > 0 and mid == MAT_COPPER)
+                    is_ductile_armor = (is_p == 0 and (mid == MAT_RHA or mid == MAT_SOFT_STEEL))
+                    is_brittle_armor = (is_p == 0 and (mid == MAT_CHA or mid == MAT_HHS or mid == MAT_FHA))
+                    is_armor_steel = (is_ductile_armor or is_brittle_armor)
+                    if is_armor_steel and p_val < 0.0 and ff_p >= 0.90:
+                        eps_f = ti.min(0.65, eps_f * 1.35)
                     eps_f = ti.max(0.005, eps_f * ff_p)
-                    crack_loc = 2.6 if self.damage[p] > 0.55 else 1.0
+                    crack_loc = 1.0
+                    dmg_cur = self.damage[p]
+                    if is_intact_stave or is_proj_cu:
+                        crack_loc = 1.0
+                    elif is_armor_steel:
+                        if p_val < 0.0:
+                            if ff_p < 0.78:
+                                crack_loc = 4.2 if dmg_cur > 0.40 else (2.4 if dmg_cur > 0.20 else 1.0)
+                            else:
+                                crack_loc = 1.0
+                        else:
+                            crack_loc = 1.8 if (dmg_cur > 0.60 and ff_p < 0.80) else 1.0
+                    elif p_val < 0.0:
+                        crack_loc = 4.2 if dmg_cur > 0.40 else (2.4 if dmg_cur > 0.20 else 1.0)
+                    else:
+                        crack_loc = 2.6 if dmg_cur > 0.55 else 1.0
 
                     can_grow_void = (
                         (p_val < 1.2 * yield_stress)
@@ -1569,6 +1625,23 @@ if TAICHI_CUDA_AVAILABLE:
                         or (mid == MAT_DU and T_star > 0.45 and self.ep_pl[p] > 0.65)
                         or (mid == MAT_PROJECTILE_STEEL and p_val < 0.95 * s_eff and s_eff > 2.35e9)
                     )
+                    if is_det_shell and mid == MAT_PROJECTILE_STEEL:
+                        if ff_p >= 0.65:
+                            if p_val > 0.45 * yield_stress:
+                                can_grow_void = False
+                            elif (-p_val + 0.667 * s_eff) > 0.85 * yield_stress:
+                                can_grow_void = True
+                        else:
+                            if p_val > 1.1 * yield_stress:
+                                can_grow_void = False
+                            elif (-p_val + 0.85 * s_eff) > 0.72 * yield_stress:
+                                can_grow_void = True
+                    if is_ductile_armor:
+                        if p_val > 2.2 * s_eff and p_val > 1.15 * yield_stress:
+                            can_grow_void = False
+                    elif is_brittle_armor:
+                        if p_val > 2.4 * s_eff and p_val > 1.15 * yield_stress and ff_p >= 0.78:
+                            can_grow_void = False
                     if mid == MAT_WC and p_val > 0.35 * yield_stress:
                         can_grow_void = False
                     # V9.12 Two-Stage Bažant Crack-Band Mesh-Convergent Fracture (nucleation <= 0.10 stays mesh-independent)
@@ -1583,7 +1656,11 @@ if TAICHI_CUDA_AVAILABLE:
                     if p_val < -P_peak:
                         overstress = (-p_val - P_peak) / ti.max(1e6, P_peak)
                         spall_rate = ti.min(8.0e5, 3.0e5 * (1.0 + overstress * overstress)) * crack_loc
-                        if self.is_proj[p] > 0 and (mid == MAT_TUNGSTEN or mid == MAT_DU or mid == MAT_PROJECTILE_STEEL):
+                        if is_det_shell and mid == MAT_PROJECTILE_STEEL:
+                            spall_rate *= 0.75 if ff_p < 0.70 else 0.05
+                        elif self.is_proj[p] > 0 and mid == MAT_COPPER:
+                            spall_rate *= 0.05
+                        elif self.is_proj[p] > 0 and (mid == MAT_TUNGSTEN or mid == MAT_DU or mid == MAT_PROJECTILE_STEEL):
                             spall_rate *= 0.05
                         elif self.is_proj[p] > 0 and (mid == MAT_WC or mid == MAT_LEAD):
                             spall_rate *= 0.10

@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>APS 3D Terminal Ballistics Lab V9.13 — GPU Hydrocode Suite</title>
+  <title>APS 3D Terminal Ballistics Lab V9.14 — GPU Hydrocode Suite</title>
   <style>
     :root {
       --bg: #070c17;
@@ -164,7 +164,7 @@
 
 <nav>
   <div class="nav-inner">
-    <div class="brand">⚡ APS BALLISTICS LAB V9.10</div>
+    <div class="brand">⚡ APS BALLISTICS LAB V9.14</div>
     <div class="nav-links">
       <a href="#features">Physics</a>
       <a href="#materials">Materials</a>
@@ -183,7 +183,7 @@
   <!-- Hero -->
   <section class="hero" style="border-bottom: 1px solid var(--border);">
     <div>
-      <span class="badge">V9.13.0 • NVIDIA CUDA + Rust/wgpu Viewer Suite</span>
+      <span class="badge">V9.14.0 • NVIDIA CUDA + Rust/wgpu Viewer Suite</span>
       <h1>3D GPU Hydrocode &amp; Terminal Ballistics Lab</h1>
       <p class="lead">
         Simulate modern APFSDS, tandem-charge HEAT, HESH, and WWII APHE impacts against multi-layer composite, ceramic, and ERA armor in full 3D — powered by a persistent warm Taichi CUDA solver and a 60–144 FPS OpenGL viewport.
@@ -193,7 +193,7 @@
       </p>
       <div class="cta-row">
         <a class="btn btn-primary" href="sim/index.html">▶ Launch Live 2D Web Simulator</a>
-        <a class="btn btn-secondary" href="https://github.com/yatsumho1208-boop/Armor-Penetration-Sim/releases" target="_blank">⬇ Download 3D V9.13.0</a>
+        <a class="btn btn-secondary" href="https://github.com/yatsumho1208-boop/Armor-Penetration-Sim/releases" target="_blank">⬇ Download 3D V9.14.0</a>
         <a class="btn btn-secondary" href="https://github.com/yatsumho1208-boop/Armor-Penetration-Sim" target="_blank">View Source on GitHub</a>
       </div>
       <div class="stats">
@@ -228,7 +228,7 @@
       </div>
       <div class="card">
         <h3>🔬 Advanced Material Models</h3>
-        <p>Mie-Grüneisen Shock Hugoniot EOS, adiabatic JWL <code>V<sup>1+&omega;</sup></code> venting (HESH preserved), latent melt arrest, Bažant mesh-convergent fracture, calibrated steel oblique drag (De Marre &minus;0.8% @ HD), <code>SAPHECBC</code> naval shells (SU-100Y <code>130mm PB-46A</code>), opt-in pure JWL <code>HEAT v2</code>, and JH-2 ceramic/NERA/Kevlar.</p>
+        <p>Mie-Grüneisen Shock Hugoniot EOS, adiabatic JWL <code>V<sup>1+&omega;</sup></code> venting (HESH preserved), Mott stave shell fragmentation (<code>APHE</code>/<code>SAPHE-CBC</code>/<code>HE</code>), multi-mode armor failure (plugging, petalling &amp; brittle chunking), latent melt arrest, Bažant mesh-convergent fracture, calibrated steel oblique drag, <code>SAPHECBC</code> naval shells (SU-100Y <code>130mm PB-46A</code>), opt-in pure JWL <code>HEAT v2</code>, and JH-2 ceramic/NERA/Kevlar.</p>
       </div>
       <div class="card">
         <h3>✨ Cinema PBR &amp; Director Mode</h3>
@@ -264,7 +264,25 @@
   <!-- Showcase -->
   <section id="showcase">
     <h2>Visual Showcase</h2>
-    <p class="sub">Real outputs rendered directly by APS Terminal Ballistics Lab V9.x.</p>
+    <p class="sub">Short looping Ultra (<code>3.5 mm</code>) clips and Cinema PBR renders exported directly from APS Terminal Ballistics Lab V9.14.</p>
+    <div class="grid-2" style="margin-bottom:22px;">
+      <div class="hero-img">
+        <video src="assets/v914_saphe_130mm.mp4" autoplay loop muted playsinline controls preload="auto"></video>
+        <div class="hero-cap"><strong>v9.14 Ultra:</strong> 130mm PB-46A SAPHE-CBC (2.35 kg TNT) vs 100mm RHA @ &minus;20&deg; — 39 curved Mott staves.</div>
+      </div>
+      <div class="hero-img">
+        <video src="assets/v914_aphe_88mm.mp4" autoplay loop muted playsinline controls preload="auto"></video>
+        <div class="hero-cap"><strong>v9.14 Ultra:</strong> 88mm PzGr 39/43 APHE (59 g RDX-Wax) bursting into heavy chunks with an intact nose ogive.</div>
+      </div>
+      <div class="hero-img">
+        <video src="assets/v914_ricochet_60deg.mp4" autoplay loop muted playsinline controls preload="auto"></video>
+        <div class="hero-cap"><strong>v9.14 Ultra:</strong> 76mm M79 AP vs 80mm RHA @ &minus;60&deg; — clean gouge and +51.4&deg; upward ricochet.</div>
+      </div>
+      <div class="hero-img">
+        <video src="assets/v914_plugging_88mm.mp4" autoplay loop muted playsinline controls preload="auto"></video>
+        <div class="hero-cap"><strong>v9.14 Ultra:</strong> 88mm AP vs 100mm RHA @ 0&deg; — flat plugging with solid sheared armor chunks.</div>
+      </div>
+    </div>
     <div class="grid-2">
       <div class="hero-img">
         <img src="assets/cinema_pbr_spall_v9.png" alt="Cinema PBR Full Spall Plume" />
@@ -296,12 +314,12 @@ cd Armor-Penetration-Sim
 pip install -r requirements.txt
 pip install PySide6 PyOpenGL
 
-# Launch V9.8 Modern GPU Desktop App:
+# Launch V9.14 Modern GPU Desktop App:
 python aps_desktop_app.py</pre>
   </section>
 
   <footer>
-    <p>APS 3D Terminal Ballistics Lab V9.8 • Copyright 2026 <a href="https://github.com/yatsumho1208-boop" target="_blank">yatsumho1208-boop</a> • <a href="https://www.youtube.com/@APSBallistics" target="_blank">YouTube (@APSBallistics)</a></p>
+    <p>APS 3D Terminal Ballistics Lab V9.14 • Copyright 2026 <a href="https://github.com/yatsumho1208-boop" target="_blank">yatsumho1208-boop</a> • <a href="https://www.youtube.com/@APSBallistics" target="_blank">YouTube (@APSBallistics)</a></p>
     <p style="margin-top:6px;">Licensed under <a href="https://github.com/yatsumho1208-boop/Armor-Penetration-Sim/blob/main/LICENSE" target="_blank">PolyForm Noncommercial License 1.0.0</a> (free for personal, hobby &amp; educational use).</p>
   </footer>
 </div>
