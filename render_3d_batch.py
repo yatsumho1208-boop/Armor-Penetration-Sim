@@ -23,7 +23,7 @@ from material_models_3d import MATERIAL_PALETTE, MATERIAL_NAMES
 from version import APP_VERSION
 
 __version__ = APP_VERSION
-__module_version__ = "9.12.0"
+__module_version__ = "9.14.1"
 
 
 VISUAL_MODES = {
@@ -813,6 +813,7 @@ def render_screen_space_smooth_surface_numba(
         r_sq_small = 1.05 if r_small == 1 else (r_small_f * r_small_f)
     inv_r_sq_small = 1.0 / max(1.0, r_sq_small)
     n_spd = speed_vals.shape[0]
+    n_vscr = vx_screen.shape[0]
     d_reject = depth_scale_world * 0.25
     d_cap_flat = depth_scale_world * 0.025
     d_cap_spall = depth_scale_world * 0.42
@@ -842,8 +843,8 @@ def render_screen_space_smooth_surface_numba(
                 # V9.2.2 Temporally Coherent Faceted Metallic Shards (zero index-hash shimmer!)
                 # Orientation, size & facet tilt derive smoothly from physical 3D velocity & damage
                 # so shards NEVER flip, jump, or shimmer when other particles are culled or exit the arena.
-                vxs = vx_screen[p] if p < n_spd else 0.0
-                vys = vy_screen[p] if p < n_spd else 0.0
+                vxs = vx_screen[p] if p < n_vscr else 0.0
+                vys = vy_screen[p] if p < n_vscr else 0.0
                 vlen = math.sqrt(vxs * vxs + vys * vys)
                 if vlen > 1.0:
                     inv_vl = 1.0 / vlen
@@ -1837,7 +1838,7 @@ def render_screen_space_smooth_surface_numba(
                         img_arr[py, px, 2] = min(255, int(img_arr[py, px, 2]) + int(min(100.0, bb * 56.0)))
 
     # Pass 6b: Velocity-Stretched Incandescent Spall Spark Streaks (high-speed fractured fragments)
-    if cinema_fx == 1 and apply_phys_fx == 1 and speed_vals.shape[0] == n:
+    if cinema_fx == 1 and apply_phys_fx == 1 and speed_vals.shape[0] == n and vx_screen.shape[0] == n:
         for p in range(n):
             if mat_ids[p] == 3:
                 continue

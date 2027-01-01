@@ -313,7 +313,17 @@
 
     <div class="release latest">
       <div class="rel-top">
-        <div class="rel-ver">v9.14.0 <span class="pill-new" style="margin-left:8px;vertical-align:middle;">Current</span></div>
+        <div class="rel-ver">v9.14.1 <span class="pill-new" style="margin-left:8px;vertical-align:middle;">Current</span></div>
+        <div class="rel-date">Jan 01, 2027</div>
+      </div>
+      <ul class="rel-list">
+        <li><strong>&#x1F6E0;&#xFE0F; Non-<code>mat_id</code> Smooth Surface Render Crash Fix:</strong> Fixed a parallel Numba out-of-bounds access violation on <code>vx_screen</code>/<code>vy_screen</code> inside <code>render_screen_space_smooth_surface_numba</code> when rendering <code>damage</code>, <code>velocity</code>, <code>pressure</code>, or <code>temperature</code> colormaps (checked <code>n_vscr = vx_screen.shape[0]</code> instead of <code>n_spd</code> and guarded the Pass 6b spark-streak loop).</li>
+      </ul>
+    </div>
+
+    <div class="release">
+      <div class="rel-top">
+        <div class="rel-ver">v9.14.0</div>
         <div class="rel-date">Dec 31, 2026</div>
       </div>
       <ul class="rel-list">
