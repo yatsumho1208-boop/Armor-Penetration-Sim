@@ -88,7 +88,8 @@ fn studio_bg(uv: vec2<f32>, view_ray: vec3<f32>, light_mode: u32, cinema_on: boo
             let rel = hit.xz - ru.domain_center.xz;
             let dist = length(rel);
             let dom_r = max(0.8, ru.domain_center.w);
-            let fade = exp(-pow(dist / (dom_r * 2.8), 2.0));
+            let d_n = dist / (dom_r * 2.8);
+            let fade = exp(-(d_n * d_n));
             if (fade > 0.005) {
                 let grid_x = abs(fract(hit.x * 5.0 + 0.5) - 0.5);
                 let grid_z = abs(fract(hit.z * 5.0 + 0.5) - 0.5);
@@ -478,7 +479,7 @@ fn fs_resolve(v_in: QuadOut) -> @location(0) vec4<f32> {
     // Machined CAD cutaway rim bevel outline & brushed satin sheen
     if (on_cut) {
         var cut_edge = false;
-        let offs = array<vec2<i32>, 4>(
+        var offs = array<vec2<i32>, 4>(
             vec2<i32>(-1, 0), vec2<i32>(1, 0), vec2<i32>(0, -1), vec2<i32>(0, 1)
         );
         for (var ei: i32 = 0; ei < 4; ei = ei + 1) {

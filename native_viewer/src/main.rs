@@ -287,7 +287,7 @@ fn main() {
     }
 
     let mut vp = egui::ViewportBuilder::default()
-        .with_title("APS 3D Terminal Ballistics Lab V9.15.0 — Native GPU Viewer")
+        .with_title("APS 3D Terminal Ballistics Lab V9.15.1 — Native GPU Viewer")
         .with_inner_size([1400.0, 840.0])
         .with_min_inner_size([840.0, 520.0]);
     if let Some(icon) = load_app_icon() {

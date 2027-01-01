@@ -940,7 +940,7 @@ impl FrameViewerApp {
             });
             let (rw, rh, mut rgba) = self.renderer.readback_rgba()?;
             if job.burn_hud {
-                let l1 = format!("APS 3D LAB V9.15.0  |  {}", self.visual_mode.label());
+                let l1 = format!("APS 3D LAB V9.15.1  |  {}", self.visual_mode.label());
                 let l2 = if let Some(tel) = self.telemetry.get(&fi) {
                     format!(
                         "FRAME {:04}/{:04}  T={:.1}µs  V={:.0}m/s  P={:.1}GPa  D={:.2}",
@@ -1292,7 +1292,7 @@ impl eframe::App for FrameViewerApp {
         // --- Top Compact Camera Bar ---
         egui::TopBottomPanel::top("topbar").exact_height(34.0).show(ctx, |ui| {
             ui.horizontal_centered(|ui| {
-                ui.label(RichText::new("⚡ APS NATIVE VIEWER v9.15").strong().color(Color32::from_rgb(56, 189, 248)));
+                ui.label(RichText::new("⚡ APS NATIVE VIEWER v9.15.1").strong().color(Color32::from_rgb(56, 189, 248)));
                 ui.separator();
                 if ui.button(if self.sidebar_visible { "⛶ Zen (Tab)" } else { "☰ Panel (Tab)" }).clicked() {
                     self.sidebar_visible = !self.sidebar_visible;
