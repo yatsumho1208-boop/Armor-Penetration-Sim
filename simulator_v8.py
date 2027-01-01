@@ -38,7 +38,7 @@ from data_logger_3d import DataLogger3D
 from version import APP_VERSION
 
 __version__ = APP_VERSION
-__module_version__ = "9.13.0"
+__module_version__ = "9.14.2"
 
 
 # ---------------------------------------------------------------------------
@@ -2175,6 +2175,8 @@ def resolve_cuda_venv_python(base_dir=None):
 # CLI Argument Parser & Main Simulation Runner
 # ---------------------------------------------------------------------------
 def main():
+    from crash_reporter import install_crash_reporter
+    install_crash_reporter("simulator_cli")
     parser = argparse.ArgumentParser(description=f"APS Terminal Ballistics Lab V{APP_VERSION} - 3D GPU Hydrocode")
     parser.add_argument("--device", type=str, default="auto", choices=["auto", "cuda", "cpu"],
                         help="Compute backend: auto, cuda (GPU), or cpu")

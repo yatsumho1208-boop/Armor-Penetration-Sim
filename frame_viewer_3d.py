@@ -27,7 +27,7 @@ from material_models_3d import MATERIAL_NAMES, MATERIAL_PALETTE, MAT_EXPLOSIVE
 from version import APP_VERSION
 
 __version__ = APP_VERSION
-__module_version__ = "9.8.0"
+__module_version__ = "9.14.2"
 
 
 class CollapsibleSection(ttk.Frame):
@@ -3340,6 +3340,8 @@ h2 {{ color:#FFD54F; margin-top:24px; }}
 
 
 def main():
+    from crash_reporter import install_crash_reporter
+    install_crash_reporter("frame_viewer")
     root = tk.Tk()
     app = FrameViewer3DApp(root)
     root.mainloop()

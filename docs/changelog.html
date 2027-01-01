@@ -313,7 +313,19 @@
 
     <div class="release latest">
       <div class="rel-top">
-        <div class="rel-ver">v9.14.1 <span class="pill-new" style="margin-left:8px;vertical-align:middle;">Current</span></div>
+        <div class="rel-ver">v9.14.2 <span class="pill-new" style="margin-left:8px;vertical-align:middle;">Current</span></div>
+        <div class="rel-date">Jan 01, 2027</div>
+      </div>
+      <ul class="rel-list">
+        <li><strong>&#x1FA7A; Local Plain-Text Crash Reporter (<code>crash_reporter.py</code>):</strong> Zero-upload local diagnostic tool writing structured <code>.txt</code> reports to <code>crash_reports/</code> with plain-English cause hints, OS/Python/CUDA/GPU VRAM info, active armor/shell context, and scrubbed usernames.</li>
+        <li><strong>&#x1F6E1;&#xFE0F; Native C/Numba/CUDA Crash Capture:</strong> Uses <code>faulthandler</code> session sentinel logs promoted automatically on next launch so silent segfaults and access violations are no longer lost.</li>
+        <li><strong>&#x1F5A5;&#xFE0F; Full Suite &amp; Rust Viewer Integration:</strong> Added Qt <code>CrashReportDialog</code> (Copy / Open Folder) across <code>aps_desktop_app.py</code>, <code>cuda_worker_service.py</code>, <code>simulator_v8.py</code>, <code>frame_viewer_3d.py</code>, and <code>armor_builder_3d.py</code>, plus native panic/startup error popups in <code>APS_FrameViewer.exe</code>.</li>
+      </ul>
+    </div>
+
+    <div class="release">
+      <div class="rel-top">
+        <div class="rel-ver">v9.14.1</div>
         <div class="rel-date">Jan 01, 2027</div>
       </div>
       <ul class="rel-list">

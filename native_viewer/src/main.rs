@@ -204,14 +204,73 @@ fn error_log_path() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("APS_FrameViewer_error.log"))
 }
 
+fn write_crash_log(kind: &str, details: &str) -> PathBuf {
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let report = format!(
+        "============================================================================\n\
+         APS 3D TERMINAL BALLISTICS LAB V9.14.2 — NATIVE VIEWER CRASH REPORT\n\
+         ============================================================================\n\
+         Timestamp (Unix) : {secs}\n\
+         Component        : APS_FrameViewer.exe ({kind})\n\
+         OS / Arch        : {} / {}\n\
+         \n\
+         --- ERROR DETAILS ---\n\
+         {details}\n\
+         \n\
+         ============================================================================\n\
+         Saved locally only (no data was uploaded anywhere).\n\
+         ============================================================================\n",
+        std::env::consts::OS,
+        std::env::consts::ARCH
+    );
+
+    let exe_dir = std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(|d| d.to_path_buf()))
+        .unwrap_or_else(|| PathBuf::from("."));
+    let crash_dir = exe_dir.join("crash_reports");
+    let target = if std::fs::create_dir_all(&crash_dir).is_ok() {
+        crash_dir.join(format!("crash_native_viewer_{secs}.txt"))
+    } else {
+        error_log_path()
+    };
+    if std::fs::write(&target, &report).is_err() {
+        let fallback = error_log_path();
+        let _ = std::fs::write(&fallback, &report);
+        return fallback;
+    }
+    target
+}
+
+fn show_crash_popup(path: &PathBuf, details: &str) {
+    let short: String = details.chars().take(420).collect();
+    let msg = format!(
+        "APS Frame Viewer hit an unexpected error:\n\n{short}\n\nA local crash report was saved to:\n{}",
+        path.display()
+    );
+    let _ = rfd::MessageDialog::new()
+        .set_level(rfd::MessageLevel::Error)
+        .set_title("APS Frame Viewer V9.14.2 — Crash Report")
+        .set_description(&msg)
+        .show();
+}
+
 fn main() {
-    std::panic::set_hook(Box::new(|info| {
-        let msg = format!("{info}\n");
-        let _ = std::fs::write(error_log_path(), &msg);
-        eprintln!("{msg}");
+    let (log_dir, self_test, bench) = parse_args();
+    let headless = self_test || bench;
+
+    std::panic::set_hook(Box::new(move |info| {
+        let details = format!("{info}\n");
+        let path = write_crash_log("panic", &details);
+        eprintln!("[CRASH REPORT] Saved to: {}\n{details}", path.display());
+        if !headless {
+            show_crash_popup(&path, &details);
+        }
     }));
 
-    let (log_dir, self_test, bench) = parse_args();
     if bench {
         run_bench(&log_dir.unwrap_or_else(|| PathBuf::from("scratch/reg_logs_jhp_sapi_gel")));
         return;
@@ -222,7 +281,7 @@ fn main() {
     }
 
     let mut vp = egui::ViewportBuilder::default()
-        .with_title("APS 3D Terminal Ballistics Lab V9.10.0 — Native GPU Viewer")
+        .with_title("APS 3D Terminal Ballistics Lab V9.14.2 — Native GPU Viewer")
         .with_inner_size([1400.0, 840.0])
         .with_min_inner_size([840.0, 520.0]);
     if let Some(icon) = load_app_icon() {
@@ -245,8 +304,9 @@ fn main() {
         options,
         Box::new(move |cc| Ok(Box::new(FrameViewerApp::new(cc, log_dir)))),
     ) {
-        let msg = format!("eframe::run_native error: {err}\n");
-        let _ = std::fs::write(error_log_path(), &msg);
-        eprintln!("{msg}");
+        let details = format!("eframe::run_native error: {err}\n");
+        let path = write_crash_log("wgpu_startup", &details);
+        eprintln!("[CRASH REPORT] Saved to: {}\n{details}", path.display());
+        show_crash_popup(&path, &details);
     }
 }

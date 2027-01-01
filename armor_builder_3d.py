@@ -32,7 +32,7 @@ from version import APP_VERSION
 from mesh_utils import simplify_mesh_grid, decimate_mesh_to_target, parse_3d_model_file
 
 __version__ = APP_VERSION
-__module_version__ = "9.13.0"
+__module_version__ = "9.14.2"
 
 
 def make_json_serializable(obj):
@@ -4595,6 +4595,8 @@ class ArmorBuilder3DApp:
 
 
 def main():
+    from crash_reporter import install_crash_reporter
+    install_crash_reporter("armor_builder")
     root = tk.Tk()
     app = ArmorBuilder3DApp(root)
     root.mainloop()

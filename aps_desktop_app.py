@@ -39,11 +39,12 @@ if BASE_DIR not in sys.path:
     sys.path.insert(0, BASE_DIR)
 
 from version import APP_VERSION
+from crash_reporter import CRASH_DIR, install_crash_reporter
 from gl_viewport_3d import GPUViewport3D
 from render_3d_batch import fast_parse_vtk_3d
 
 __version__ = APP_VERSION
-__module_version__ = "9.8.0"
+__module_version__ = "9.14.2"
 IPC_PREFIX = "@@APS_IPC@@"
 
 
@@ -379,6 +380,47 @@ class PhysicsTunerDialog(QDialog):
             self.accept()
         except Exception as e:
             QMessageBox.critical(self, "Invalid JSON", str(e))
+
+
+class CrashReportDialog(QDialog):
+    """Displays a saved local plain-text crash report with copy and folder buttons."""
+
+    def __init__(self, report_path: str, title: str = "APS Crash Report", parent=None):
+        super().__init__(parent)
+        self.report_path = report_path
+        self.setWindowTitle(title)
+        self.resize(780, 520)
+
+        layout = QVBoxLayout(self)
+        hdr = QLabel(f"Crash report saved locally to:\n{report_path}")
+        hdr.setWordWrap(True)
+        hdr.setStyleSheet("color: #fca5a5; font-weight: 600;")
+        layout.addWidget(hdr)
+
+        try:
+            with open(report_path, "r", encoding="utf-8", errors="replace") as fp:
+                content = fp.read()
+        except Exception as e:
+            content = f"(Failed to read report file: {e})"
+
+        self.txt = QPlainTextEdit()
+        self.txt.setReadOnly(True)
+        self.txt.setFont(QFont("Consolas", 9))
+        self.txt.setPlainText(content)
+        layout.addWidget(self.txt, 1)
+
+        btn_row = QHBoxLayout()
+        btn_copy = QPushButton("📋 Copy Report")
+        btn_copy.clicked.connect(lambda: QApplication.clipboard().setText(self.txt.toPlainText()))
+        btn_open = QPushButton("📂 Open Crash Folder")
+        btn_open.clicked.connect(lambda: os.startfile(os.path.dirname(report_path)) if os.path.exists(os.path.dirname(report_path)) else None)
+        btn_close = QPushButton("Close")
+        btn_close.clicked.connect(self.accept)
+        btn_row.addWidget(btn_copy)
+        btn_row.addWidget(btn_open)
+        btn_row.addStretch(1)
+        btn_row.addWidget(btn_close)
+        layout.addLayout(btn_row)
 
 
 # ---------------------------------------------------------------------------
@@ -983,10 +1025,16 @@ class APSDesktopApp(QMainWindow):
             self.btn_resume.setEnabled(True)
             self.btn_stop.setEnabled(False)
             self.pb_sim.setFormat("Error")
+            report_path = ev.get("report_path")
             if self._batch_job is not None:
                 jkind = self._batch_job.get("kind", "batch")
                 self._batch_job = None
                 self._append_log(f"[BATCH {jkind.upper()} ABORTED] {ev.get('message', 'Unknown error')}")
+            if report_path:
+                self._append_log(f"[CRASH REPORT] Saved to: {report_path}")
+                if os.path.exists(report_path):
+                    CrashReportDialog(report_path, title="Simulation Error — Crash Report", parent=self).exec()
+                    return
             QMessageBox.warning(self, "Simulation Error", ev.get("message", "Unknown error"))
 
     def _on_worker_finished(self):
@@ -1801,11 +1849,35 @@ class APSDesktopApp(QMainWindow):
 
 
 def main():
+    win_ref = {"win": None}
+
+    def _ctx():
+        w = win_ref["win"]
+        if w is not None and hasattr(w, "console_box"):
+            lines = w.console_box.toPlainText().splitlines()
+            return {"recent_console_log": lines[-40:]}
+        return {}
+
+    def _on_crash(report_path: str, _summary: str):
+        app_inst = QApplication.instance()
+        if app_inst is not None and QThread.currentThread() == app_inst.thread():
+            CrashReportDialog(report_path, title="APS Unexpected Error — Crash Report", parent=win_ref["win"]).exec()
+
+    prev_crash = install_crash_reporter("desktop_app", on_crash=_on_crash, extra_context_fn=_ctx)
+
     app = QApplication(sys.argv)
     app.setStyle("Fusion")
     app.setStyleSheet(DARK_STYLESHEET)
     win = APSDesktopApp()
+    win_ref["win"] = win
     win.show()
+    if prev_crash and os.path.exists(prev_crash):
+        QTimer.singleShot(
+            350,
+            lambda: CrashReportDialog(
+                prev_crash, title="Previous Native Crash Detected", parent=win
+            ).exec(),
+        )
     sys.exit(app.exec())
 
 

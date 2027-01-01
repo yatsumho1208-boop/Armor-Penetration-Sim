@@ -30,9 +30,10 @@ if BASE_DIR not in sys.path:
     sys.path.insert(0, BASE_DIR)
 
 from version import APP_VERSION
+from crash_reporter import install_crash_reporter, write_crash_report
 
 __version__ = APP_VERSION
-__module_version__ = "9.8.0"
+__module_version__ = "9.14.2"
 
 IPC_PREFIX = "@@APS_IPC@@"
 _STDOUT_LOCK = threading.Lock()
@@ -46,6 +47,7 @@ def emit_ipc(payload: dict):
 
 
 def main():
+    install_crash_reporter("cuda_worker")
     t0 = time.time()
     emit_ipc({"event": "BOOTING", "msg": "Initializing persistent Taichi CUDA runtime..."})
 
@@ -155,7 +157,16 @@ def main():
         except Exception as exc:
             tb = traceback.format_exc()
             print(tb, flush=True)
-            emit_ipc({"event": "ERROR", "message": str(exc), "traceback": tb})
+            report_path = ""
+            try:
+                report_path = write_crash_report(
+                    "cuda_worker", type(exc), exc, exc.__traceback__,
+                    extra_context={"run_args": vars(args)},
+                )
+                print(f"[CRASH REPORT] Saved to: {report_path}", flush=True)
+            except Exception:
+                pass
+            emit_ipc({"event": "ERROR", "message": str(exc), "traceback": tb, "report_path": report_path})
 
     emit_ipc({"event": "EXIT"})
 
