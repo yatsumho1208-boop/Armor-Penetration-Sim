@@ -1,6 +1,6 @@
-# APS 3D Terminal Ballistics Lab — V9.14
+# APS 3D Terminal Ballistics Lab — V9.15
 
-[![Version](https://img.shields.io/badge/version-9.14.2-0ea5e9.svg)](#)
+[![Version](https://img.shields.io/badge/version-9.15.0-0ea5e9.svg)](#)
 [![Engine](https://img.shields.io/badge/compute-NVIDIA%20CUDA%20%2B%20Numba%20CPU-10b981.svg)](#)
 [![UI](https://img.shields.io/badge/desktop-PySide6%20%2B%20OpenGL%203.3-6366f1.svg)](#)
 [![Python](https://img.shields.io/badge/python-3.12-f59e0b.svg)](#)
@@ -18,7 +18,7 @@ A high-fidelity **3D GPU/CPU MLS-MPM Hydrocode & Terminal Ballistics Simulation 
 
 ## Table of Contents
 
-- [Key Highlights (V9.14)](#key-highlights-v914)
+- [Key Highlights (V9.15)](#key-highlights-v915)
 - [Quickstart](#quickstart)
 - [NVIDIA CUDA GPU Setup (Recommended)](#nvidia-cuda-gpu-setup-recommended)
 - [Desktop Suite & Tools](#desktop-suite--tools)
@@ -30,7 +30,9 @@ A high-fidelity **3D GPU/CPU MLS-MPM Hydrocode & Terminal Ballistics Simulation 
 
 ---
 
-## Key Highlights (V9.14)
+## Key Highlights (V9.15)
+
+- **Cinema Visual Overhaul, Zero-Flicker Z-Buffer & Native Rust GPU Viewer Parity+ (`v9.15.0`)**: Added **CAD flat cutaway planes** (machined rim bevels & satin brushing), **deterministic zero-flicker Z-buffering** with tangent-plane grazing-slope filtering, **3-point studio lighting**, and turbulent volumetric **HE fire/smoke clouds** in `render_3d_batch.py` — plus full **WGSL parity+** in **`APS_FrameViewer.exe` v9.15.0** (inline GPU pinhole closing, wide plane-fit normals, world-locked 3D micro-grain, CAS edge sharpening, GPU spall spark streaks, optional studio floor shadow, live lighting controls, `1080p`/`1080×1920` Shorts/`4K` @ `60 FPS` export, 1-click **2-View Export**, and burn-in telemetry HUD).
 
 - **Mott Stave Shell Fragmentation & Multi-Mode Armor Failure (`v9.14.0`)**: Wandering longitudinal seams + staggered transverse rings (`8` staves on `SAPHE-CBC`/`HE`, `6` heavy staves on low-filler `APHE`) with Field 4 crack-seam decoupling, `Field 1` early-expansion impulse coupling for small-cavity `APHE` (`88 mm PzGr 39` bursts into heavy curved chunks + intact nose), `dt`-scaled asymmetric HE gas→metal thermal cap (`< 0.85·Tm`), and tension-exempt armor ASB softening + weak-seam petal localization + hydrostatic plug-core suppression (CPU & GPU parity, HESH preserved, `NaN = 0` at Ultra `3.5 mm`).
 
@@ -94,7 +96,8 @@ uv pip install --python "$env:USERPROFILE\.gemini\antigravity\aps_cuda_venv\Scri
 | :--- | :--- | :--- |
 | **V9.8 GPU Desktop App** | `APS_Ballistics_Lab.exe` / `aps_desktop_app.py` | Warm CUDA runner, 60–144 FPS OpenGL 3D live viewport (with translucent X-Ray), GPU X/Y/Z slicing, Follow Shell / Follow Armor, Follow-Up / Resume, Physics Tuner, native warm-CUDA `Validate Physics`, `V50 Finder` & `Batch Sweep`, GIF/MP4 export |
 | **3D Armor & Shell Builder** | `armor_builder_3d.py` | Multi-layer angled & curved armor plates, STL/OBJ CAD import, compact ERA/composite screens, contoured SAPI plate, 2-axis tile duplication, APHE explosive filler cutaway, Range drag (`0–3,000 m`), Weight/LOS HUD, `Lanz-Odermatt`/`De Marre` predictor, 60-step Undo/Redo |
-| **Cinema PBR & Director Viewer** | `frame_viewer_3d.py` | 6-pass Cinema PBR smooth surface, translucent Gel/Glass/Water mode, 3D spatial-isolation spall hiding, Director Mode camera keyframes + templates, 2-point `mm` Caliper Ruler, Particle Probe, A/B Split-Screen PNG & MP4 exporter, Session Color Picker, HTML Ballistics Report |
+| **Native Rust GPU Viewer** | `APS_FrameViewer.exe` | Zero-lag `wgpu`/DX12 viewer with CAD flat cutaway planes, 3-point lighting & rim/yaw sliders, world-locked 3D grain, CAS sharpening, GPU spark streaks, studio floor shadow, A/B split compare, Director keyframes, `1080p`/`1080×1920`/`4K` @ `60 FPS` export, 1-click **2-View Export**, and burn-in telemetry HUD |
+| **Cinema PBR & Director Viewer** | `frame_viewer_3d.py` | 6-pass Cinema PBR smooth surface, CAD flat cutaway & 3-point lighting, turbulent HE fire/smoke clouds, translucent Gel/Glass/Water mode, Director Mode camera keyframes + templates, 2-point `mm` Caliper Ruler, Particle Probe, A/B Split-Screen PNG & MP4 exporter, Session Color Picker, HTML Ballistics Report |
 | **Headless Regression Suite** | `tests/run_regression.py` | Syntax, hybrid versioning, zero-Tkinter headless import check, preset/STL schema validation, and GPU smoke tests (`--quick` for fast checks) |
 
 ### Viewer Keyboard Shortcuts

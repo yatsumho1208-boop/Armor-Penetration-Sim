@@ -1,6 +1,6 @@
 [package]
 name = "aps_frame_viewer"
-version = "9.14.2"
+version = "9.15.0"
 edition = "2021"
 description = "Standalone native Rust + wgpu (DX12) + egui 3D Frame Viewer for APS Terminal Ballistics Lab"
 

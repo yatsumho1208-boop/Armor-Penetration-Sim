@@ -313,7 +313,19 @@
 
     <div class="release latest">
       <div class="rel-top">
-        <div class="rel-ver">v9.14.2 <span class="pill-new" style="margin-left:8px;vertical-align:middle;">Current</span></div>
+        <div class="rel-ver">v9.15.0 <span class="pill-new" style="margin-left:8px;vertical-align:middle;">Current</span></div>
+        <div class="rel-date">Jan 01, 2027</div>
+      </div>
+      <ul class="rel-list">
+        <li><strong>&#x1F3AC; Cinema Visual Overhaul &amp; Zero-Flicker Z-Buffer (<code>render_3d_batch.py</code>):</strong> Added <strong>CAD flat cutaway planes</strong> with machined 1-px rim bevels &amp; satin brushing, <strong>deterministic order-independent Pass-1 Z-buffering</strong> (removed <code>d_reject</code> center-skipping &amp; depth-pulling races for <code>0</code>-pixel order flicker on stationary armor), <strong>tangent-plane grazing-slope filtering</strong>, <strong>3-point studio lighting</strong> (key + cool fill + grazing rim backlight), and turbulent volumetric <strong>HE fire/smoke clouds</strong> tuned for both Dark and Light themes.</li>
+        <li><strong>&#x26A1; Native Rust GPU Viewer Parity+ (<code>APS_FrameViewer.exe</code> v9.15.0):</strong> Upgraded WGSL shaders (<code>particles</code>, <code>bilateral</code>, <code>resolve</code>, new <code>post.wgsl</code>) with inline GPU pinhole closing, wide plane-fit normals, world-locked 3D micro-grain (zero orbit shimmer), CAS sharpening, 3D velocity-stretched spark streaks (keeping <code>ParticleGpu</code> at 24 bytes), optional studio floor shadow, and live <strong>Rim Light</strong> / <strong>Key Light Yaw&deg;</strong> controls.</li>
+        <li><strong>&#x1F39E;&#xFE0F; 1080p / Shorts / 4K &amp; 2-View GPU Export:</strong> Expanded <code>APS_FrameViewer.exe</code> exports to <code>1920&times;1080</code> (default), <code>1080&times;1920</code> (9:16 Short), <code>3840&times;2160</code> (4K UHD), and <code>60 FPS</code>, plus 1-click <strong>2-View Export</strong> (Pass 1 &rarr; Pass 2 with mode &amp; azimuth offset) and pure-Rust <strong>Burn Telemetry HUD</strong> stamping.</li>
+      </ul>
+    </div>
+
+    <div class="release">
+      <div class="rel-top">
+        <div class="rel-ver">v9.14.2</div>
         <div class="rel-date">Jan 01, 2027</div>
       </div>
       <ul class="rel-list">

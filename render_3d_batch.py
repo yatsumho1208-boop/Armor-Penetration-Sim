@@ -23,7 +23,7 @@ from material_models_3d import MATERIAL_PALETTE, MATERIAL_NAMES
 from version import APP_VERSION
 
 __version__ = APP_VERSION
-__module_version__ = "9.14.1"
+__module_version__ = "9.15.0"
 
 
 VISUAL_MODES = {
@@ -512,7 +512,7 @@ def fused_project_and_zcull_numba(
     x_max = width - radius
     y_max = height - radius
 
-    # Pass 1: Parallel fused rotate + project + viewport clip + front-Z prepass
+    # Pass 1a: Parallel fused rotate + project + viewport clip (NO shared writes to z_pre!)
     for i in nb.prange(n_eff):
         p = i * step_sub
         dx = pos[p, 0] - cx
@@ -523,17 +523,24 @@ def fused_project_and_zcull_numba(
         ry = r10 * dx + r11 * dy + r12 * dz
         rz = r20 * dx + r21 * dy + r22 * dz
 
-        sx_i = int(cx_screen + rx * scale)
-        sy_i = int(cy_screen - ry * scale)
+        sx_i = int(round(cx_screen + rx * scale))
+        sy_i = int(round(cy_screen - ry * scale))
 
         if sx_i >= radius and sx_i < x_max and sy_i >= radius and sy_i < y_max:
             tmp_sx[i] = sx_i
             tmp_sy[i] = sy_i
             tmp_z[i] = rz
-            if rz > z_pre[sy_i, sx_i]:
-                z_pre[sy_i, sx_i] = rz
         else:
             tmp_sx[i] = -1
+
+    # Pass 1b: Deterministic race-free front-Z prepass (~1 ms sequential for 1M particles)
+    for i in range(n_eff):
+        sx_i = tmp_sx[i]
+        if sx_i >= 0:
+            sy_i = tmp_sy[i]
+            rz = tmp_z[i]
+            if rz > z_pre[sy_i, sx_i]:
+                z_pre[sy_i, sx_i] = rz
 
     # Pass 2: Parallel chunked counting of surviving front-surface particles
     n_chunks = 64
@@ -656,19 +663,22 @@ def _hash3_grain(wx, wy, wz):
 @nb.njit(parallel=True, fastmath=True, cache=True)
 def render_screen_space_smooth_surface_numba(
     img_arr, sx, sy, d_val, colors_rgb, mat_ids, dmg_vals, temp_vals,
-    world_pos, vx_screen, vy_screen, speed_vals, is_proj_arr,
-    radius, radius_proj, depth_scale_world, width, height, smooth_iters, apply_phys_fx, cinema_fx, spall_scale, light_mode=0, hide_dust=0
+    world_pos, vx_screen, vy_screen, speed_vals, is_proj_arr, cut_flags,
+    radius, radius_proj, depth_scale_world, width, height, smooth_iters, apply_phys_fx, cinema_fx, spall_scale, light_mode=0, hide_dust=0,
+    cut_n1x=0.0, cut_n1y=0.0, cut_n1z=1.0,
+    cut_n2x=0.0, cut_n2y=1.0, cut_n2z=0.0,
+    rim_strength=0.55,
+    proj_scale=500.0
 ):
     """
-    V8.14 Cinema PBR Multi-Core Parallel Screen-Space Surface Reconstruction:
-      - Pass 1: Flat-disk splatting into material/damage/temperature/world-pos G-buffer
-      - Pass 2: 3-pass directional interior pinhole & micro-crack closing
-      - Pass 3: Crease-preserving material-aware separable bilateral depth & albedo filter
-      - Pass 4: Wide-stencil (+/-2 px) 3D normals + 2-pass 3x3 material-aware normal smoothing
-      - Pass 5: Procedural Studio HDRI reflections, 10-step Screen-Space Directional Cast Shadows,
-                2-ring multi-scale SSAO, world-locked rolled-steel micro-grain + bright raw fractured
-                crater metal, physical blackbody thermal glow (950-3500 K), ACES filmic tonemap & AA
-      - Pass 6: Quarter-resolution HDR thermal bloom halo + velocity-stretched incandescent spall streaks.
+    V9.15 Cinema PBR Multi-Core Parallel Screen-Space Surface Reconstruction:
+      - Pass 1: Flat-disk splatting into material/damage/temperature/world-pos/cutaway G-buffer
+      - Pass 2: Directional interior pinhole & micro-crack closing
+      - Pass 3: Crease-preserving material-aware & cutaway-aware separable bilateral filter
+      - Pass 4: CAD flat cutaway normal snap + zoom-adaptive plane-fit 3D normals + 2-pass normal polish
+      - Pass 5: 3-point Studio Lighting (key + fill + grazing rim), HDRI reflections, 10-step cast shadows,
+                2-ring SSAO, world-locked micro-grain, cutaway rim bevel, blackbody glow & ACES tonemap
+      - Pass 6: Turbulent volumetric Fire -> Smoke cloud, quarter-res HDR bloom & spall spark streaks.
     """
     n = sx.shape[0]
     r_sq = radius * radius
@@ -676,6 +686,7 @@ def render_screen_space_smooth_surface_numba(
     r_sq_proj = float(r_proj * r_proj)
     inv_r_sq_proj = 1.0 / max(1.0, r_sq_proj)
     n_proj = is_proj_arr.shape[0]
+    n_cut = cut_flags.shape[0]
 
     z_buf = np.full((height, width), -1e9, dtype=np.float32)
     r_buf = np.zeros((height, width), dtype=np.float32)
@@ -689,6 +700,7 @@ def render_screen_space_smooth_surface_numba(
     mat_buf = np.full((height, width), -1, dtype=np.int32)
     mask_buf = np.zeros((height, width), dtype=np.uint8)
     spall_buf = np.zeros((height, width), dtype=np.uint8)
+    cut_buf = np.zeros((height, width), dtype=np.uint8)
 
     # Pass 0: 3D Spatial-Isolation Detached-Spall Classifier (O(N), ~3ms)
     # Distinguishes TRUE detached flying spall (separated from intact solid in 3D space,
@@ -814,11 +826,8 @@ def render_screen_space_smooth_surface_numba(
     inv_r_sq_small = 1.0 / max(1.0, r_sq_small)
     n_spd = speed_vals.shape[0]
     n_vscr = vx_screen.shape[0]
-    d_reject = depth_scale_world * 0.25
-    d_cap_flat = depth_scale_world * 0.025
+    d_cap_solid = depth_scale_world * 0.42
     d_cap_spall = depth_scale_world * 0.42
-    d_blend = depth_scale_world * 0.45
-    d_blend_xmat = depth_scale_world * 0.35
 
     for tid in nb.prange(num_bands):
         b_y0 = tid * band_h
@@ -870,8 +879,6 @@ def render_screen_space_smooth_surface_numba(
                     continue
 
                 cz = d_val[p]
-                if b_y0 <= cy < b_y1 and cz + d_reject <= z_buf[cy, cx]:
-                    continue
 
                 rc = float(colors_rgb[p, 0])
                 gc = float(colors_rgb[p, 1])
@@ -919,6 +926,7 @@ def render_screen_space_smooth_surface_numba(
                                 mat_buf[py, px] = mp
                                 mask_buf[py, px] = 1
                                 spall_buf[py, px] = 1
+                                cut_buf[py, px] = 0
                 continue
             elif is_pr == 1:
                 rad_p = r_proj
@@ -935,9 +943,6 @@ def render_screen_space_smooth_surface_numba(
             cx = sx[p]
             cz = d_val[p]
 
-            if b_y0 <= cy < b_y1 and cz + d_reject <= z_buf[cy, cx]:
-                continue
-
             rc = float(colors_rgb[p, 0])
             gc = float(colors_rgb[p, 1])
             bc = float(colors_rgb[p, 2])
@@ -945,6 +950,7 @@ def render_screen_space_smooth_surface_numba(
             wxp = world_pos[p, 0]
             wyp = world_pos[p, 1]
             wzp = world_pos[p, 2]
+            cf_p = cut_flags[p] if p < n_cut else np.uint8(0)
 
             y_min = max(b_y0, cy - rad_p)
             y_max = min(b_y1 - 1, cy + rad_p)
@@ -959,14 +965,10 @@ def render_screen_space_smooth_surface_numba(
                     d2 = float(dx * dx + dy_sq)
                     if d2 <= r_sq_use:
                         q = d2 * inv_r_use
-                        if is_broken == 1:
-                            nz = math.sqrt(max(0.0, 1.0 - q))
-                            z_surf = cz + nz * d_cap_spall
-                        else:
-                            nz = 1.0 - 0.015 * q
-                            z_surf = cz + nz * d_cap_flat
-                        z_cur = z_buf[py, px]
-                        if z_surf > z_cur:
+                        nz = math.sqrt(max(0.0, 1.0 - q))
+                        z_surf = cz + nz * (d_cap_spall if is_broken == 1 else d_cap_solid)
+                        # Strictly deterministic order-independent front-most Z (eliminates bucket-shuffle flicker!)
+                        if z_surf > z_buf[py, px]:
                             z_buf[py, px] = z_surf
                             r_buf[py, px] = rc
                             g_buf[py, px] = gc
@@ -979,25 +981,7 @@ def render_screen_space_smooth_surface_numba(
                             mat_buf[py, px] = mp
                             mask_buf[py, px] = 1
                             spall_buf[py, px] = is_broken
-                        elif z_surf > z_cur - d_blend and is_broken == 0 and spall_buf[py, px] == 0:
-                            if mat_buf[py, px] == mp:
-                                w_blend = 0.30 * (1.0 - q)
-                                inv_wb = 1.0 - w_blend
-                                z_buf[py, px] = z_cur * inv_wb + z_surf * w_blend
-                                r_buf[py, px] = r_buf[py, px] * inv_wb + rc * w_blend
-                                g_buf[py, px] = g_buf[py, px] * inv_wb + gc * w_blend
-                                b_buf[py, px] = b_buf[py, px] * inv_wb + bc * w_blend
-                                if dp > dmg_buf[py, px]:
-                                    dmg_buf[py, px] = dmg_buf[py, px] * inv_wb + dp * w_blend
-                                if tp > tmp_buf[py, px]:
-                                    tmp_buf[py, px] = tmp_buf[py, px] * inv_wb + tp * w_blend
-                            elif z_surf > z_cur - d_blend_xmat:
-                                w_blend = 0.25 * (1.0 - q)
-                                inv_wb = 1.0 - w_blend
-                                z_buf[py, px] = z_cur * inv_wb + z_surf * w_blend
-                                r_buf[py, px] = r_buf[py, px] * inv_wb + rc * w_blend
-                                g_buf[py, px] = g_buf[py, px] * inv_wb + gc * w_blend
-                                b_buf[py, px] = b_buf[py, px] * inv_wb + bc * w_blend
+                            cut_buf[py, px] = cf_p
 
     # Pass 2: 3-Pass Parallel Directional Pinhole & Micro-Crack Closing
     z_temp = z_buf.copy()
@@ -1011,6 +995,7 @@ def render_screen_space_smooth_surface_numba(
     wz_temp = wz_buf.copy()
     mat_temp = mat_buf.copy()
     mask_temp = mask_buf.copy()
+    cut_temp = cut_buf.copy()
 
     close_iters = 5 if hide_spall == 1 else 3
     z_fg_gap = depth_scale_world * 0.85
@@ -1032,6 +1017,7 @@ def render_screen_space_smooth_surface_numba(
                     wz_sum = 0.0
                     best_z = -1e9
                     best_m = -1
+                    best_cut = np.uint8(0)
                     for ky in range(-1, 2):
                         for kx in range(-1, 2):
                             if mask_buf[py + ky, px + kx] == 1:
@@ -1049,6 +1035,7 @@ def render_screen_space_smooth_surface_numba(
                                 if zn > best_z:
                                     best_z = zn
                                     best_m = mat_buf[py + ky, px + kx]
+                                    best_cut = cut_buf[py + ky, px + kx]
                     if cnt >= 5 or ((horiz_bridge or vert_bridge) and cnt >= 3):
                         inv_c = 1.0 / float(cnt)
                         z_temp[py, px] = z_sum * inv_c
@@ -1062,6 +1049,7 @@ def render_screen_space_smooth_surface_numba(
                         wz_temp[py, px] = wz_sum * inv_c
                         mat_temp[py, px] = best_m
                         mask_temp[py, px] = 1
+                        cut_temp[py, px] = best_cut
                 else:
                     # V9.3.0 Foreground Depth-Pinhole Closing:
                     # Closes 1-2 px screen-door gaps on a foreground shell/plate when a deeper
@@ -1096,6 +1084,7 @@ def render_screen_space_smooth_surface_numba(
                     wz_sum = 0.0
                     best_z = -1e9
                     best_m = -1
+                    best_cut = np.uint8(0)
                     for ky in range(-1, 2):
                         for kx in range(-1, 2):
                             if mask_buf[py + ky, px + kx] == 1 and spall_buf[py + ky, px + kx] == 0:
@@ -1114,6 +1103,7 @@ def render_screen_space_smooth_surface_numba(
                                     if zn > best_z:
                                         best_z = zn
                                         best_m = mat_buf[py + ky, px + kx]
+                                        best_cut = cut_buf[py + ky, px + kx]
                     if cnt >= 4 or ((horiz_fg or vert_fg or diag1_fg or diag2_fg) and cnt >= 2):
                         inv_c = 1.0 / float(cnt)
                         z_temp[py, px] = z_sum * inv_c
@@ -1128,6 +1118,7 @@ def render_screen_space_smooth_surface_numba(
                         mat_temp[py, px] = best_m
                         mask_temp[py, px] = 1
                         spall_buf[py, px] = 0
+                        cut_temp[py, px] = best_cut
 
         for py in nb.prange(height):
             for px in range(width):
@@ -1142,6 +1133,7 @@ def render_screen_space_smooth_surface_numba(
                 wz_buf[py, px] = wz_temp[py, px]
                 mat_buf[py, px] = mat_temp[py, px]
                 mask_buf[py, px] = mask_temp[py, px]
+                cut_buf[py, px] = cut_temp[py, px]
 
     # Pass 2b: Silhouette Contour Despeckle & Staircase Nub Smoothing (removes 1-px fringe teeth &
     # outer diagonal staircase nubs on intact surfaces like tilted APFSDS shafts & curved turrets)
@@ -1193,6 +1185,26 @@ def render_screen_space_smooth_surface_numba(
                 z0 = z_buf[py, px]
                 m0 = mat_buf[py, px]
                 d0 = dmg_buf[py, px]
+                c0 = cut_buf[py, px]
+                # Minmod 1-px horizontal depth slope for tangent-plane-compensated bilateral smoothing
+                ok_l = (mask_buf[py, px - 1] == 1 and spall_buf[py, px - 1] == 0 and cut_buf[py, px - 1] == c0)
+                ok_r = (mask_buf[py, px + 1] == 1 and spall_buf[py, px + 1] == 0 and cut_buf[py, px + 1] == c0)
+                dl = (z0 - z_buf[py, px - 1]) if ok_l else 0.0
+                dr = (z_buf[py, px + 1] - z0) if ok_r else 0.0
+                ok_l = ok_l and (abs(dl) < sigma_cut * 1.8)
+                ok_r = ok_r and (abs(dr) < sigma_cut * 1.8)
+                if ok_l and ok_r:
+                    sz_x = dl if abs(dl) < abs(dr) else dr
+                elif ok_l:
+                    sz_x = dl
+                elif ok_r:
+                    sz_x = dr
+                else:
+                    sz_x = 0.0
+                if sz_x > sigma_cut:
+                    sz_x = sigma_cut
+                elif sz_x < -sigma_cut:
+                    sz_x = -sigma_cut
                 wz_sum = 1.0
                 z_acc = z0
                 wc_sum = 1.0
@@ -1204,12 +1216,12 @@ def render_screen_space_smooth_surface_numba(
                         continue
                     nx_p = px + kx * step
                     if mask_buf[py, nx_p] == 1:
-                        # Preserve razor-sharp fracture lips & material seams (ANSYS-style crisp edges)
-                        if abs(dmg_buf[py, nx_p] - d0) > 0.38:
+                        # Preserve razor-sharp CAD cutaway edges, fracture lips & material seams
+                        if cut_buf[py, nx_p] != c0 or abs(dmg_buf[py, nx_p] - d0) > 0.38:
                             continue
-                        dz = z_buf[py, nx_p] - z0
-                        if abs(dz) < sigma_cut:
-                            w = w_spat[kx + k_rad] * math.exp(-(dz * dz) * inv_2sigma_d2)
+                        dev = (z_buf[py, nx_p] - z0) - sz_x * float(kx * step)
+                        if abs(dev) < sigma_cut:
+                            w = w_spat[kx + k_rad] * math.exp(-(dev * dev) * inv_2sigma_d2)
                             if mat_buf[py, nx_p] != m0:
                                 w *= 0.20
                             wz_sum += w
@@ -1235,6 +1247,26 @@ def render_screen_space_smooth_surface_numba(
                 z0 = z_temp[py, px]
                 m0 = mat_buf[py, px]
                 d0 = dmg_buf[py, px]
+                c0 = cut_buf[py, px]
+                # Minmod 1-px vertical depth slope for tangent-plane-compensated bilateral smoothing
+                ok_u = (mask_buf[py - 1, px] == 1 and spall_buf[py - 1, px] == 0 and cut_buf[py - 1, px] == c0)
+                ok_d = (mask_buf[py + 1, px] == 1 and spall_buf[py + 1, px] == 0 and cut_buf[py + 1, px] == c0)
+                du = (z0 - z_temp[py - 1, px]) if ok_u else 0.0
+                dd = (z_temp[py + 1, px] - z0) if ok_d else 0.0
+                ok_u = ok_u and (abs(du) < sigma_cut * 1.8)
+                ok_d = ok_d and (abs(dd) < sigma_cut * 1.8)
+                if ok_u and ok_d:
+                    sz_y = du if abs(du) < abs(dd) else dd
+                elif ok_u:
+                    sz_y = du
+                elif ok_d:
+                    sz_y = dd
+                else:
+                    sz_y = 0.0
+                if sz_y > sigma_cut:
+                    sz_y = sigma_cut
+                elif sz_y < -sigma_cut:
+                    sz_y = -sigma_cut
                 wz_sum = 1.0
                 z_acc = z0
                 wc_sum = 1.0
@@ -1246,11 +1278,11 @@ def render_screen_space_smooth_surface_numba(
                         continue
                     ny_p = py + ky * step
                     if mask_buf[ny_p, px] == 1:
-                        if abs(dmg_buf[ny_p, px] - d0) > 0.38:
+                        if cut_buf[ny_p, px] != c0 or abs(dmg_buf[ny_p, px] - d0) > 0.38:
                             continue
-                        dz = z_temp[ny_p, px] - z0
-                        if abs(dz) < sigma_cut:
-                            w = w_spat[ky + k_rad] * math.exp(-(dz * dz) * inv_2sigma_d2)
+                        dev = (z_temp[ny_p, px] - z0) - sz_y * float(ky * step)
+                        if abs(dev) < sigma_cut:
+                            w = w_spat[ky + k_rad] * math.exp(-(dev * dev) * inv_2sigma_d2)
                             if mat_buf[ny_p, px] != m0:
                                 w *= 0.20
                             wz_sum += w
@@ -1275,13 +1307,24 @@ def render_screen_space_smooth_surface_numba(
     ny_tmp = np.zeros((height, width), dtype=np.float32)
     nz_tmp = np.ones((height, width), dtype=np.float32)
 
-    normal_gain = 1.0 / max(1e-5, depth_scale_world * 0.55)
-    edge_cut = sigma_depth * 2.0
+    normal_gain = max(50.0, float(proj_scale))
+    edge_cut = max(0.008, depth_scale_world * 2.2)
     p_rad = max(2, min(5, int(radius * 0.45)))
 
     for py in nb.prange(p_rad, height - p_rad):
         for px in range(p_rad, width - p_rad):
             if mask_buf[py, px] == 0:
+                continue
+            cf_c = cut_buf[py, px]
+            if cf_c == 1:
+                nx_buf[py, px] = cut_n1x
+                ny_buf[py, px] = cut_n1y
+                nz_buf[py, px] = cut_n1z
+                continue
+            elif cf_c == 2:
+                nx_buf[py, px] = cut_n2x
+                ny_buf[py, px] = cut_n2y
+                nz_buf[py, px] = cut_n2z
                 continue
             z_c = z_buf[py, px]
             if spall_buf[py, px] == 1:
@@ -1295,23 +1338,65 @@ def render_screen_space_smooth_surface_numba(
                 dz_dx = max(-1.35, min(1.35, (z_r - z_l) * 0.5 * normal_gain))
                 dz_dy = max(-1.35, min(1.35, (z_u - z_d) * 0.5 * normal_gain))
             else:
-                # Zoom-adaptive weighted least-squares plane fit for smoothly blended solid metal
+                # Tangent-plane-gated weighted least-squares plane fit with exact geometric normal_gain
+                d_c = dmg_buf[py, px]
+                m_c = mat_buf[py, px]
+                is_intact = 1 if d_c < 0.12 else 0
+                p_loc = min(7, p_rad + 2) if is_intact == 1 else p_rad
+                if py < p_loc or py >= height - p_loc or px < p_loc or px >= width - p_loc:
+                    p_loc = p_rad
+                # Local 1-px minmod slopes (in (fx=kx, fy=-ky) coordinates)
+                slope_lim = edge_cut * 2.5
+                ok_l = (mask_buf[py, px - 1] == 1 and spall_buf[py, px - 1] == 0 and cut_buf[py, px - 1] == 0 and mat_buf[py, px - 1] == m_c)
+                ok_r = (mask_buf[py, px + 1] == 1 and spall_buf[py, px + 1] == 0 and cut_buf[py, px + 1] == 0 and mat_buf[py, px + 1] == m_c)
+                dl = (z_c - z_buf[py, px - 1]) if ok_l else 0.0
+                dr = (z_buf[py, px + 1] - z_c) if ok_r else 0.0
+                ok_l = ok_l and (abs(dl) < slope_lim)
+                ok_r = ok_r and (abs(dr) < slope_lim)
+                if ok_l and ok_r:
+                    sz_x = dl if abs(dl) < abs(dr) else dr
+                elif ok_l:
+                    sz_x = dl
+                elif ok_r:
+                    sz_x = dr
+                else:
+                    sz_x = 0.0
+                ok_u = (mask_buf[py - 1, px] == 1 and spall_buf[py - 1, px] == 0 and cut_buf[py - 1, px] == 0 and mat_buf[py - 1, px] == m_c)
+                ok_d = (mask_buf[py + 1, px] == 1 and spall_buf[py + 1, px] == 0 and cut_buf[py + 1, px] == 0 and mat_buf[py + 1, px] == m_c)
+                # fy = -ky: (py - 1) is fy = +1, (py + 1) is fy = -1
+                du = (z_buf[py - 1, px] - z_c) if ok_u else 0.0
+                dd = (z_c - z_buf[py + 1, px]) if ok_d else 0.0
+                ok_u = ok_u and (abs(du) < slope_lim)
+                ok_d = ok_d and (abs(dd) < slope_lim)
+                if ok_u and ok_d:
+                    sz_y = du if abs(du) < abs(dd) else dd
+                elif ok_u:
+                    sz_y = du
+                elif ok_d:
+                    sz_y = dd
+                else:
+                    sz_y = 0.0
                 s_xx = 0.0
                 s_yy = 0.0
                 s_xz = 0.0
                 s_yz = 0.0
-                for ky in range(-p_rad, p_rad + 1):
+                for ky in range(-p_loc, p_loc + 1):
                     ny_p = py + ky
                     fy = float(-ky)
-                    for kx in range(-p_rad, p_rad + 1):
+                    for kx in range(-p_loc, p_loc + 1):
                         if kx == 0 and ky == 0:
                             continue
                         nx_p = px + kx
                         if mask_buf[ny_p, nx_p] == 1 and spall_buf[ny_p, nx_p] == 0:
+                            if cut_buf[ny_p, nx_p] != 0:
+                                continue
+                            if is_intact == 1 and (mat_buf[ny_p, nx_p] != m_c or abs(dmg_buf[ny_p, nx_p] - d_c) > 0.30):
+                                continue
+                            fx = float(kx)
                             dz = z_buf[ny_p, nx_p] - z_c
-                            if abs(dz) < edge_cut:
-                                fx = float(kx)
-                                w = 1.0 / (1.0 + 0.25 * (fx * fx + fy * fy))
+                            dev = dz - (sz_x * fx + sz_y * fy)
+                            if abs(dev) < edge_cut:
+                                w = 1.0 / (1.0 + 0.22 * (fx * fx + fy * fy))
                                 s_xx += w * fx * fx
                                 s_yy += w * fy * fy
                                 s_xz += w * fx * dz
@@ -1327,32 +1412,39 @@ def render_screen_space_smooth_surface_numba(
             ny_buf[py, px] = ny * inv_len
             nz_buf[py, px] = nz * inv_len
 
-    # Pass 4b: 1-Pass Depth-Consistent 3x3 Normal Polish (keeps creases & edges tack-sharp)
-    for _ in range(1):
+    # Pass 4b: 2-Pass Normal- & Depth-Consistent 3x3 Normal Polish (smooths intact plates, keeps 90-deg edges crisp)
+    polish_cut = edge_cut * 1.5
+    for _ in range(2):
         for py in nb.prange(2, height - 2):
             for px in range(2, width - 2):
                 if mask_buf[py, px] == 0:
                     continue
-                if spall_buf[py, px] == 1:
+                if spall_buf[py, px] == 1 or cut_buf[py, px] > 0:
                     nx_tmp[py, px] = nx_buf[py, px]
                     ny_tmp[py, px] = ny_buf[py, px]
                     nz_tmp[py, px] = nz_buf[py, px]
                     continue
                 z_c = z_buf[py, px]
-                nx_s = nx_buf[py, px] * 2.0
-                ny_s = ny_buf[py, px] * 2.0
-                nz_s = nz_buf[py, px] * 2.0
+                c_c = cut_buf[py, px]
+                nxc = nx_buf[py, px]
+                nyc = ny_buf[py, px]
+                nzc = nz_buf[py, px]
+                nx_s = nxc * 2.0
+                ny_s = nyc * 2.0
+                nz_s = nzc * 2.0
                 for ky in range(-1, 2):
                     for kx in range(-1, 2):
                         if ky == 0 and kx == 0:
                             continue
                         ny_p = py + ky
                         nx_p = px + kx
-                        if mask_buf[ny_p, nx_p] == 1:
-                            if abs(z_buf[ny_p, nx_p] - z_c) < edge_cut:
-                                nx_s += nx_buf[ny_p, nx_p]
-                                ny_s += ny_buf[ny_p, nx_p]
-                                nz_s += nz_buf[ny_p, nx_p]
+                        if mask_buf[ny_p, nx_p] == 1 and cut_buf[ny_p, nx_p] == c_c:
+                            if abs(z_buf[ny_p, nx_p] - z_c) < polish_cut:
+                                nd_n = nxc * nx_buf[ny_p, nx_p] + nyc * ny_buf[ny_p, nx_p] + nzc * nz_buf[ny_p, nx_p]
+                                if nd_n > 0.82:
+                                    nx_s += nx_buf[ny_p, nx_p]
+                                    ny_s += ny_buf[ny_p, nx_p]
+                                    nz_s += nz_buf[ny_p, nx_p]
                 inv_n = 1.0 / max(1e-6, math.sqrt(nx_s * nx_s + ny_s * ny_s + nz_s * nz_s))
                 nx_tmp[py, px] = nx_s * inv_n
                 ny_tmp[py, px] = ny_s * inv_n
@@ -1371,6 +1463,19 @@ def render_screen_space_smooth_surface_numba(
     hx = 0.21
     hy = 0.34
     hz = 0.92
+    # Cool fill light & grazing 3-point rim backlight (normalized)
+    inv_fl = 1.0 / math.sqrt(0.62 * 0.62 + 0.22 * 0.22 + 0.42 * 0.42)
+    flx = -0.62 * inv_fl
+    fly = -0.22 * inv_fl
+    flz = 0.42 * inv_fl
+    inv_rl = 1.0 / math.sqrt(0.52 * 0.52 + 0.56 * 0.56 + 0.64 * 0.64)
+    rlx = -0.52 * inv_rl
+    rly = 0.56 * inv_rl
+    rlz = -0.64 * inv_rl
+    rim_w_base = float(rim_strength) * (0.50 if light_mode == 1 else 1.0)
+    rim_tr = 0.94 if light_mode == 1 else 0.76
+    rim_tg = 0.96 if light_mode == 1 else 0.88
+    rim_tb = 1.00
     ao_min = depth_scale_world * 0.42
     ao_max = sigma_depth * 3.0
     inv_ao_scale = 1.0 / max(1e-6, depth_scale_world * 0.65)
@@ -1545,12 +1650,28 @@ def render_screen_space_smooth_surface_numba(
                 env_g = 0.17 * (1.0 - 0.58 * g_f)
                 env_b = 0.20 * (1.0 - 0.60 * g_f)
 
-            # Direct key light (modulated by cast shadow!) + sky hemisphere diffuse
+            # Machined CAD cutaway satin micro-brushing & crisp 1-px cut-edge bevel outline
+            cf_here = cut_buf[py, px]
+            if cf_here > 0 and apply_phys_fx == 1:
+                is_cut_edge = (
+                    (mask_buf[py, px - 1] == 1 and cut_buf[py, px - 1] != cf_here) or
+                    (mask_buf[py, px + 1] == 1 and cut_buf[py, px + 1] != cf_here) or
+                    (mask_buf[py - 1, px] == 1 and cut_buf[py - 1, px] != cf_here) or
+                    (mask_buf[py + 1, px] == 1 and cut_buf[py + 1, px] != cf_here)
+                )
+                if is_cut_edge:
+                    ao *= 0.72
+                brush = 1.0 + 0.025 * math.sin((wx_buf[py, px] + wy_buf[py, px]) * 420.0)
+                lift = 1.06 if not is_matte else 1.0
+                ar *= brush * lift; ag *= brush * lift; ab *= brush * lift
+
+            # Direct key light (modulated by cast shadow!) + cool fill + sky hemisphere diffuse
             diff = max(0.0, nx * lx + ny * ly + nz * lz) * shadow
+            fill_l = max(0.0, nx * flx + ny * fly + nz * flz) * 0.22
             hemi = 0.5 + 0.5 * ny
-            diff_r = (0.14 + 0.14 * hemi + 0.92 * diff) * ao
-            diff_g = (0.16 + 0.16 * hemi + 0.90 * diff) * ao
-            diff_b = (0.20 + 0.19 * hemi + 0.88 * diff) * ao
+            diff_r = (0.13 + 0.13 * hemi + 0.92 * diff + fill_l * 0.85) * ao
+            diff_g = (0.15 + 0.15 * hemi + 0.90 * diff + fill_l * 0.95) * ao
+            diff_b = (0.19 + 0.18 * hemi + 0.88 * diff + fill_l * 1.12) * ao
 
             # Key Blinn-Phong specular (modulated by cast shadow!)
             spec_dot = max(0.0, nx * hx + ny * hy + nz * hz)
@@ -1566,6 +1687,15 @@ def render_screen_space_smooth_surface_numba(
             lr = ar * diff_r * (1.0 - 0.35 * metallic) + (ar * 0.65 + 0.35) * env_r * env_w + spec * 1.05
             lg = ag * diff_g * (1.0 - 0.35 * metallic) + (ag * 0.65 + 0.35) * env_g * env_w + spec * 1.02
             lb = ab * diff_b * (1.0 - 0.35 * metallic) + (ab * 0.65 + 0.35) * env_b * env_w + spec * 0.98
+
+            # 3-Point Grazing Rim Backlight (pops silhouettes, staves & armor corners without blowing out light theme)
+            if rim_w_base > 0.001 and cf_here == 0:
+                rim_nd = max(0.0, nx * rlx + ny * rly + nz * rlz)
+                rim_f = one_minus_nz * one_minus_nz * math.sqrt(one_minus_nz)
+                rim_val = rim_f * (0.35 + 0.65 * rim_nd) * rim_w_base * ao
+                lr += rim_val * rim_tr
+                lg += rim_val * rim_tg
+                lb += rim_val * rim_tb
 
             if is_mat_seam:
                 lr *= 0.88; lg *= 0.88; lb *= 0.88
@@ -1685,36 +1815,39 @@ def render_screen_space_smooth_surface_numba(
                     inv_rs2 = 1.0 / max(1.0, r_s_sq)
                     inv_rs = 1.0 / max(1.0, float(rad_s))
 
-                    # Temperature-driven Fire -> Ember -> Dark Charcoal Smoke color ramp
+                    # Temperature-driven Incandescent Gold Core -> Fiery Orange-Red -> Deep Ember -> Soft Smoke
                     hot_f = 0.0
-                    if tp >= 2200.0:
-                        f_hi = min(1.0, (tp - 2200.0) / 1300.0)
+                    if tp >= 2700.0:
+                        f_hi = min(1.0, (tp - 2700.0) / 1000.0)
                         pr = 255.0
-                        pg = 205.0 + 48.0 * f_hi
-                        pb = 88.0 + 145.0 * f_hi
-                        hot_f = 0.65 + 0.35 * f_hi
-                        puff_op = 0.11
-                    elif tp >= 1200.0:
-                        f_md = (tp - 1200.0) / 1000.0
-                        pr = 215.0 + 40.0 * f_md
-                        pg = 78.0 + 127.0 * f_md
-                        pb = 24.0 + 64.0 * f_md
-                        hot_f = 0.15 + 0.50 * f_md
+                        pg = 195.0 + 42.0 * f_hi
+                        pb = 58.0 + 78.0 * f_hi
+                        hot_f = 0.80 + 0.20 * f_hi
+                        puff_op = 0.125
+                    elif tp >= 1500.0:
+                        f_md = (tp - 1500.0) / 1200.0
+                        pr = 228.0 + 27.0 * f_md
+                        pg = 72.0 + 123.0 * f_md
+                        pb = 12.0 + 46.0 * f_md
+                        hot_f = 0.25 + 0.55 * f_md
                         puff_op = 0.095
-                    elif tp >= 680.0:
-                        f_lo = (tp - 680.0) / 520.0
-                        pr = smoke_base_r + (215.0 - smoke_base_r) * f_lo * f_lo
-                        pg = smoke_base_g + (78.0 - smoke_base_g) * f_lo * f_lo
-                        pb = smoke_base_b + (24.0 - smoke_base_b) * f_lo * f_lo
-                        hot_f = 0.15 * f_lo * f_lo
-                        puff_op = 0.115
+                    elif tp >= 700.0:
+                        f_lo = (tp - 700.0) / 800.0
+                        pr = smoke_base_r + (228.0 - smoke_base_r) * f_lo * f_lo
+                        pg = smoke_base_g + (72.0 - smoke_base_g) * f_lo * f_lo
+                        pb = smoke_base_b + (12.0 - smoke_base_b) * f_lo * f_lo
+                        hot_f = 0.25 * f_lo * f_lo
+                        puff_op = 0.090
                     else:
                         pr = smoke_base_r
                         pg = smoke_base_g
                         pb = smoke_base_b
                         hot_f = 0.0
-                        puff_op = 0.125
+                        puff_op = 0.080
 
+                    wx_p = world_pos[p, 0]
+                    wy_p = world_pos[p, 1]
+                    wz_p = world_pos[p, 2]
                     y_min = max(b_y0, cy - rad_s)
                     y_max = min(b_y1 - 1, cy + rad_s)
                     x_min = max(0, cx - rad_s)
@@ -1736,14 +1869,16 @@ def render_screen_space_smooth_surface_numba(
                                 if mask_buf[py, px] == 1 and cz < z_buf[py, px] - z_bias_s:
                                     continue
                                 q = 1.0 - d2 * inv_rs2
-                                w_p = puff_op * q * q
+                                # Smooth cubic falloff + world-locked turbulent wispiness
+                                turb = 0.72 + 0.28 * _hash3_grain(wx_p * 1.4 + float(dx) * 0.002, wy_p * 1.4 + float(dy) * 0.002, wz_p * 1.4)
+                                w_p = puff_op * (q * q * (3.0 - 2.0 * q)) * turb
                                 smk_w[py, px] += w_p
                                 smk_r[py, px] += sr_p * w_p
                                 smk_g[py, px] += sg_p * w_p
                                 smk_b[py, px] += sb_p * w_p
                                 smk_hot[py, px] += hot_f * w_p
 
-            # Beer-Lambert optical-depth composite with capped opacity so solid armor stays readable
+            # Beer-Lambert optical-depth composite with softer smoke cap so armor/staves stay crisp
             for py in nb.prange(height):
                 for px in range(width):
                     tw = smk_w[py, px]
@@ -1753,7 +1888,14 @@ def render_screen_space_smooth_surface_numba(
                         cg = smk_g[py, px] * inv_tw
                         cb = smk_b[py, px] * inv_tw
                         ch = smk_hot[py, px] * inv_tw
-                        max_a = 0.76 + 0.16 * ch
+                        # Richer volumetric contrast: dense edges pick up deep soot/orange, core stays fiery gold
+                        core_lift = min(1.0, tw * 0.22)
+                        if ch > 0.15:
+                            edge_cool = 0.76 + 0.24 * core_lift
+                            cr = min(255.0, cr * (0.92 + 0.12 * core_lift))
+                            cg = cg * edge_cool
+                            cb = cb * (0.55 + 0.45 * core_lift)
+                        max_a = 0.60 + 0.24 * ch
                         alpha = min(max_a, 1.0 - math.exp(-tw))
                         inv_a = 1.0 - alpha
                         img_arr[py, px, 0] = min(255, max(0, int(float(img_arr[py, px, 0]) * inv_a + cr * alpha)))
@@ -1826,12 +1968,12 @@ def render_screen_space_smooth_surface_numba(
                     bg = bloom_g[y0, x0] * w00 + bloom_g[y0, x1] * w10 + bloom_g[y1, x0] * w01 + bloom_g[y1, x1] * w11
                     bb = bloom_b[y0, x0] * w00 + bloom_b[y0, x1] * w10 + bloom_b[y1, x0] * w01 + bloom_b[y1, x1] * w11
                     if light_mode == 1:
-                        # Daylight sky: warm orange-amber fire blend (prevents white blowout against bright blue sky)
-                        alpha_b = min(0.62, br * 0.26)
+                        # Daylight sky: warm orange-amber fire blend (prevents white/peach blowout)
+                        alpha_b = min(0.38, br * 0.16)
                         inv_a = 1.0 - alpha_b
                         img_arr[py, px, 0] = min(255, int(img_arr[py, px, 0] * inv_a + 255.0 * alpha_b))
-                        img_arr[py, px, 1] = min(255, int(img_arr[py, px, 1] * inv_a + 142.0 * alpha_b))
-                        img_arr[py, px, 2] = min(255, int(img_arr[py, px, 2] * inv_a + 32.0 * alpha_b))
+                        img_arr[py, px, 1] = min(255, int(img_arr[py, px, 1] * inv_a + 112.0 * alpha_b))
+                        img_arr[py, px, 2] = min(255, int(img_arr[py, px, 2] * inv_a + 18.0 * alpha_b))
                     else:
                         img_arr[py, px, 0] = min(255, int(img_arr[py, px, 0]) + int(min(130.0, br * 68.0)))
                         img_arr[py, px, 1] = min(255, int(img_arr[py, px, 1]) + int(min(115.0, bg * 62.0)))
@@ -2080,7 +2222,8 @@ def fast_render_3d_viewport(pos, data_dict, visual_mode="mat_id", azimuth=45.0, 
                             cinema_fx=True, ref_num_pts=None, spall_scale=0.38,
                             proj_radius_scale=0.0, material_color_overrides=None,
                             light_theme=False, hide_spall_dust=False,
-                            translucent_media=False, show_hud=True):
+                            translucent_media=False, show_hud=True,
+                            cad_cutaway=True, rim_strength=0.55, studio_floor=False):
     """
     High-end 3D terminal ballistics viewport renderer.
     Supports both multi-core parallel 3D Blinn-Phong sphere splatting and parallel
@@ -2204,7 +2347,7 @@ def fast_render_3d_viewport(pos, data_dict, visual_mode="mat_id", azimuth=45.0, 
         # Culls 85-95% of hidden interior particles in registers BEFORE coloring, sorting, or splatting!
         # V9.5.0: When translucent_media=True, run Early-Z separately on Opaque vs Translucent layers so
         # outer Gel/Glass/Water never Early-Z-culls internal Bone/Shell/Steel particles behind it!
-        z_margin = depth_scale_world * (0.95 if smooth_surface else 0.55)
+        z_margin = depth_scale_world * (2.4 if smooth_surface else 0.55)
         m_pre_all = data_cut.get("mat_id") if (translucent_media and smooth_surface and visual_mode == "mat_id") else None
         is_tr_all = (
             (m_pre_all == 22) | (m_pre_all == 24) | (m_pre_all == 25) | (m_pre_all == 29)
@@ -2346,6 +2489,59 @@ def fast_render_3d_viewport(pos, data_dict, visual_mode="mat_id", azimuth=45.0, 
                         dtype=np.uint8
                     )
                 iters = max(1, int(smooth_iters)) if step_sub == 1 else max(1, int(smooth_iters) - 1)
+                # V9.15 CAD Flat Cutaway Plane Tagging: exact machined normals along active slice plane(s)
+                surv_cut_flag = np.zeros(len(sx), dtype=np.uint8)
+                cut_n1 = np.array([0.0, 0.0, 1.0], dtype=np.float32)
+                cut_n2 = np.array([0.0, 1.0, 0.0], dtype=np.float32)
+                if cad_cutaway and slice_mode != "none":
+                    slab_tol = max(0.0045, depth_scale_world * 1.45)
+                    solid_m = (surv_dmg < 0.85) & (surv_mats != 3)
+                    sm_l = slice_mode.lower()
+                    if "quarter" in sm_l or "wedge" in sm_l or "cad" in sm_l or "90" in sm_l:
+                        m_z = solid_m & (np.abs(surv_wpos[:, 2] - (cz + plane_pos)) <= slab_tol) & (surv_wpos[:, 1] >= cy + plane_pos - slab_tol)
+                        m_y = solid_m & (np.abs(surv_wpos[:, 1] - (cy + plane_pos)) <= slab_tol) & (surv_wpos[:, 2] >= cz + plane_pos - slab_tol)
+                        surv_cut_flag[m_z] = 1
+                        surv_cut_flag[m_y] = 2
+                        cut_n1 = rot_cam @ np.array([0.0, 0.0, 1.0], dtype=np.float32)
+                        cut_n2 = rot_cam @ np.array([0.0, 1.0, 0.0], dtype=np.float32)
+                    elif "slab" in sm_l or "2d" in sm_l:
+                        thk_s = max(0.015, thickness)
+                        thr_s = cz + plane_pos
+                        m_s = solid_m & (np.abs(surv_wpos[:, 2] - (thr_s + thk_s * 0.5)) <= slab_tol)
+                        surv_cut_flag[m_s] = 1
+                        cut_n1 = rot_cam @ np.array([0.0, 0.0, 1.0], dtype=np.float32)
+                    elif "side" in sm_l or "tunnel" in sm_l or "xz" in sm_l or "vert" in sm_l or "z" in sm_l:
+                        thr_s = cz + plane_pos
+                        m_s = solid_m & (np.abs(surv_wpos[:, 2] - thr_s) <= slab_tol)
+                        surv_cut_flag[m_s] = 1
+                        nw = np.array([0.0, 0.0, -1.0 if invert_slice else 1.0], dtype=np.float32)
+                        cut_n1 = rot_cam @ nw
+                    elif "top" in sm_l or "cavity" in sm_l or "xy" in sm_l or "horiz" in sm_l or "y" in sm_l:
+                        thr_s = cy + plane_pos
+                        m_s = solid_m & (np.abs(surv_wpos[:, 1] - thr_s) <= slab_tol)
+                        surv_cut_flag[m_s] = 1
+                        nw = np.array([0.0, -1.0 if invert_slice else 1.0, 0.0], dtype=np.float32)
+                        cut_n1 = rot_cam @ nw
+                    elif "axial" in sm_l or "crater" in sm_l or "yz" in sm_l or "face" in sm_l or "x" in sm_l:
+                        thr_s = cx + plane_pos
+                        m_s = solid_m & (np.abs(surv_wpos[:, 0] - thr_s) <= slab_tol)
+                        surv_cut_flag[m_s] = 1
+                        nw = np.array([-1.0 if invert_slice else 1.0, 0.0, 0.0], dtype=np.float32)
+                        cut_n1 = rot_cam @ nw
+                    n1_len = float(np.linalg.norm(cut_n1))
+                    if n1_len > 1e-6:
+                        cut_n1 = cut_n1 / n1_len
+                    if cut_n1[2] < 0.0:
+                        cut_n1 = -cut_n1
+                    n2_len = float(np.linalg.norm(cut_n2))
+                    if n2_len > 1e-6:
+                        cut_n2 = cut_n2 / n2_len
+                    if cut_n2[2] < 0.0:
+                        cut_n2 = -cut_n2
+                cut_n1x, cut_n1y, cut_n1z = np.float32(cut_n1[0]), np.float32(cut_n1[1]), np.float32(cut_n1[2])
+                cut_n2x, cut_n2y, cut_n2z = np.float32(cut_n2[0]), np.float32(cut_n2[1]), np.float32(cut_n2[2])
+                rim_s_f32 = np.float32(rim_strength if use_cin == 1 else 0.0)
+
                 is_trans_mask = (
                     (surv_mats == 22) | (surv_mats == 24) | (surv_mats == 25) | (surv_mats == 29)
                 ) if (translucent_media and visual_mode == "mat_id") else None
@@ -2367,9 +2563,11 @@ def fast_render_3d_viewport(pos, data_dict, visual_mode="mat_id", azimuth=45.0, 
                         np.ascontiguousarray(surv_tmp[op_idx]), np.ascontiguousarray(surv_wpos[op_idx]),
                         _slice_opt(vx_scr, op_idx), _slice_opt(vy_scr, op_idx), _slice_opt(spd_arr, op_idx),
                         np.ascontiguousarray(surv_is_proj[op_idx]),
+                        np.ascontiguousarray(surv_cut_flag[op_idx]),
                         int(radius), int(radius_proj), np.float32(depth_scale_world), int(width), int(height),
                         int(iters), int(phys_fx), int(use_cin), np.float32(spall_scale), int(1 if light_theme else 0),
-                        int(1 if hide_spall_dust else 0)
+                        int(1 if hide_spall_dust else 0),
+                        cut_n1x, cut_n1y, cut_n1z, cut_n2x, cut_n2y, cut_n2z, rim_s_f32, np.float32(scale)
                     )
                     z_op, m_op, _ = _splat_depth_mask_numba(
                         np.ascontiguousarray(sx[op_idx]), np.ascontiguousarray(sy[op_idx]),
@@ -2399,9 +2597,11 @@ def fast_render_3d_viewport(pos, data_dict, visual_mode="mat_id", azimuth=45.0, 
                             np.ascontiguousarray(surv_tmp[t_idx]), np.ascontiguousarray(surv_wpos[t_idx]),
                             _slice_opt(vx_scr, t_idx), _slice_opt(vy_scr, t_idx), _slice_opt(spd_arr, t_idx),
                             np.ascontiguousarray(surv_is_proj[t_idx]),
+                            np.ascontiguousarray(surv_cut_flag[t_idx]),
                             int(radius), int(radius_proj), np.float32(depth_scale_world), int(width), int(height),
                             int(iters), int(phys_fx), int(use_cin), np.float32(spall_scale), int(1 if light_theme else 0),
-                            int(1 if hide_spall_dust else 0)
+                            int(1 if hide_spall_dust else 0),
+                            cut_n1x, cut_n1y, cut_n1z, cut_n2x, cut_n2y, cut_n2z, rim_s_f32, np.float32(scale)
                         )
                         z_tr, m_tr, d_tr = _splat_depth_mask_numba(
                             np.ascontiguousarray(sx[t_idx]), np.ascontiguousarray(sy[t_idx]),
@@ -2436,10 +2636,11 @@ def fast_render_3d_viewport(pos, data_dict, visual_mode="mat_id", azimuth=45.0, 
                 else:
                     render_screen_space_smooth_surface_numba(
                         img_arr, sx, sy, d_val, colors_rgb, surv_mats, surv_dmg, surv_tmp,
-                        surv_wpos, vx_scr, vy_scr, spd_arr, surv_is_proj,
+                        surv_wpos, vx_scr, vy_scr, spd_arr, surv_is_proj, surv_cut_flag,
                         int(radius), int(radius_proj), np.float32(depth_scale_world), int(width), int(height),
                         int(iters), int(phys_fx), int(use_cin), np.float32(spall_scale), int(1 if light_theme else 0),
-                        int(1 if hide_spall_dust else 0)
+                        int(1 if hide_spall_dust else 0),
+                        cut_n1x, cut_n1y, cut_n1z, cut_n2x, cut_n2y, cut_n2z, rim_s_f32, np.float32(scale)
                     )
             else:
                 z_buf = np.full((height, width), -1e9, dtype=np.float32)

@@ -5,6 +5,17 @@ struct ResolveUniforms {
     fx_params: vec4<f32>,
     // x = fx_shadows (0/1), y = fx_vignette (0/1), z = light_theme (0/1), w = is_material_mode (0/1)
     fx_flags: vec4<u32>,
+    // x = cad_cutaway (0/1), y = studio_floor (0/1), z = normal_radius (1..3), w = unused
+    extra_flags: vec4<u32>,
+    // x = rim_strength, y = key_yaw_rad, z = floor_y, w = unused
+    light_params: vec4<f32>,
+    // Camera basis for exact world-position reconstruction (0 extra VRAM) & CAD cutaway normal projection
+    cam_pos: vec4<f32>,
+    cam_right: vec4<f32>,
+    cam_up: vec4<f32>,
+    cam_fwd: vec4<f32>,
+    // xyz = domain center, w = domain horizontal radius
+    domain_center: vec4<f32>,
 }
 
 @group(0) @binding(0) var<uniform> ru: ResolveUniforms;
@@ -34,19 +45,27 @@ fn load_z(c: vec2<i32>, dims: vec2<i32>) -> f32 {
     return textureLoad(g_depth, cc, 0).r;
 }
 
-fn hash_grain(p: vec2<f32>, z: f32) -> f32 {
-    let h = sin(dot(p, vec2<f32>(12.9898, 78.233)) + z * 37.719) * 43758.5453;
+fn unpack_cut_dmg(raw_z: f32) -> vec2<f32> {
+    let r = max(0.0, raw_z);
+    let cut_f = floor(r * 0.5);
+    let dmg = clamp(r - cut_f * 2.0, 0.0, 1.0);
+    return vec2<f32>(cut_f, dmg);
+}
+
+fn hash3_grain(wp: vec3<f32>) -> f32 {
+    let q = wp * 190.0;
+    let h = sin(dot(q, vec3<f32>(12.9898, 78.233, 37.719))) * 43758.5453;
     return fract(h) * 2.0 - 1.0;
 }
 
-fn studio_bg(uv: vec2<f32>, light_mode: u32, cinema_on: bool, vignette_on: bool) -> vec3<f32> {
+fn studio_bg(uv: vec2<f32>, view_ray: vec3<f32>, light_mode: u32, cinema_on: bool, vignette_on: bool, floor_on: bool) -> vec3<f32> {
     var col = vec3<f32>(0.0);
     if (light_mode == 1u) {
-        let top = vec3<f32>(0.76, 0.85, 0.94);
+        let top = vec3<f32>(0.74, 0.84, 0.94);
         let bot = vec3<f32>(0.88, 0.93, 0.98);
         col = mix(top, bot, uv.y);
     } else {
-        let top = vec3<f32>(0.04, 0.06, 0.11);
+        let top = vec3<f32>(0.035, 0.055, 0.105);
         let bot = vec3<f32>(0.08, 0.12, 0.20);
         col = mix(top, bot, uv.y);
     }
@@ -61,6 +80,32 @@ fn studio_bg(uv: vec2<f32>, light_mode: u32, cinema_on: bool, vignette_on: bool)
             col = col * vig + vec3<f32>(0.03, 0.05, 0.08) * spot;
         }
     }
+    // Optional soft studio floor plane + radial contact shadow under domain center
+    if (floor_on && view_ray.y < -0.002) {
+        let t = (ru.light_params.z - ru.cam_pos.y) / view_ray.y;
+        if (t > 0.0 && t < 30.0) {
+            let hit = ru.cam_pos.xyz + view_ray * t;
+            let rel = hit.xz - ru.domain_center.xz;
+            let dist = length(rel);
+            let dom_r = max(0.8, ru.domain_center.w);
+            let fade = exp(-pow(dist / (dom_r * 2.8), 2.0));
+            if (fade > 0.005) {
+                let grid_x = abs(fract(hit.x * 5.0 + 0.5) - 0.5);
+                let grid_z = abs(fract(hit.z * 5.0 + 0.5) - 0.5);
+                let line = select(0.0, 1.0, min(grid_x, grid_z) < 0.015);
+                let shadow = exp(-dot(rel, rel) / (dom_r * dom_r * 0.62));
+                if (light_mode == 1u) {
+                    var fcol = vec3<f32>(0.80, 0.85, 0.90) * (1.0 - 0.06 * line);
+                    fcol = fcol * (1.0 - 0.24 * shadow);
+                    col = mix(col, fcol, fade * 0.65);
+                } else {
+                    var fcol = vec3<f32>(0.085, 0.115, 0.175) + vec3<f32>(0.03, 0.05, 0.08) * line;
+                    fcol = fcol * (1.0 - 0.52 * shadow);
+                    col = mix(col, fcol, fade * 0.72);
+                }
+            }
+        }
+    }
     return col;
 }
 
@@ -73,51 +118,104 @@ fn aces_tonemap(x: vec3<f32>) -> vec3<f32> {
     return clamp((x * (a * x + b)) / (x * (c * x + d) + e), vec3<f32>(0.0), vec3<f32>(1.0));
 }
 
-fn compute_smooth_normal(coord: vec2<i32>, dims: vec2<i32>, z_c: f32, attr_c: vec4<f32>) -> vec3<f32> {
-    let z_l = load_z(coord + vec2<i32>(-1, 0), dims);
-    let z_r = load_z(coord + vec2<i32>( 1, 0), dims);
-    let z_u = load_z(coord + vec2<i32>(0, -1), dims);
-    let z_d = load_z(coord + vec2<i32>(0,  1), dims);
+fn cut_world_normal(cut_code: u32) -> vec3<f32> {
+    if (cut_code == 1u) { return vec3<f32>( 1.0, 0.0, 0.0); }
+    if (cut_code == 2u) { return vec3<f32>(-1.0, 0.0, 0.0); }
+    if (cut_code == 3u) { return vec3<f32>( 0.0, 1.0, 0.0); }
+    if (cut_code == 4u) { return vec3<f32>( 0.0,-1.0, 0.0); }
+    if (cut_code == 5u) { return vec3<f32>( 0.0, 0.0, 1.0); }
+    return vec3<f32>(0.0, 0.0, -1.0);
+}
 
-    let max_jump = max(0.015, ru.fx_params.x * 6.0);
-    let ok_l = z_l > 0.0 && abs(z_l - z_c) < max_jump;
-    let ok_r = z_r > 0.0 && abs(z_r - z_c) < max_jump;
-    let ok_u = z_u > 0.0 && abs(z_u - z_c) < max_jump;
-    let ok_d = z_d > 0.0 && abs(z_d - z_c) < max_jump;
-
+// Zoom-adaptive weighted least-squares plane-fit 3D surface normals (matches Python V9.15 Pass 4a)
+fn compute_smooth_normal(
+    coord: vec2<i32>,
+    dims: vec2<i32>,
+    z_c: f32,
+    mat_c: u32,
+    cut_c: u32,
+    attr_c: vec4<f32>,
+) -> vec3<f32> {
     let nz_sph = sqrt(max(0.0, 1.0 - min(1.0, attr_c.x * attr_c.x + attr_c.y * attr_c.y)));
     let n_sph = normalize(vec3<f32>(attr_c.x, attr_c.y, nz_sph));
 
-    if (!(ok_l || ok_r) || !(ok_u || ok_d)) {
+    let p_rad = clamp(i32(ru.extra_flags.z), 1, 3);
+    let max_jump = max(0.014, ru.fx_params.x * 6.5);
+    let slope_lim = max_jump * 2.5;
+
+    // Local 1-px minmod slopes in (fx=kx, fy=-ky) coordinates so steep grazing slopes stay smooth
+    let cl = clamp(coord + vec2<i32>(-1, 0), vec2<i32>(0), dims - vec2<i32>(1));
+    let cr = clamp(coord + vec2<i32>( 1, 0), vec2<i32>(0), dims - vec2<i32>(1));
+    let cu = clamp(coord + vec2<i32>(0, -1), vec2<i32>(0), dims - vec2<i32>(1));
+    let cd = clamp(coord + vec2<i32>(0,  1), vec2<i32>(0), dims - vec2<i32>(1));
+    let zl = textureLoad(g_depth, cl, 0).r;
+    let zr = textureLoad(g_depth, cr, 0).r;
+    let zu = textureLoad(g_depth, cu, 0).r;
+    let zd = textureLoad(g_depth, cd, 0).r;
+    let fl = u32(clamp(round(textureLoad(g_albedo, cl, 0).a * 255.0), 0.0, 255.0));
+    let fr = u32(clamp(round(textureLoad(g_albedo, cr, 0).a * 255.0), 0.0, 255.0));
+    let fu = u32(clamp(round(textureLoad(g_albedo, cu, 0).a * 255.0), 0.0, 255.0));
+    let fd = u32(clamp(round(textureLoad(g_albedo, cd, 0).a * 255.0), 0.0, 255.0));
+    let dl = z_c - zl;
+    let dr = zr - z_c;
+    let du = zu - z_c;
+    let dd = z_c - zd;
+    let ok_l = zl > 0.0 && (fl & 128u) != 0u && ((fl >> 5u) & 1u) == 0u && (fl & 31u) == mat_c && u32(unpack_cut_dmg(textureLoad(g_attr, cl, 0).z).x) == cut_c && abs(dl) < slope_lim;
+    let ok_r = zr > 0.0 && (fr & 128u) != 0u && ((fr >> 5u) & 1u) == 0u && (fr & 31u) == mat_c && u32(unpack_cut_dmg(textureLoad(g_attr, cr, 0).z).x) == cut_c && abs(dr) < slope_lim;
+    let ok_u = zu > 0.0 && (fu & 128u) != 0u && ((fu >> 5u) & 1u) == 0u && (fu & 31u) == mat_c && u32(unpack_cut_dmg(textureLoad(g_attr, cu, 0).z).x) == cut_c && abs(du) < slope_lim;
+    let ok_d = zd > 0.0 && (fd & 128u) != 0u && ((fd >> 5u) & 1u) == 0u && (fd & 31u) == mat_c && u32(unpack_cut_dmg(textureLoad(g_attr, cd, 0).z).x) == cut_c && abs(dd) < slope_lim;
+    var sz_x = 0.0;
+    if (ok_l && ok_r) { sz_x = select(dr, dl, abs(dl) < abs(dr)); }
+    else if (ok_l) { sz_x = dl; }
+    else if (ok_r) { sz_x = dr; }
+    var sz_y = 0.0;
+    if (ok_u && ok_d) { sz_y = select(dd, du, abs(du) < abs(dd)); }
+    else if (ok_u) { sz_y = du; }
+    else if (ok_d) { sz_y = dd; }
+
+    var s_xx = 0.0;
+    var s_yy = 0.0;
+    var s_xz = 0.0;
+    var s_yz = 0.0;
+
+    for (var ky: i32 = -3; ky <= 3; ky = ky + 1) {
+        if (abs(ky) > p_rad) { continue; }
+        let fy = f32(-ky);
+        for (var kx: i32 = -3; kx <= 3; kx = kx + 1) {
+            if (abs(kx) > p_rad || (kx == 0 && ky == 0)) { continue; }
+            let nc = clamp(coord + vec2<i32>(kx, ky), vec2<i32>(0), dims - vec2<i32>(1));
+            let zn = textureLoad(g_depth, nc, 0).r;
+            if (zn <= 0.0) { continue; }
+            let fx = f32(kx);
+            let dz = zn - z_c;
+            let dev = dz - (sz_x * fx + sz_y * fy);
+            if (abs(dev) >= max_jump) { continue; }
+            let alb_n = textureLoad(g_albedo, nc, 0);
+            let fn_u = u32(clamp(round(alb_n.a * 255.0), 0.0, 255.0));
+            if ((fn_u & 128u) == 0u || ((fn_u >> 5u) & 1u) == 1u) { continue; }
+            if ((fn_u & 31u) != mat_c) { continue; }
+            let attr_n = textureLoad(g_attr, nc, 0);
+            let cut_n = u32(unpack_cut_dmg(attr_n.z).x);
+            if (cut_n != cut_c) { continue; }
+
+            let w = 1.0 / (1.0 + 0.22 * (fx * fx + fy * fy));
+            s_xx = s_xx + w * fx * fx;
+            s_yy = s_yy + w * fy * fy;
+            s_xz = s_xz + w * fx * dz;
+            s_yz = s_yz + w * fy * dz;
+        }
+    }
+
+    if (s_xx < 1e-4 && s_yy < 1e-4) {
         return n_sph;
     }
-
-    var dz_dx = 0.0;
-    if (ok_l && ok_r) {
-        let dl = z_c - z_l;
-        let dr = z_r - z_c;
-        dz_dx = select(dr, dl, abs(dl) < abs(dr));
-    } else if (ok_r) {
-        dz_dx = z_r - z_c;
-    } else {
-        dz_dx = z_c - z_l;
-    }
-
-    var dz_dy = 0.0;
-    if (ok_u && ok_d) {
-        let du = z_c - z_u;
-        let dd = z_d - z_c;
-        dz_dy = select(dd, du, abs(du) < abs(dd));
-    } else if (ok_d) {
-        dz_dy = z_d - z_c;
-    } else {
-        dz_dy = z_c - z_u;
-    }
-
     let dx_m = (2.0 * z_c * ru.size_info.z * ru.size_info.w) / max(1.0, ru.size_info.x);
     let dy_m = (2.0 * z_c * ru.size_info.z) / max(1.0, ru.size_info.y);
+    let dz_dx = select(0.0, s_xz / s_xx, s_xx > 1e-4);
+    let dz_dy = select(0.0, s_yz / s_yy, s_yy > 1e-4);
+    // Note: depth_lin increases AWAY from camera, so negate slopes to match right-handed camera normal
     let tx = vec3<f32>(dx_m, 0.0, -dz_dx);
-    let ty = vec3<f32>(0.0, dy_m, dz_dy);
+    let ty = vec3<f32>(0.0, dy_m, -dz_dy);
     let n_raw = cross(tx, ty);
     let len = length(n_raw);
     if (len < 1e-8) {
@@ -140,36 +238,98 @@ fn fs_resolve(v_in: QuadOut) -> @location(0) vec4<f32> {
     let vig_on = ru.fx_flags.y == 1u;
     let light_mode = ru.fx_flags.z;
     let is_mat_mode = ru.fx_flags.w == 1u;
+    let cad_on = ru.extra_flags.x == 1u;
+    let floor_on = ru.extra_flags.y == 1u;
+    let rad_m = max(0.002, ru.fx_params.x);
 
-    let z_c = textureLoad(g_depth, coord, 0).r;
-    let alb_c = textureLoad(g_albedo, coord, 0);
-    let flags_c = u32(clamp(round(alb_c.a * 255.0), 0.0, 255.0));
+    let ndc_x = v_in.uv.x * 2.0 - 1.0;
+    let ndc_y = 1.0 - v_in.uv.y * 2.0;
+    let view_ray = ru.cam_fwd.xyz
+        + ru.cam_right.xyz * (ndc_x * ru.size_info.z * ru.size_info.w)
+        + ru.cam_up.xyz * (ndc_y * ru.size_info.z);
+
+    var z_c = textureLoad(g_depth, coord, 0).r;
+    var alb_c = textureLoad(g_albedo, coord, 0);
+    var attr_c = textureLoad(g_attr, coord, 0);
+    var flags_c = u32(clamp(round(alb_c.a * 255.0), 0.0, 255.0));
+
+    // Inline GPU pinhole closing: bridges 1-2 px gaps between intact non-spall solid pixels
+    if (smooth_on && (z_c <= 0.0 || (flags_c & 128u) == 0u)) {
+        let gap_max = max(0.012, rad_m * 4.5);
+        var pairs = array<vec2<i32>, 4>(
+            vec2<i32>(1, 0), vec2<i32>(0, 1), vec2<i32>(2, 0), vec2<i32>(0, 2)
+        );
+        for (var pi: i32 = 0; pi < 4; pi = pi + 1) {
+            let d = pairs[pi];
+            let c1 = clamp(coord - d, vec2<i32>(0), dims - vec2<i32>(1));
+            let c2 = clamp(coord + d, vec2<i32>(0), dims - vec2<i32>(1));
+            let z1 = textureLoad(g_depth, c1, 0).r;
+            let z2 = textureLoad(g_depth, c2, 0).r;
+            if (z1 > 0.0 && z2 > 0.0 && abs(z1 - z2) < gap_max) {
+                let a1 = textureLoad(g_albedo, c1, 0);
+                let a2 = textureLoad(g_albedo, c2, 0);
+                let f1 = u32(clamp(round(a1.a * 255.0), 0.0, 255.0));
+                let f2 = u32(clamp(round(a2.a * 255.0), 0.0, 255.0));
+                if ((f1 & 128u) != 0u && (f2 & 128u) != 0u && ((f1 >> 5u) & 1u) == 0u && ((f2 >> 5u) & 1u) == 0u) {
+                    let t1 = textureLoad(g_attr, c1, 0);
+                    let t2 = textureLoad(g_attr, c2, 0);
+                    let d1 = unpack_cut_dmg(t1.z).y;
+                    let d2 = unpack_cut_dmg(t2.z).y;
+                    if (d1 < 0.85 && d2 < 0.85) {
+                        z_c = (z1 + z2) * 0.5;
+                        alb_c = vec4<f32>((a1.rgb + a2.rgb) * 0.5, a1.a);
+                        attr_c = (t1 + t2) * 0.5;
+                        flags_c = f1;
+                        break;
+                    }
+                }
+            }
+        }
+    }
 
     if (z_c <= 0.0 || (flags_c & 128u) == 0u) {
-        return vec4<f32>(studio_bg(v_in.uv, light_mode, cinema_on, vig_on), 1.0);
+        return vec4<f32>(studio_bg(v_in.uv, normalize(view_ray), light_mode, cinema_on, vig_on, floor_on), 1.0);
     }
 
     let mat_id = flags_c & 31u;
     let is_spall = (flags_c >> 5u) & 1u;
-    let attr_c = textureLoad(g_attr, coord, 0);
-    let dmg = clamp(attr_c.z, 0.0, 1.0);
+    let cd = unpack_cut_dmg(attr_c.z);
+    let cut_code = u32(cd.x);
+    let dmg = cd.y;
     let temp_k = attr_c.w * 4000.0;
+    let world_pos = ru.cam_pos.xyz + view_ray * z_c;
 
     let nz_sph = sqrt(max(0.0, 1.0 - min(1.0, attr_c.x * attr_c.x + attr_c.y * attr_c.y)));
     var n = normalize(vec3<f32>(attr_c.x, attr_c.y, nz_sph));
-    if (smooth_on && is_spall == 0u) {
-        n = compute_smooth_normal(coord, dims, z_c, attr_c);
+    let on_cut = cad_on && cut_code > 0u;
+    if (on_cut) {
+        let wn = cut_world_normal(cut_code);
+        var cn = vec3<f32>(dot(wn, ru.cam_right.xyz), dot(wn, ru.cam_up.xyz), -dot(wn, ru.cam_fwd.xyz));
+        let clen = length(cn);
+        if (clen > 1e-5) {
+            cn = cn / clen;
+            if (cn.z < 0.0) { cn = -cn; }
+            n = cn;
+        }
+    } else if (smooth_on && is_spall == 0u) {
+        n = compute_smooth_normal(coord, dims, z_c, mat_id, cut_code, attr_c);
     }
 
-    let light_dir = normalize(vec3<f32>(0.45, 0.72, 0.53));
-    let fill_dir = normalize(vec3<f32>(-0.55, -0.25, 0.35));
+    // Rotate key light azimuth around Y by interactive key_yaw_rad (default 32°)
+    let cy = cos(ru.light_params.y);
+    let sy = sin(ru.light_params.y);
+    let lx0 = 0.40;
+    let lz0 = 0.67;
+    let light_dir = normalize(vec3<f32>(lx0 * cy + lz0 * sy, 0.62, -lx0 * sy + lz0 * cy));
+    let fill_dir = normalize(vec3<f32>(-0.62, -0.22, 0.42));
+    let rim_dir = normalize(vec3<f32>(-0.52, 0.56, -0.64));
     let view_dir = vec3<f32>(0.0, 0.0, 1.0);
     let half_vec = normalize(light_dir + view_dir);
 
     // Non-cinema fast studio lighting path
     if (!cinema_on) {
         let ndl = max(0.0, dot(n, light_dir));
-        let fill = max(0.0, dot(n, fill_dir)) * 0.28;
+        let fill = max(0.0, dot(n, fill_dir)) * 0.25;
         let spec = pow(max(0.0, dot(n, half_vec)), 28.0) * 0.36;
         var lit = alb_c.rgb * (0.28 + 0.78 * ndl + fill) + vec3<f32>(spec);
         if (temp_k > 850.0) {
@@ -183,7 +343,6 @@ fn fs_resolve(v_in: QuadOut) -> @location(0) vec4<f32> {
     // --- Cinema FX PBR Path ---
     var ao = 1.0;
     var shadow = 1.0;
-    let rad_m = max(0.002, ru.fx_params.x);
     if (shadows_on) {
         let ao_min = rad_m * 0.45;
         let ao_max = rad_m * 14.0;
@@ -221,13 +380,13 @@ fn fs_resolve(v_in: QuadOut) -> @location(0) vec4<f32> {
             ao = max(0.72, 0.45 + 0.55 * ao);
         }
 
-        // 8-step screen-space directional cast shadow along key light
+        // 10-step screen-space directional cast shadow along key light
         var occ_sh = 0.0;
-        let sh_step_z = rad_m * 1.15;
+        let sh_step_z = rad_m * 1.1;
         let sh_bias = rad_m * 1.2;
-        for (var s: i32 = 1; s <= 8; s = s + 1) {
+        for (var s: i32 = 1; s <= 10; s = s + 1) {
             let sf = f32(s);
-            let dist_px = sf * 4.0;
+            let dist_px = sf * 3.5;
             let sc = coord + vec2<i32>(i32(round(light_dir.x * dist_px)), i32(round(-light_dir.y * dist_px)));
             if (sc.x < 1 || sc.x >= dims.x - 1 || sc.y < 1 || sc.y >= dims.y - 1) {
                 break;
@@ -236,11 +395,11 @@ fn fs_resolve(v_in: QuadOut) -> @location(0) vec4<f32> {
             if (z_hit > 0.0) {
                 let z_ray = z_c - sh_bias - sf * sh_step_z;
                 if (z_hit < z_ray && z_hit > z_ray - rad_m * 16.0) {
-                    occ_sh = max(occ_sh, 1.0 - 0.08 * sf);
+                    occ_sh = max(occ_sh, 1.0 - 0.06 * sf);
                 }
             }
         }
-        shadow = 1.0 - 0.56 * occ_sh;
+        shadow = 1.0 - 0.58 * occ_sh;
     }
 
     // Per-material metallic/roughness finish (matching render_3d_batch.py)
@@ -292,10 +451,10 @@ fn fs_resolve(v_in: QuadOut) -> @location(0) vec4<f32> {
     }
     var base = vec3<f32>(ar * ar, ag * ag, ab * ab);
 
-    // Subtle micro-grain + exposed raw fractured steel/gold lip + scorched crater
+    // World-locked 3D steel micro-grain (ZERO screen-space static shimmer when orbiting!)
     if (is_mat_mode && !is_water && !is_crystal) {
-        let g_val = hash_grain(v_in.clip_pos.xy * 0.12, z_c * 3.0);
-        let grain_amp = select(select(0.045, 0.032, is_matte), 0.065, is_mineral);
+        let g_val = hash3_grain(world_pos);
+        let grain_amp = select(select(0.055, 0.038, is_matte), 0.080, is_mineral);
         base = base * (1.0 + grain_amp * g_val);
 
         if (!is_matte) {
@@ -316,8 +475,32 @@ fn fs_resolve(v_in: QuadOut) -> @location(0) vec4<f32> {
         }
     }
 
+    // Machined CAD cutaway rim bevel outline & brushed satin sheen
+    if (on_cut) {
+        var cut_edge = false;
+        let offs = array<vec2<i32>, 4>(
+            vec2<i32>(-1, 0), vec2<i32>(1, 0), vec2<i32>(0, -1), vec2<i32>(0, 1)
+        );
+        for (var ei: i32 = 0; ei < 4; ei = ei + 1) {
+            let ec = clamp(coord + offs[ei], vec2<i32>(0), dims - vec2<i32>(1));
+            let ez = textureLoad(g_depth, ec, 0).r;
+            if (ez > 0.0) {
+                let ecut = u32(unpack_cut_dmg(textureLoad(g_attr, ec, 0).z).x);
+                if (ecut != cut_code) {
+                    cut_edge = true;
+                }
+            }
+        }
+        if (cut_edge) {
+            ao = ao * 0.72;
+        }
+        let brush = 1.0 + 0.025 * sin((world_pos.x + world_pos.y) * 420.0);
+        let lift = select(1.06, 1.0, is_matte);
+        base = base * (brush * lift);
+    }
+
     // Crease bevel accent from local depth jump
-    if (smooth_on && is_spall == 0u && !is_water) {
+    if (smooth_on && is_spall == 0u && !is_water && !on_cut) {
         let z_r = load_z(coord + vec2<i32>(1, 0), dims);
         let z_d = load_z(coord + vec2<i32>(0, 1), dims);
         let j = max(
@@ -345,13 +528,14 @@ fn fs_resolve(v_in: QuadOut) -> @location(0) vec4<f32> {
         env = vec3<f32>(0.16, 0.17, 0.20) * (1.0 - 0.55 * gf);
     }
 
-    // Key light + sky hemisphere diffuse
+    // 3-Point Studio Diffuse: Key (shadowed) + Cool Fill + Hemisphere
     let diff = max(0.0, dot(n, light_dir)) * shadow;
+    let fill_l = max(0.0, dot(n, fill_dir)) * 0.22;
     let hemi = 0.5 + 0.5 * n.y;
     let diff_col = vec3<f32>(
-        0.14 + 0.14 * hemi + 0.94 * diff,
-        0.16 + 0.16 * hemi + 0.92 * diff,
-        0.20 + 0.19 * hemi + 0.90 * diff
+        0.13 + 0.13 * hemi + 0.92 * diff + fill_l * 0.85,
+        0.15 + 0.15 * hemi + 0.90 * diff + fill_l * 0.95,
+        0.19 + 0.18 * hemi + 0.88 * diff + fill_l * 1.12
     ) * ao;
 
     // Specular + Fresnel
@@ -364,6 +548,16 @@ fn fs_resolve(v_in: QuadOut) -> @location(0) vec4<f32> {
     var hdr = base * diff_col * (1.0 - 0.34 * metallic)
         + mix(vec3<f32>(1.0), base, 0.65) * env * env_w
         + vec3<f32>(1.05, 1.02, 0.98) * spec;
+
+    // 3-Point Grazing Rim Backlight (halved on Light Theme to prevent highlight blowout)
+    let rim_w = ru.light_params.x * select(1.0, 0.50, light_mode == 1u);
+    if (rim_w > 0.001 && !on_cut) {
+        let rim_nd = max(0.0, dot(n, rim_dir));
+        let rim_f = one_m_nz * one_m_nz * sqrt(max(0.0, one_m_nz));
+        let rim_val = rim_f * (0.35 + 0.65 * rim_nd) * rim_w * ao;
+        let rim_tint = select(vec3<f32>(0.76, 0.88, 1.0), vec3<f32>(0.94, 0.96, 1.0), light_mode == 1u);
+        hdr = hdr + rim_tint * rim_val;
+    }
 
     // Physical blackbody thermal incandescence (950 K .. 3500 K)
     if (temp_k > 950.0) {

@@ -47,25 +47,34 @@ enum ExportFormat {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ExportRes {
-    Hd720,
     Mid540,
-    Short9x16,
+    Hd720,
+    Fhd1080,
+    Short720,
+    Short1080,
+    Uhd4k,
 }
 
 impl ExportRes {
     fn dims(self) -> (u32, u32) {
         match self {
-            ExportRes::Hd720 => (1280, 720),
             ExportRes::Mid540 => (960, 540),
-            ExportRes::Short9x16 => (720, 1280),
+            ExportRes::Hd720 => (1280, 720),
+            ExportRes::Fhd1080 => (1920, 1080),
+            ExportRes::Short720 => (720, 1280),
+            ExportRes::Short1080 => (1080, 1920),
+            ExportRes::Uhd4k => (3840, 2160),
         }
     }
 
     fn label(self) -> &'static str {
         match self {
-            ExportRes::Hd720 => "1280×720 (16:9)",
             ExportRes::Mid540 => "960×540 (16:9)",
-            ExportRes::Short9x16 => "720×1280 (9:16)",
+            ExportRes::Hd720 => "1280×720 (16:9 HD)",
+            ExportRes::Fhd1080 => "1920×1080 (16:9 Full HD)",
+            ExportRes::Short720 => "720×1280 (9:16 Short)",
+            ExportRes::Short1080 => "1080×1920 (9:16 Full HD)",
+            ExportRes::Uhd4k => "3840×2160 (4K UHD)",
         }
     }
 }
@@ -78,6 +87,12 @@ struct ExportJob {
     fps: u32,
     next_pos: usize,
     total_frames: usize,
+    pass_idx: u8,
+    pass2_mode: Option<VisualMode>,
+    pass2_az_offset: f32,
+    burn_hud: bool,
+    saved_mode: VisualMode,
+    saved_az: f32,
     use_director: bool,
     static_meta: Option<Arc<StaticMeta>>,
     saved_target_size: [u32; 2],
@@ -216,6 +231,12 @@ pub struct FrameViewerApp {
     fx_bloom: bool,
     fx_vignette: bool,
     fx_exposure: f32,
+    fx_cad_cutaway: bool,
+    fx_sparks: bool,
+    fx_cas: bool,
+    fx_studio_floor: bool,
+    fx_rim_strength: f32,
+    fx_key_yaw_deg: f32,
     mat_vis_mask: u32,
     mat_palette: [[u8; 3]; NUM_MATERIALS],
     show_only_present_mats: bool,
@@ -256,6 +277,10 @@ pub struct FrameViewerApp {
     export_res: ExportRes,
     export_fps: u32,
     export_use_director: bool,
+    export_dual_view: bool,
+    export_pass2_mode: VisualMode,
+    export_pass2_az_offset: f32,
+    export_burn_hud: bool,
     export_job: Option<ExportJob>,
 }
 
@@ -329,6 +354,12 @@ impl FrameViewerApp {
             fx_bloom: true,
             fx_vignette: true,
             fx_exposure: 1.0,
+            fx_cad_cutaway: true,
+            fx_sparks: true,
+            fx_cas: true,
+            fx_studio_floor: false,
+            fx_rim_strength: 0.55,
+            fx_key_yaw_deg: 32.0,
             mat_vis_mask: u32::MAX,
             mat_palette: MAT_RGB,
             show_only_present_mats: true,
@@ -356,9 +387,13 @@ impl FrameViewerApp {
             director_kfs: Vec::new(),
             preview_director: false,
             export_format: ExportFormat::Mp4,
-            export_res: ExportRes::Hd720,
-            export_fps: 20,
+            export_res: ExportRes::Fhd1080,
+            export_fps: 30,
             export_use_director: true,
+            export_dual_view: false,
+            export_pass2_mode: VisualMode::Damage,
+            export_pass2_az_offset: 0.0,
+            export_burn_hud: false,
             export_job: None,
         };
 
@@ -380,11 +415,14 @@ impl FrameViewerApp {
     fn needed_fields(&self) -> NeededFields {
         match self.visual_mode {
             VisualMode::Material => {
+                let mut f = NeededFields::NONE.0;
                 if self.cinema_fx || self.hide_spall_dust || self.spall_scale < 0.99 {
-                    NeededFields(NeededFields::DAMAGE.0 | NeededFields::TEMP.0)
-                } else {
-                    NeededFields::NONE
+                    f |= NeededFields::DAMAGE.0 | NeededFields::TEMP.0;
                 }
+                if self.cinema_fx && self.fx_sparks {
+                    f |= NeededFields::VEL.0;
+                }
+                NeededFields(f)
             }
             VisualMode::Velocity => NeededFields::VEL,
             VisualMode::Damage => NeededFields::DAMAGE,
@@ -750,6 +788,12 @@ impl FrameViewerApp {
             fps: self.export_fps,
             next_pos: 0,
             total_frames: self.frame_files.len(),
+            pass_idx: 0,
+            pass2_mode: if self.export_dual_view { Some(self.export_pass2_mode) } else { None },
+            pass2_az_offset: self.export_pass2_az_offset,
+            burn_hud: self.export_burn_hud,
+            saved_mode: self.visual_mode,
+            saved_az: self.azimuth_deg,
             use_director: self.export_use_director && !self.director_kfs.is_empty(),
             static_meta,
             saved_target_size: self.renderer.target_size(),
@@ -759,6 +803,22 @@ impl FrameViewerApp {
     fn step_export_job(&mut self, ctx: &egui::Context) {
         let Some(mut job) = self.export_job.take() else { return };
         if job.next_pos >= job.total_frames {
+            if job.pass_idx == 0 {
+                if let Some(p2_mode) = job.pass2_mode {
+                    job.pass_idx = 1;
+                    job.next_pos = 0;
+                    self.visual_mode = p2_mode;
+                    self.azimuth_deg = (job.saved_az + job.pass2_az_offset) % 360.0;
+                    self.uploaded_key = None;
+                    self.status_msg = Some(format!(
+                        "Exporting pass 2/2 ({})...",
+                        p2_mode.label()
+                    ));
+                    self.export_job = Some(job);
+                    ctx.request_repaint();
+                    return;
+                }
+            }
             if let Some(sink) = job.sink.take() {
                 match sink.finish() {
                     Ok(()) => {
@@ -769,6 +829,9 @@ impl FrameViewerApp {
                     }
                 }
             }
+            self.visual_mode = job.saved_mode;
+            self.azimuth_deg = job.saved_az;
+            self.uploaded_key = None;
             let [sw, sh] = job.saved_target_size;
             if sw >= 64 && sh >= 64 {
                 self.renderer.ensure_targets(sw, sh, None);
@@ -788,7 +851,7 @@ impl FrameViewerApp {
         );
         if job.use_director {
             if let Some((az, el, dist, pan, sm, cin)) = self.evaluate_director_at(pos) {
-                self.azimuth_deg = az;
+                self.azimuth_deg = if job.pass_idx == 1 { (az + job.pass2_az_offset) % 360.0 } else { az };
                 self.elevation_deg = el;
                 self.distance = dist;
                 self.pan_offset = pan;
@@ -799,6 +862,7 @@ impl FrameViewerApp {
 
         let needed = self.needed_fields();
         let (fi, fp) = self.frame_files[pos].clone();
+        self.renderer.fx_sparks = self.fx_sparks;
         let upload_res: Result<Vec3, String> = (|| {
             let mut cam_target = Vec3::new(
                 self.domain_size[0] * 0.5,
@@ -864,11 +928,29 @@ impl FrameViewerApp {
                 fx_bloom: self.fx_bloom,
                 fx_vignette: self.fx_vignette,
                 fx_exposure: self.fx_exposure,
+                fx_cad_cutaway: self.fx_cad_cutaway,
+                fx_sparks: self.fx_sparks,
+                fx_cas: self.fx_cas,
+                fx_studio_floor: self.fx_studio_floor,
+                fx_rim_strength: self.fx_rim_strength,
+                fx_key_yaw_deg: self.fx_key_yaw_deg,
                 is_material_mode: self.visual_mode == VisualMode::Material,
                 is_dragging: false,
                 mat_palette: self.mat_palette,
             });
-            let (rw, rh, rgba) = self.renderer.readback_rgba()?;
+            let (rw, rh, mut rgba) = self.renderer.readback_rgba()?;
+            if job.burn_hud {
+                let l1 = format!("APS 3D LAB V9.15.0  |  {}", self.visual_mode.label());
+                let l2 = if let Some(tel) = self.telemetry.get(&fi) {
+                    format!(
+                        "FRAME {:04}/{:04}  T={:.1}µs  V={:.0}m/s  P={:.1}GPa  D={:.2}",
+                        pos + 1, job.total_frames, tel.time_us, tel.v_pen_ms, tel.p_max_gpa, tel.d_max
+                    )
+                } else {
+                    format!("FRAME {:04}/{:04}  AZ={:.0}°  EL={:.0}°", pos + 1, job.total_frames, self.azimuth_deg, self.elevation_deg)
+                };
+                exporter::burn_telemetry_hud(&mut rgba, rw, rh, &l1, &l2, self.light_theme);
+            }
             let sink = job.sink.as_mut().ok_or_else(|| "Video sink closed".to_string())?;
             sink.write_frame(rw, rh, rgba, job.fps)
         });
@@ -887,6 +969,9 @@ impl FrameViewerApp {
                 ctx.request_repaint();
             }
             Err(e) => {
+                self.visual_mode = job.saved_mode;
+                self.azimuth_deg = job.saved_az;
+                self.uploaded_key = None;
                 self.status_err = Some(format!("Export failed at frame {}: {e}", pos + 1));
                 let [sw, sh] = job.saved_target_size;
                 if sw >= 64 && sh >= 64 {
@@ -1207,10 +1292,13 @@ impl eframe::App for FrameViewerApp {
         // --- Top Compact Camera Bar ---
         egui::TopBottomPanel::top("topbar").exact_height(34.0).show(ctx, |ui| {
             ui.horizontal_centered(|ui| {
-                ui.label(RichText::new("⚡ APS NATIVE VIEWER v9.13").strong().color(Color32::from_rgb(56, 189, 248)));
+                ui.label(RichText::new("⚡ APS NATIVE VIEWER v9.15").strong().color(Color32::from_rgb(56, 189, 248)));
                 ui.separator();
                 if ui.button(if self.sidebar_visible { "⛶ Zen (Tab)" } else { "☰ Panel (Tab)" }).clicked() {
                     self.sidebar_visible = !self.sidebar_visible;
+                }
+                if ui.button("Level 0°").on_hover_text("Snap elevation to level horizontal 0°").clicked() {
+                    self.elevation_deg = 0.0;
                 }
                 for (lbl, az, el) in [
                     ("Side 0°", 0.0f32, 0.0f32),
@@ -1396,9 +1484,19 @@ impl eframe::App for FrameViewerApp {
                         }
                         if self.cinema_fx {
                             ui.indent("cinema_sub", |ui| {
+                                ui.checkbox(&mut self.fx_cad_cutaway, "CAD Flat Cutaway Plane");
                                 ui.checkbox(&mut self.fx_shadows, "SSAO & Cast Shadows");
                                 ui.checkbox(&mut self.fx_bloom, "Thermal Bloom");
+                                ui.checkbox(&mut self.fx_cas, "CAS Edge Sharpening");
+                                if ui.checkbox(&mut self.fx_sparks, "Spall Spark Streaks").changed() {
+                                    self.renderer.fx_sparks = self.fx_sparks;
+                                    self.uploaded_key = None;
+                                    self.request_around_current();
+                                }
+                                ui.checkbox(&mut self.fx_studio_floor, "Studio Floor Shadow");
                                 ui.checkbox(&mut self.fx_vignette, "Studio Vignette");
+                                ui.add(egui::Slider::new(&mut self.fx_rim_strength, 0.0..=1.2).text("Rim Light"));
+                                ui.add(egui::Slider::new(&mut self.fx_key_yaw_deg, -180.0..=180.0).text("Key Light Yaw°"));
                                 ui.add(egui::Slider::new(&mut self.fx_exposure, 0.6..=1.8).text("Exposure"));
                             });
                         }
@@ -1500,27 +1598,53 @@ impl eframe::App for FrameViewerApp {
                                 ui.selectable_value(&mut self.export_format, ExportFormat::Gif, "GIF");
                             });
                             egui::ComboBox::from_id_salt("exp_res_cb")
-                                .width(150.0)
+                                .width(175.0)
                                 .selected_text(self.export_res.label())
                                 .show_ui(ui, |ui| {
-                                    for r in [ExportRes::Hd720, ExportRes::Mid540, ExportRes::Short9x16] {
+                                    for r in [
+                                        ExportRes::Mid540,
+                                        ExportRes::Hd720,
+                                        ExportRes::Fhd1080,
+                                        ExportRes::Short720,
+                                        ExportRes::Short1080,
+                                        ExportRes::Uhd4k,
+                                    ] {
                                         ui.selectable_value(&mut self.export_res, r, r.label());
                                     }
                                 });
                             ui.horizontal(|ui| {
                                 ui.label("FPS:");
-                                for f in [12u32, 20, 30] {
+                                for f in [12u32, 20, 30, 60] {
                                     ui.selectable_value(&mut self.export_fps, f, format!("{f}"));
                                 }
                             });
+                            ui.checkbox(&mut self.export_burn_hud, "Burn Telemetry HUD");
+                            ui.checkbox(&mut self.export_dual_view, "2-View Export (Pass 1 → 2)");
+                            if self.export_dual_view {
+                                ui.indent("dual_exp", |ui| {
+                                    egui::ComboBox::from_id_salt("exp_p2_mode")
+                                        .width(155.0)
+                                        .selected_text(self.export_pass2_mode.label())
+                                        .show_ui(ui, |ui| {
+                                            for m in VisualMode::ALL {
+                                                ui.selectable_value(&mut self.export_pass2_mode, m, m.label());
+                                            }
+                                        });
+                                    ui.add(egui::Slider::new(&mut self.export_pass2_az_offset, -180.0..=180.0).text("Pass 2 Az°"));
+                                });
+                            }
                             if let Some(ref job) = self.export_job {
                                 let frac = (job.next_pos as f32 / job.total_frames.max(1) as f32).clamp(0.0, 1.0);
+                                let total_p = if job.pass2_mode.is_some() { 2 } else { 1 };
                                 ui.add(
                                     egui::ProgressBar::new(frac)
-                                        .text(format!("Exporting {}/{}", job.next_pos, job.total_frames)),
+                                        .text(format!("P{}/{total_p}: {}/{}", job.pass_idx + 1, job.next_pos, job.total_frames)),
                                 );
                                 if ui.button("Cancel Export").clicked() {
                                     let saved = job.saved_target_size;
+                                    self.visual_mode = job.saved_mode;
+                                    self.azimuth_deg = job.saved_az;
+                                    self.uploaded_key = None;
                                     self.export_job = None;
                                     if saved[0] >= 64 && saved[1] >= 64 {
                                         self.renderer.ensure_targets(saved[0], saved[1], None);
@@ -1718,10 +1842,17 @@ impl eframe::App for FrameViewerApp {
                         fx_bloom: self.fx_bloom,
                         fx_vignette: self.fx_vignette,
                         fx_exposure: self.fx_exposure,
+                        fx_cad_cutaway: self.fx_cad_cutaway,
+                        fx_sparks: self.fx_sparks,
+                        fx_cas: self.fx_cas,
+                        fx_studio_floor: self.fx_studio_floor,
+                        fx_rim_strength: self.fx_rim_strength,
+                        fx_key_yaw_deg: self.fx_key_yaw_deg,
                         is_material_mode: self.visual_mode == VisualMode::Material,
                         is_dragging: self.dragging_cam,
                         mat_palette: self.mat_palette,
                     };
+                    self.renderer.fx_sparks = self.fx_sparks;
                     self.renderer.render(&params);
 
                     // Optional A/B Split-Screen Run B GPU Render (same camera, slice & visual mode)
@@ -1788,10 +1919,17 @@ impl eframe::App for FrameViewerApp {
                                 fx_bloom: params.fx_bloom,
                                 fx_vignette: params.fx_vignette,
                                 fx_exposure: params.fx_exposure,
+                                fx_cad_cutaway: params.fx_cad_cutaway,
+                                fx_sparks: params.fx_sparks,
+                                fx_cas: params.fx_cas,
+                                fx_studio_floor: params.fx_studio_floor,
+                                fx_rim_strength: params.fx_rim_strength,
+                                fx_key_yaw_deg: params.fx_key_yaw_deg,
                                 is_material_mode: params.is_material_mode,
                                 is_dragging: params.is_dragging,
                                 mat_palette: params.mat_palette,
                             };
+                            cr.fx_sparks = params.fx_sparks;
                             cr.render(&c_params);
                             cmp_tex_id = cr.egui_tex_id;
                         }

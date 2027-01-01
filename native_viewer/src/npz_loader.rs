@@ -46,7 +46,8 @@ pub struct DecodedFrame {
     pub pos_max: [f32; 3],
     pub mat_id: Arc<Vec<u8>>,
     pub is_proj: Arc<Vec<u8>>,
-    /// Optional scalar channels (`len == num_particles` when present).
+    /// Optional scalar/vector channels (`len == num_particles`, `vel` is interleaved xyz `3 * num_particles`).
+    pub vel: Option<Vec<f32>>,
     pub speed: Option<Vec<f32>>,
     pub damage: Option<Vec<f32>>,
     pub pressure_gpa: Option<Vec<f32>>,
@@ -60,6 +61,7 @@ pub struct DecodedFrame {
 impl DecodedFrame {
     pub fn approx_bytes(&self) -> usize {
         let mut b = self.pos.len() * 4;
+        if let Some(v) = &self.vel { b += v.len() * 4; }
         if let Some(v) = &self.speed { b += v.len() * 4; }
         if let Some(v) = &self.damage { b += v.len() * 4; }
         if let Some(v) = &self.pressure_gpa { b += v.len() * 4; }
@@ -309,7 +311,7 @@ fn decode_pos_u16(arr: &NpyArray, bounds: &NpyArray) -> Result<(Vec<f32>, [f32; 
     Ok((pos, pmin, pmax, n))
 }
 
-fn decode_vel_shuf_speed(arr: &NpyArray) -> Option<Vec<f32>> {
+fn decode_vel_shuf(arr: &NpyArray) -> Option<(Vec<f32>, Vec<f32>)> {
     if arr.shape.len() != 3 || arr.shape[0] != 3 || arr.shape[1] != 2 {
         return None;
     }
@@ -318,6 +320,7 @@ fn decode_vel_shuf_speed(arr: &NpyArray) -> Option<Vec<f32>> {
     if d.len() < 6 * n {
         return None;
     }
+    let mut vel = Vec::with_capacity(n * 3);
     let mut speed = Vec::with_capacity(n);
     let x_lo = 0;
     let x_hi = n;
@@ -329,9 +332,12 @@ fn decode_vel_shuf_speed(arr: &NpyArray) -> Option<Vec<f32>> {
         let vx = f16::from_le_bytes([d[x_lo + i], d[x_hi + i]]).to_f32();
         let vy = f16::from_le_bytes([d[y_lo + i], d[y_hi + i]]).to_f32();
         let vz = f16::from_le_bytes([d[z_lo + i], d[z_hi + i]]).to_f32();
+        vel.push(vx);
+        vel.push(vy);
+        vel.push(vz);
         speed.push((vx * vx + vy * vy + vz * vz).sqrt());
     }
-    Some(speed)
+    Some((vel, speed))
 }
 
 fn decode_temp_shuf(arr: &NpyArray) -> Option<Vec<f32>> {
@@ -407,21 +413,24 @@ pub fn load_frame_npz(
     };
 
     // Optional selective fields
-    let speed = if needed.has(NeededFields::VEL) {
+    let (vel, speed) = if needed.has(NeededFields::VEL) {
         if let Some(vs) = read_zip_npy(&mut archive, "vel_shuf.npy") {
-            decode_vel_shuf_speed(&vs)
+            match decode_vel_shuf(&vs) {
+                Some((v, s)) => (Some(v), Some(s)),
+                None => (None, None),
+            }
         } else if let Some(va) = read_zip_npy(&mut archive, "vel.npy") {
             let vf = read_f32_le(&va.data);
-            Some(
-                vf.chunks_exact(3)
-                    .map(|c| (c[0] * c[0] + c[1] * c[1] + c[2] * c[2]).sqrt())
-                    .collect(),
-            )
+            let sp = vf
+                .chunks_exact(3)
+                .map(|c| (c[0] * c[0] + c[1] * c[1] + c[2] * c[2]).sqrt())
+                .collect();
+            (Some(vf), Some(sp))
         } else {
-            None
+            (None, None)
         }
     } else {
-        None
+        (None, None)
     };
 
     let damage = if needed.has(NeededFields::DAMAGE) {
@@ -489,6 +498,7 @@ pub fn load_frame_npz(
         pos_max,
         mat_id,
         is_proj,
+        vel,
         speed,
         damage,
         pressure_gpa,

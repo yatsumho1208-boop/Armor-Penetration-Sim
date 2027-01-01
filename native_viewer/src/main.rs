@@ -187,6 +187,12 @@ fn run_self_test(dir: &PathBuf) {
         fx_bloom: true,
         fx_vignette: true,
         fx_exposure: 1.0,
+        fx_cad_cutaway: true,
+        fx_sparks: true,
+        fx_cas: true,
+        fx_studio_floor: false,
+        fx_rim_strength: 0.55,
+        fx_key_yaw_deg: 32.0,
         is_material_mode: true,
         is_dragging: false,
         mat_palette: materials::MAT_RGB,
@@ -281,7 +287,7 @@ fn main() {
     }
 
     let mut vp = egui::ViewportBuilder::default()
-        .with_title("APS 3D Terminal Ballistics Lab V9.14.2 — Native GPU Viewer")
+        .with_title("APS 3D Terminal Ballistics Lab V9.15.0 — Native GPU Viewer")
         .with_inner_size([1400.0, 840.0])
         .with_min_inner_size([840.0, 520.0]);
     if let Some(icon) = load_app_icon() {

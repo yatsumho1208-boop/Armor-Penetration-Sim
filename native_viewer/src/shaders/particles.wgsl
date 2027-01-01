@@ -128,6 +128,35 @@ fn vs_main(@builtin(vertex_index) vid: u32, @builtin(instance_index) iid: u32) -
     let rad = select(rad_base, rad_base * 1.85, pass_mode == 1u && mat_id == 3u);
     let z_center = max(u.cam_pos.w + 0.001, dot(pos - u.cam_pos.xyz, u.cam_fwd.xyz));
 
+    // V9.15 CAD Flat Cutaway Plane Tagging (packed into g_attr.z as dmg + cut_code * 2.0)
+    var cut_code: u32 = 0u;
+    if (pass_mode == 0u && dmg < 0.85 && mat_id != 3u) {
+        let dom_sz = u.domain_center.xyz * 2.0;
+        let slab_tol = max(0.0045, rad_base * 1.45);
+        if (u.extra.y == 1u) {
+            if (abs(pos.z - u.domain_center.z) <= slab_tol && pos.y >= u.domain_center.y - slab_tol) {
+                cut_code = 5u; // +Z face
+            } else if (abs(pos.y - u.domain_center.y) <= slab_tol && pos.z >= u.domain_center.z - slab_tol) {
+                cut_code = 3u; // +Y face
+            }
+        } else {
+            if (u.slice_max.x < dom_sz.x - 0.002 && abs(pos.x - u.slice_max.x) <= slab_tol) {
+                cut_code = 1u; // +X
+            } else if (u.slice_min.x > 0.002 && abs(pos.x - u.slice_min.x) <= slab_tol) {
+                cut_code = 2u; // -X
+            } else if (u.slice_max.y < dom_sz.y - 0.002 && abs(pos.y - u.slice_max.y) <= slab_tol) {
+                cut_code = 3u; // +Y
+            } else if (u.slice_min.y > 0.002 && abs(pos.y - u.slice_min.y) <= slab_tol) {
+                cut_code = 4u; // -Y
+            } else if (u.slice_max.z < dom_sz.z - 0.002 && abs(pos.z - u.slice_max.z) <= slab_tol) {
+                cut_code = 5u; // +Z
+            } else if (u.slice_min.z > 0.002 && abs(pos.z - u.slice_min.z) <= slab_tol) {
+                cut_code = 6u; // -Z
+            }
+        }
+    }
+    let dmg_packed = dmg + f32(cut_code) * 2.0;
+
     var quad = QUAD;
     let corner = quad[vid];
     let world = pos + (u.cam_right.xyz * corner.x + u.cam_up.xyz * corner.y) * rad;
@@ -137,7 +166,7 @@ fn vs_main(@builtin(vertex_index) vid: u32, @builtin(instance_index) iid: u32) -
     o.clip_pos = u.view_proj * vec4<f32>(world, 1.0);
     o.uv = corner;
     o.color = vec4<f32>(base_rgb, color_alpha.a);
-    o.v_meta = vec4<f32>(p.temp_k, dmg, z_center, rad);
+    o.v_meta = vec4<f32>(p.temp_k, dmg_packed, z_center, rad);
     o.v_flags = (mat_id & 31u) | (is_spall << 5u) | (is_proj_u << 6u) | 128u;
     return o;
 }
@@ -182,29 +211,36 @@ fn fs_translucent(v_in: VsOut) -> @location(0) vec4<f32> {
     let mat_id = v_in.v_flags & 31u;
     let temp_k = v_in.v_meta.x;
 
-    // Volumetric HE Fireball -> Charcoal Smoke Puff (mat_id == 3)
+    // Volumetric HE Fireball -> Charcoal Smoke Puff (mat_id == 3, V9.15 cubic + turbulent wispiness)
     if (mat_id == 3u) {
-        let falloff = (1.0 - r2) * (1.0 - r2);
+        let q = clamp(1.0 - r2, 0.0, 1.0);
+        let turb = 0.72 + 0.28 * fract(sin(dot(v_in.uv * 7.3 + vec2<f32>(v_in.v_meta.z * 3.1, temp_k * 0.0013), vec2<f32>(12.9898, 78.233))) * 43758.5453);
+        let falloff = q * q * (3.0 - 2.0 * q) * turb;
         var puff = vec3<f32>(0.18, 0.19, 0.22);
-        var alpha_p = 0.30;
-        if (temp_k > 2200.0) {
-            let f = clamp((temp_k - 2200.0) / 1400.0, 0.0, 1.0);
-            puff = mix(vec3<f32>(1.0, 0.56, 0.14), vec3<f32>(1.0, 0.94, 0.72), f);
-            alpha_p = 0.48;
-        } else if (temp_k > 1100.0) {
-            let f = clamp((temp_k - 1100.0) / 1100.0, 0.0, 1.0);
-            puff = mix(vec3<f32>(0.88, 0.22, 0.04), vec3<f32>(1.0, 0.56, 0.14), f);
-            alpha_p = 0.42;
+        var alpha_p = 0.24;
+        if (temp_k > 2700.0) {
+            let f = clamp((temp_k - 2700.0) / 1000.0, 0.0, 1.0);
+            puff = mix(vec3<f32>(1.0, 0.76, 0.23), vec3<f32>(1.0, 0.93, 0.54), f);
+            alpha_p = 0.44;
+        } else if (temp_k > 1500.0) {
+            let f = clamp((temp_k - 1500.0) / 1200.0, 0.0, 1.0);
+            puff = mix(vec3<f32>(0.89, 0.28, 0.05), vec3<f32>(1.0, 0.76, 0.23), f);
+            alpha_p = 0.36;
+        } else if (temp_k > 700.0) {
+            let f = clamp((temp_k - 700.0) / 800.0, 0.0, 1.0);
+            puff = mix(vec3<f32>(0.20, 0.21, 0.24), vec3<f32>(0.89, 0.28, 0.05), f * f);
+            alpha_p = 0.30;
         } else {
-            let f = clamp((temp_k - 420.0) / 680.0, 0.0, 1.0);
-            puff = mix(vec3<f32>(0.17, 0.18, 0.21), vec3<f32>(0.52, 0.23, 0.12), f);
-            alpha_p = 0.32;
+            puff = vec3<f32>(0.20, 0.21, 0.24);
+            alpha_p = 0.24;
         }
-        return vec4<f32>(puff, clamp(falloff * alpha_p, 0.0, 0.50));
+        return vec4<f32>(puff, clamp(falloff * alpha_p, 0.0, 0.42));
     }
 
     var base = v_in.color.rgb;
-    let dmg = v_in.v_meta.y;
+    let raw_dmg = max(0.0, v_in.v_meta.y);
+    let cut_t = floor(raw_dmg * 0.5);
+    let dmg = clamp(raw_dmg - cut_t * 2.0, 0.0, 1.0);
     // Frosted white-blue shatter craze on damaged glass/ice
     if ((mat_id == 25u || mat_id == 29u) && dmg > 0.25) {
         let frost = min(0.72, (dmg - 0.25) * 0.96);
